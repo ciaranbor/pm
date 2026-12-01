@@ -379,6 +379,50 @@ fn feat_new_slash_branch_sanitizes_feature_name() {
 }
 
 #[test]
+fn feat_new_applies_the_branch_prefix_once_and_leaves_it_out_of_the_feature_name() {
+    let dir = tempdir().unwrap();
+    let server = TestServer::new();
+    let (project_path, projects_dir, _) = server.setup_project(dir.path());
+    let pm_dir = paths::pm_dir(&project_path);
+    let mut config = ProjectConfig::load(&pm_dir).unwrap();
+    config.project.branch_prefix = Some("ciaran/".to_string());
+    config.save(&pm_dir).unwrap();
+    let features_dir = paths::features_dir(&project_path);
+
+    for (name, feature) in [("login", "login"), ("ciaran/signup", "signup")] {
+        feat_new(&FeatNewParams::with_defaults(
+            &project_path,
+            &projects_dir,
+            name,
+            server.name(),
+        ))
+        .unwrap();
+        let state = FeatureState::load(&features_dir, feature).unwrap();
+        assert_eq!(state.branch, format!("ciaran/{feature}"));
+        assert_eq!(state.worktree, feature);
+    }
+
+    feat_new(&FeatNewParams {
+        name_override: Some("eval"),
+        ..FeatNewParams::with_defaults(&project_path, &projects_dir, "evaluation", server.name())
+    })
+    .unwrap();
+    let state = FeatureState::load(&features_dir, "eval").unwrap();
+    assert_eq!(state.branch, "ciaran/evaluation");
+
+    let bare = feat_new(&FeatNewParams::with_defaults(
+        &project_path,
+        &projects_dir,
+        "ciaran/",
+        server.name(),
+    ));
+    assert!(
+        matches!(bare, Err(PmError::InvalidFeatureName(_))),
+        "{bare:?}"
+    );
+}
+
+#[test]
 fn feat_new_with_name_override() {
     let dir = tempdir().unwrap();
     let server = TestServer::new();

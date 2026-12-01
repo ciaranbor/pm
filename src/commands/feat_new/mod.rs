@@ -189,8 +189,14 @@ pub fn feat_new(params: &FeatNewParams<'_>) -> Result<String> {
     // Check feature limit before doing any work
     crate::state::project::check_feature_limit(params.project_root)?;
 
-    let branch = params.name;
-    let feature_name = sanitize_feature_name(branch, params.name_override)?;
+    // `name` may already carry the prefix; the feature name never does.
+    let prefix = crate::state::project::branch_prefix(params.project_root);
+    let stem = params.name.strip_prefix(&prefix).unwrap_or(params.name);
+    if stem.is_empty() {
+        return Err(PmError::InvalidFeatureName(params.name.to_string()));
+    }
+    let branch = &format!("{prefix}{stem}");
+    let feature_name = sanitize_feature_name(stem, params.name_override)?;
     let features_dir = paths::features_dir(params.project_root);
     let pm_dir = paths::pm_dir(params.project_root);
 

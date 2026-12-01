@@ -253,6 +253,30 @@ pub fn commits_not_in(repo: &Path, branch: &str, base: &str) -> Result<Vec<Strin
     Ok(output.lines().map(str::to_string).collect())
 }
 
+/// The non-merge commits `branch` has that none of `bases` reach and whose
+/// message has no `Signed-off-by:` trailer, newest first, each as its short
+/// hash and subject. Merge commits are left out as the DCO GitHub app
+/// leaves them out. Needs git 2.22+ for `%(trailers:key=…)`.
+pub fn unsigned_commits(repo: &Path, branch: &str, bases: &[&str]) -> Result<Vec<String>> {
+    let excluded: Vec<String> = bases.iter().map(|b| format!("^{b}")).collect();
+    let mut args = vec![
+        "log",
+        "--no-merges",
+        "--format=%h %s%x00%(trailers:key=Signed-off-by,valueonly)%x1e",
+        branch,
+    ];
+    args.extend(excluded.iter().map(String::as_str));
+    args.push("--");
+    let output = run_git(repo, &args)?;
+    Ok(output
+        .split('\x1e')
+        .filter_map(|record| {
+            let (commit, signers) = record.trim_start_matches('\n').split_once('\0')?;
+            signers.trim().is_empty().then(|| commit.to_string())
+        })
+        .collect())
+}
+
 /// Merge a branch into the current branch with `--no-ff` (always create a merge commit).
 pub fn merge_no_ff(repo: &Path, branch: &str) -> Result<()> {
     run_git(

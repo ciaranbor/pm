@@ -7,7 +7,9 @@ use super::ProjectFlag;
 pub enum FeatCommands {
     /// Create a new feature (branch + worktree + tmux session)
     New {
-        /// Branch name (slashes are sanitized to dashes for the feature name)
+        /// Branch name (slashes are sanitized to dashes for the feature name).
+        /// A `[project] branch_prefix` is prepended unless the name already
+        /// starts with it, and is left out of the feature name
         name: String,
         /// Override the derived feature name
         #[arg(long)]
