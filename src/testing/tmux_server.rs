@@ -30,10 +30,9 @@ pub(super) fn tmux_socket_dir() -> std::path::PathBuf {
     std::path::PathBuf::from(base).join(format!("tmux-{uid}"))
 }
 
-/// atexit handler: kill the shared test server owned by this process.
-/// Registered once via `libc::atexit` after the server is created. Runs on
-/// normal exit and after panic unwind; does NOT run on SIGKILL or abort()
-/// — those are cleaned up by the startup reaper on the next run.
+/// atexit handler: kill the shared test server owned by this process, so
+/// it is gone by the time the binary has exited normally; the guardian
+/// covers every other way the binary ends.
 ///
 /// This runs after `main` returns while the C runtime and libstd are still
 /// usable, so spawning a subprocess via `Command` is fine. It is NOT a
@@ -50,8 +49,35 @@ extern "C" fn atexit_kill_shared_server() {
 /// leaves behind after `kill-server` (3.8 does even for a live server), so
 /// it would list as a stale sandbox.
 fn kill_test_server(name: &str) {
-    let _ = crate::tmux::kill_server(Some(name));
-    let _ = std::fs::remove_file(tmux_socket_dir().join(name));
+    let socket = tmux_socket_dir().join(name);
+    if kill_server_at(&socket) {
+        let _ = std::fs::remove_file(socket);
+    }
+}
+
+/// Kill the tmux server on `socket`, if any, and whether none listens there
+/// now. A socket is unlinked only then: a server whose socket is deleted
+/// keeps running, unreachable. `-S` rather than `-L` so a socket dir other
+/// than tmux's default works.
+pub(super) fn kill_server_at(socket: &std::path::Path) -> bool {
+    let killed = std::process::Command::new("tmux")
+        .arg("-S")
+        .arg(socket)
+        .arg("kill-server")
+        .output()
+        .is_ok_and(|o| o.status.success());
+    killed || no_server_at(socket)
+}
+
+fn no_server_at(socket: &std::path::Path) -> bool {
+    use std::io::ErrorKind;
+    match std::os::unix::net::UnixStream::connect(socket) {
+        Ok(_) => false,
+        Err(e) => {
+            matches!(e.kind(), ErrorKind::NotFound | ErrorKind::ConnectionRefused)
+                || e.raw_os_error() == Some(libc::ENOTSOCK)
+        }
+    }
 }
 
 /// The shell every window of the shared test server runs.
@@ -152,8 +178,7 @@ pub fn server_socket_exists(name: &str) -> bool {
 
 fn shared_server_name() -> &'static str {
     SHARED_SERVER_NAME.get_or_init(|| {
-        // Reap any `pm-test-<pid>` servers left behind by dead test binaries
-        // (SIGKILL, abort, or anything else that bypassed our atexit).
+        super::guardian::guard_run();
         reap_dead_test_servers(&tmux_socket_dir());
 
         let pid = std::process::id();
@@ -223,10 +248,9 @@ impl TestServer {
     pub fn new() -> Self {
         enforce_pty_budget();
         let id = TMUX_SERVER_COUNTER.fetch_add(1, Ordering::SeqCst);
-        Self {
-            prefix: format!("t{id}"),
-            own: None,
-        }
+        let prefix = format!("t{id}");
+        super::guardian::track_test(&prefix);
+        Self { prefix, own: None }
     }
 
     /// A [`TestServer`] on an [`OwnServer`], for a test that attaches a
@@ -306,6 +330,7 @@ impl TestServer {
 
 impl Drop for TestServer {
     fn drop(&mut self) {
+        super::guardian::untrack_test(&self.prefix);
         // Kill only sessions whose name starts with our prefix
         let prefix = format!("{}-", self.prefix);
         if let Ok(sessions) = crate::tmux::list_sessions(self.name()) {

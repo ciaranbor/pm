@@ -2,14 +2,13 @@
 
 use std::sync::OnceLock;
 
-use super::pid_is_alive;
+use super::owner_is_gone;
 
 static TEST_HOME: OnceLock<std::path::PathBuf> = OnceLock::new();
 
 const TEST_HOME_PREFIX: &str = "pm-test-home-";
 
-/// Remove `pm-test-home-<pid>` dirs left by test binaries that died without
-/// running their atexit handler.
+/// Remove `pm-test-home-<pid>` dirs whose test binary is gone.
 fn reap_dead_test_homes() {
     let Ok(entries) = std::fs::read_dir(std::env::temp_dir()) else {
         return;
@@ -25,7 +24,15 @@ fn reap_dead_test_homes() {
         else {
             continue;
         };
-        if pid == self_pid || pid_is_alive(pid) {
+        let made = || {
+            entry
+                .metadata()
+                .and_then(|m| m.created())
+                .ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|d| d.as_secs())
+        };
+        if pid == self_pid || !owner_is_gone(pid, made) {
             continue;
         }
         let _ = std::fs::remove_dir_all(entry.path());
@@ -38,6 +45,11 @@ extern "C" fn atexit_remove_test_home() {
     }
 }
 
+/// Where [`test_home`] puts this binary's home.
+pub(super) fn test_home_path() -> std::path::PathBuf {
+    std::env::temp_dir().join(format!("{TEST_HOME_PREFIX}{}", std::process::id()))
+}
+
 /// The `$HOME` stand-in every global-tier path uses under `cfg(test)`: one
 /// `pm-test-home-<pid>` temp dir per test binary, shared by all its tests.
 /// The global asset tier is installed in it before any test sees it: a
@@ -47,8 +59,9 @@ extern "C" fn atexit_remove_test_home() {
 /// *mutate* it must use the explicit-dir variants against its own tempdir.
 pub fn test_home() -> &'static std::path::Path {
     TEST_HOME.get_or_init(|| {
+        super::guardian::guard_run();
         reap_dead_test_homes();
-        let dir = std::env::temp_dir().join(format!("{TEST_HOME_PREFIX}{}", std::process::id()));
+        let dir = test_home_path();
         // Pid reuse: a stale dir under our own pid holds another run's state.
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("create test home");
