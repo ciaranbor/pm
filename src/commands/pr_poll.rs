@@ -9,8 +9,9 @@
 //! merged or closed since ([`gh::pr_state`]). It then, per feature:
 //! - records the status the PR implies, as `pm feat sync` does
 //!   ([`feat_sync::apply`]), so a merged PR shows cleanup;
-//! - records the checks failing on the PR's head and whether GitHub can
-//!   merge it, which the attention views read ([`pr_poll`] record);
+//! - records the PR's head, its checks failing and pending, whether it is
+//!   a draft and whether GitHub can merge it, which the attention views and
+//!   a device's Merge read ([`pr_poll`] record);
 //! - tells the summary owner (the workflow's `summary_owner`) once per CI
 //!   failure, keyed by head and failing checks so a new push that fails
 //!   again is told again, and once per conflict, told again only after
@@ -44,6 +45,19 @@ use crate::{git, tmux};
 
 pub const INTERVAL: SignedDuration = SignedDuration::from_mins(3);
 pub const ERROR_BACKOFF: SignedDuration = SignedDuration::from_mins(15);
+
+/// How long a successful poll's record is taken as GitHub's word: a few
+/// polls, so one missed poll doesn't matter.
+pub const RECENT: SignedDuration = SignedDuration::from_mins(10);
+
+/// Whether the project's last poll, as `record` holds it, asked GitHub
+/// successfully within [`RECENT`] of `now`.
+pub fn recent(record: &PrPoll, now: Timestamp) -> bool {
+    record.error.is_none()
+        && record
+            .polled
+            .is_some_and(|polled| now.duration_since(polled) < RECENT)
+}
 
 /// Who the poller's messages are from: no agent, so no reply.
 pub const SENDER: &str = "no-reply-pr";
@@ -203,6 +217,9 @@ impl Poll<'_> {
         watch.base = self.base(feature);
         watch.head_oid = pr.head_oid.clone();
         watch.failing = pr.failing.clone();
+        watch.pending = pr.pending.clone();
+        watch.checks = pr.checks;
+        watch.draft = pr.is_draft;
         match pr.mergeable {
             Mergeable::Mergeable => {
                 watch.conflicting = false;
@@ -340,10 +357,15 @@ fn ci_message(pr: &str, head: &str, failing: &[String]) -> String {
     )
 }
 
-/// What the attention views show of `feature`, named `name`, from the
-/// last poll: a conflict, else the failing checks.
-pub fn standing(record: &PrPoll, name: &str, feature: &FeatureState) -> Option<PrStanding> {
-    let watch = record.features.get(name).filter(|w| w.pr == feature.pr)?;
+/// What the last poll saw of `feature`, named `name`: `None` unless it saw
+/// the feature's current PR.
+pub fn watch_of<'a>(record: &'a PrPoll, name: &str, feature: &FeatureState) -> Option<&'a PrWatch> {
+    record.features.get(name).filter(|w| w.pr == feature.pr)
+}
+
+/// What the attention views show of a watched PR: a conflict, else the
+/// failing checks.
+pub fn standing(watch: &PrWatch) -> Option<PrStanding> {
     if watch.conflicting {
         return Some(PrStanding::Conflicts {
             base: watch.base.clone(),

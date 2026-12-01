@@ -19,12 +19,16 @@
 
 use std::path::Path;
 
+use jiff::Timestamp;
+
 use crate::commands::feat_delete::unshipped;
+use crate::commands::pr_poll;
 use crate::error::{PmError, Result};
 use crate::gh::{self, MergeMethod};
 use crate::git;
 use crate::state::paths;
-use crate::state::project::ProjectConfig;
+use crate::state::project::{self, ProjectConfig};
+use crate::state::runtime::pr_poll as runtime_pr_poll;
 
 use super::check::Plan;
 
@@ -104,6 +108,51 @@ pub(super) fn land(project_root: &Path, repo: &Path, plan: &Plan) -> Result<()> 
              queue) — run `pm feat merge {name}` again once it has"
         ))),
     }
+}
+
+/// Why [`land`] would refuse `plan`'s open PR, in a few words, as the
+/// local branch and the PR poller's last record show it; asks no one, so a
+/// device can ask often. A branch with commits its upstream lacks, or
+/// behind the head the record saw, can't merge as it stands. Otherwise the
+/// record is judged only while it is [recent](pr_poll::recent) and of the
+/// local branch's commit, so a push since the poll, or polls stopped while
+/// no agent of the project waits, leave Merge on for the merge itself to
+/// ask GitHub. Checks still pending don't stop a merge.
+pub(super) fn recorded_blocker(
+    project_root: &Path,
+    repo: &Path,
+    plan: &Plan,
+) -> Result<Option<String>> {
+    let branch = &plan.state.branch;
+    if git::branch_has_unpushed_commits(repo, branch)? {
+        return Ok(Some("Unpushed commits".to_string()));
+    }
+    if !project::ships_to_github(project_root) {
+        return Ok(None);
+    }
+    let record = runtime_pr_poll::load(project_root);
+    if !pr_poll::recent(&record, Timestamp::now()) {
+        return Ok(None);
+    }
+    let Some(watch) = pr_poll::watch_of(&record, &plan.name, &plan.state) else {
+        return Ok(None);
+    };
+    let Some(local) = git::branch_commit(repo, branch)? else {
+        return Ok(None);
+    };
+    if local != watch.head_oid {
+        let behind = git::branch_merged_into(repo, &local, &watch.head_oid)?;
+        return Ok(behind.then(|| "PR has commits not here: pull first".to_string()));
+    }
+    Ok(if watch.draft {
+        Some("Draft PR".to_string())
+    } else if watch.conflicting {
+        Some(format!("Conflicts with {}", plan.base()))
+    } else if !watch.failing.is_empty() {
+        Some(format!("Checks failing: {}", watch.failing.join(", ")))
+    } else {
+        None
+    })
 }
 
 /// Refuses a cleanup of `plan`'s feature, recorded merged, that would lose

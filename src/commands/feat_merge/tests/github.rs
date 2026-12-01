@@ -375,3 +375,96 @@ fn an_unset_method_falls_back_to_one_the_repo_allows_when_github_s_default_is_no
 
     assert_eq!(merge_calls(&gh)[0][3], "--merge");
 }
+
+#[test]
+fn a_device_s_merge_is_off_while_a_recent_poll_of_the_pushed_head_says_github_would_refuse() {
+    use crate::state::runtime::pr_poll::{self, PrPoll, PrWatch};
+    use jiff::{SignedDuration, Timestamp};
+    let server = TestServer::new();
+    let (hub, gh) = hub(&server, &["squash"]);
+    let pm_dir = paths::pm_dir(&hub.project);
+    let mut config = ProjectConfig::load(&pm_dir).unwrap();
+    config.github.ship = Some(true);
+    config.save(&pm_dir).unwrap();
+    let head = git::branch_commit(&hub.main, "login").unwrap().unwrap();
+    let blocker = || super::blocker(&hub.project, &hub.registry, "login").unwrap();
+    let save = |edit: &dyn Fn(&mut PrPoll, &mut PrWatch)| {
+        let mut watch = PrWatch {
+            pr: "7".into(),
+            head_oid: head.clone(),
+            checks: 1,
+            ..PrWatch::default()
+        };
+        let mut record = PrPoll {
+            polled: Some(Timestamp::now()),
+            ..PrPoll::default()
+        };
+        edit(&mut record, &mut watch);
+        record.features.insert("login".into(), watch);
+        pr_poll::save(&hub.project, &record).unwrap();
+    };
+    let record = |edit: fn(&mut PrWatch)| {
+        save(&|_, w| edit(w));
+        blocker()
+    };
+
+    assert_eq!(blocker(), None);
+    assert_eq!(record(|_| {}), None);
+    assert_eq!(record(|w| w.pending = vec!["slow".into()]), None);
+    assert_eq!(record(|w| w.draft = true).as_deref(), Some("Draft PR"));
+    assert_eq!(
+        record(|w| w.conflicting = true).as_deref(),
+        Some("Conflicts with main")
+    );
+    assert_eq!(
+        record(|w| w.failing = vec!["test".into(), "lint".into()]).as_deref(),
+        Some("Checks failing: test, lint")
+    );
+    assert_eq!(
+        record(|w| {
+            w.failing = vec!["test".into()];
+            w.head_oid = "0".repeat(40);
+        }),
+        None,
+        "a record of a head this repo lacks says nothing of this one"
+    );
+    assert_eq!(
+        record(|w| {
+            w.failing = vec!["test".into()];
+            w.pr = "6".into();
+        }),
+        None,
+        "a record of another PR says nothing of this one"
+    );
+    let failing = |w: &mut PrWatch| w.failing = vec!["test".into()];
+    save(&|r, w| {
+        failing(w);
+        r.polled = Some(Timestamp::now() - SignedDuration::from_hours(1));
+    });
+    assert_eq!(blocker(), None, "polls have stopped");
+    save(&|r, w| {
+        failing(w);
+        r.error = Some("gh: not logged in".into());
+    });
+    assert_eq!(blocker(), None, "the last poll could not ask GitHub");
+
+    let feature = hub.project.join("login");
+    commit(&feature, "pulled.txt");
+    git::push(&feature, "origin", "login").unwrap();
+    let pushed = git::branch_commit(&hub.main, "login").unwrap().unwrap();
+    run_git(&feature, &["reset", "-q", "--hard", &head]).unwrap();
+    save(&|_, w| w.head_oid = pushed.clone());
+    assert_eq!(
+        blocker().as_deref(),
+        Some("PR has commits not here: pull first")
+    );
+
+    std::fs::remove_file(paths::pm_dir(&hub.project).join("runtime/.pr-poll.json")).unwrap();
+    commit(&feature, "unpushed.txt");
+    assert_eq!(
+        blocker().as_deref(),
+        Some("Unpushed commits"),
+        "no record is needed to see it"
+    );
+    assert!(gh.calls().is_empty(), "asked GitHub: {:?}", gh.calls());
+}

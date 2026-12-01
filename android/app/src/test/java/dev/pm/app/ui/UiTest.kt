@@ -265,9 +265,7 @@ class UiTest {
     @Test
     fun a_ready_features_header_says_so_rather_than_repeating_its_summary() {
         val ready =
-            Snapshot.parse(SNAPSHOT)
-                .feature("app", "search")!!
-                .copy(summary = "Adds search", pr = "12")
+            Snapshot.parse(SNAPSHOT).feature("app", "search")!!.copy(summary = "Adds search")
         val client = PmClient(Pairing("http://127.0.0.1:9", "pixel", "tok"))
         compose.setContent {
             PmTheme {
@@ -287,7 +285,7 @@ class UiTest {
         }
         compose.onNodeWithText("Ready for review").assertIsDisplayed()
         compose.onNodeWithText("Adds search").assertDoesNotExist()
-        compose.onNodeWithText("PR #12 open").assertIsDisplayed()
+        compose.onNodeWithText("PR #12 open · checks pending").assertIsDisplayed()
     }
 
     @Test

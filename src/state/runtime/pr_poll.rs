@@ -40,6 +40,14 @@ pub struct PrWatch {
     /// The checks failing on `head_oid`.
     #[serde(default)]
     pub failing: Vec<String>,
+    /// The checks still running or waiting on `head_oid`.
+    #[serde(default)]
+    pub pending: Vec<String>,
+    /// How many checks `head_oid` has, whatever their outcome.
+    #[serde(default)]
+    pub checks: usize,
+    #[serde(default)]
+    pub draft: bool,
     #[serde(default)]
     pub conflicting: bool,
     /// The branch the PR merges into.

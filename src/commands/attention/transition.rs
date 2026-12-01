@@ -346,6 +346,7 @@ mod tests {
             summary: Some("Adds login".into()),
             lifecycle: FeatureStatus::Review,
             pr: None,
+            pr_checks: None,
             pr_standing: None,
             session: "app/login".into(),
             session_exists: true,

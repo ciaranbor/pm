@@ -36,8 +36,9 @@ use crate::tmux;
 
 use super::latest;
 use super::view::{
-    AgentSnapshot, AgentState, Attention, AttentionKind, FeatureSnapshot, ProjectSnapshot,
-    ScopeSnapshot, Snapshot, VERSION, WORKING_SECS, WaitingSnapshot, attention, main_attention, of,
+    AgentSnapshot, AgentState, Attention, AttentionKind, FeatureSnapshot, PrChecks,
+    ProjectSnapshot, ScopeSnapshot, Snapshot, VERSION, WORKING_SECS, WaitingSnapshot, attention,
+    main_attention, of,
 };
 
 /// The snapshot of every registered project on this machine
@@ -213,9 +214,9 @@ fn project_features(
                 last_activity,
                 ..
             } = reader.read(&name, state.team.clone())?;
-            let pr_standing = pr_poll
+            let watch = pr_poll
                 .as_ref()
-                .and_then(|record| pr_poll::standing(record, &name, &state));
+                .and_then(|record| pr_poll::watch_of(record, &name, &state));
             let mut feature = FeatureSnapshot {
                 project: project.clone(),
                 attention: Attention {
@@ -229,7 +230,8 @@ fn project_features(
                 summary: first_line(project_root, &name),
                 lifecycle: state.status,
                 pr: Some(state.pr).filter(|pr| !pr.is_empty()),
-                pr_standing,
+                pr_checks: watch.map(PrChecks::from),
+                pr_standing: watch.and_then(pr_poll::standing),
                 session,
                 session_exists,
                 agents,

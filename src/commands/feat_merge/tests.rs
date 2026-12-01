@@ -15,6 +15,12 @@ use crate::testing::TestServer;
 use crate::tmux;
 use tempfile::tempdir;
 
+fn commit(repo: &Path, file: &str) {
+    std::fs::write(repo.join(file), file).unwrap();
+    git::stage_file(repo, file).unwrap();
+    git::commit(repo, file).unwrap();
+}
+
 #[test]
 fn merge_integrates_feature_commits_into_main() {
     let dir = tempdir().unwrap();

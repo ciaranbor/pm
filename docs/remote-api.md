@@ -96,7 +96,7 @@ The API is under `/v1`; every path needs a paired device's token:
 | `agents/{project}/{scope}/{agent}/dialog` | `GET`: the oldest of the agent's dialogs that can be answered remotely (below), the one its terminal shows first, else `404`; `POST {"id", "choice", "answers"?, "message"?}`: answers the open dialog `id` names, `{"answered": true}` once its harness has the answer |
 | `agents/{project}/{scope}/{agent}/dialogs` | `GET`: `{"dialogs": [Dialog, …]}`, every dialog of the agent's that can be answered remotely, oldest first; empty when none |
 | `agents/{project}/{scope}/{agent}/mode` | `GET`: `{"mode", "modes": [{"id", "label"}, …]}`, the agent's [permission mode](#permission-mode) (`null` when it can't be read) and those a device may pick; `404` for a harness pm doesn't switch (opencode). `POST {"mode"}`, one of `modes` (else `400`): `{"mode"}` once the agent is seen in it |
-| `features/{project}/{feature}/merge` | `GET`: `{"mergeable", "reason"}`, whether a merge would land the branch as it stands, checked in git as asked; `reason` (`null` when mergeable) is a few words for a button: what `pm feat merge` would refuse (uncommitted changes, a merge or rebase paused in the feature's or its base's worktree, a base with no checkout), or `Behind <base>: rebase first` when a branch with no PR doesn't contain its base, which `pm feat merge` would join with a merge commit nobody reviewed; a PR's own state (draft, conflicts, checks) is checked only on `POST`. `POST`: `pm feat merge`, so merges and deletes the feature; `{"merged": true, "warnings"}` |
+| `features/{project}/{feature}/merge` | `GET`: `{"mergeable", "reason"}`, whether a merge would land the branch as it stands, checked in git as asked; `reason` (`null` when mergeable) is a few words for a button: what `pm feat merge` would refuse (uncommitted changes, a merge or rebase paused in the feature's or its base's worktree, a base with no checkout), or `Behind <base>: rebase first` when a branch with no PR, not merged before, doesn't contain its base, which `pm feat merge` would join with a merge commit nobody reviewed. For a PR it never asks GitHub: `Unpushed commits` when the branch has commits its upstream lacks; then, in a `[github] ship` project, from pm's PR poll record if a poll succeeded in the last 10 minutes, `PR has commits not here: pull first` when the branch is behind the head the poll saw, else, if that head is the branch's, `Draft PR`, `Conflicts with <base>` or `Checks failing: <names>`. Pending checks don't stop a merge; any other case leaves it to `POST`, which asks GitHub. `POST`: `pm feat merge`, so merges and deletes the feature; `{"merged": true, "warnings"}` |
 | `features/{project}/{feature}/delete` | `POST`: `pm feat delete`; `{"deleted": true, "warnings"}` |
 | `agents/{project}/{scope}/{agent}/restart` | `POST {"force"?}`: `pm agent restart`; `{"restarted": <what it did>}` |
 | `agents/{project}/{scope}/{agent}/spawn` | `POST {"definition"?, "context"?}` (context up to 128 KB): `pm agent spawn <agent> [--agent <definition>] [--context <context>]`; `{"spawned": <what it did>, "outcome": "spawned" \| "resumed" \| "already-active"}`. An agent already registered is healed or resumed, as the CLI does, so a stopped agent starts with an empty body; an active one only gets the context |
@@ -344,8 +344,9 @@ consumer must tolerate values it doesn't know:
     "blocked_reason": "which DB?",
     "blocked_by": "implementer",
     "summary": null,
-    "lifecycle": "wip",
-    "pr": null,
+    "lifecycle": "review",
+    "pr": "12",
+    "pr_checks": { "ci": "failing", "failing": ["test"], "conflicts": false, "draft": false },
     "session": "app/login",
     "session_exists": true,
     "agents": [{
@@ -380,7 +381,11 @@ project's features are missing, and
 and `root` empty if its registry entry is unreadable; `home` is true on
 this machine's [home project](../README.md#supervisor), the one the global
 config's `home` names;
-`summary` is the summary's first line whatever the status; `window` is the
+`summary` is the summary's first line whatever the status;
+`pr_checks` is the PR as pm's PR poll last saw it, `null` outside a
+`[github] ship` project or before its first poll: `ci` is `failing`, else
+`pending`, else `passing`, or `none` when the PR has no checks; `failing`
+names the failing checks; `conflicts` and `draft` are GitHub's; `window` is the
 agent's tmux target, `null` while it has none. `waiting` is what an
 `asking`, `unarmed` or `background` agent is at (`kind` one of `question`,
 `permission`, `plan`, `dialog`, `startup`, `interrupted`, `hook-ended`,

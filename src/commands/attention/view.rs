@@ -6,6 +6,7 @@ use serde::Serialize;
 
 use crate::commands::pr_poll::PrStanding;
 use crate::state::feature::{FeatureStatus, Progress};
+use crate::state::runtime::pr_poll::PrWatch;
 use crate::state::runtime::{Latest, WaitingClass, WaitingKind};
 
 /// Bumped when a field changes meaning or goes away; added fields, kinds
@@ -103,6 +104,9 @@ pub struct FeatureSnapshot {
     /// The PR-derived status `pm feat sync` or the PR poller last recorded.
     pub lifecycle: FeatureStatus,
     pub pr: Option<String>,
+    /// The PR as the PR poller last saw it; `None` while it watches no PR
+    /// of the feature or has yet to poll it.
+    pub pr_checks: Option<PrChecks>,
     /// A conflict or failing checks on the PR, as the PR poller last saw.
     #[serde(skip)]
     pub pr_standing: Option<PrStanding>,
@@ -114,6 +118,46 @@ pub struct FeatureSnapshot {
     /// When the longest-waiting background agent's wait began.
     pub background_since: Option<Timestamp>,
     pub last_activity: Option<Timestamp>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct PrChecks {
+    pub ci: Ci,
+    /// The failing checks' names.
+    pub failing: Vec<String>,
+    pub conflicts: bool,
+    pub draft: bool,
+}
+
+/// Where a PR's checks stand, the worst first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Ci {
+    Failing,
+    Pending,
+    Passing,
+    /// The head has no checks.
+    None,
+}
+
+impl From<&PrWatch> for PrChecks {
+    fn from(watch: &PrWatch) -> Self {
+        let ci = if !watch.failing.is_empty() {
+            Ci::Failing
+        } else if !watch.pending.is_empty() {
+            Ci::Pending
+        } else if watch.checks > 0 {
+            Ci::Passing
+        } else {
+            Ci::None
+        };
+        Self {
+            ci,
+            failing: watch.failing.clone(),
+            conflicts: watch.conflicting,
+            draft: watch.draft,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]

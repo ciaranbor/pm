@@ -44,6 +44,8 @@ private val Glyph.icon: Int
             Glyph.Broom -> R.drawable.ic_cleaning_services
             Glyph.CheckCircle -> R.drawable.ic_check_circle
             Glyph.Ban -> R.drawable.ic_block
+            Glyph.Fork -> R.drawable.ic_fork
+            Glyph.Bug -> R.drawable.ic_bug_report
             Glyph.Pause -> R.drawable.ic_pause
             Glyph.Unknown -> R.drawable.ic_circle
         }

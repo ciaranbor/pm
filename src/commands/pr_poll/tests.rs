@@ -61,6 +61,10 @@ fn feature(root: &Path) -> FeatureState {
     FeatureState::load(&paths::features_dir(root), "login").unwrap()
 }
 
+fn standing_now(root: &Path) -> Option<PrStanding> {
+    watch_of(&pr_poll::load(root), "login", &feature(root)).and_then(standing)
+}
+
 /// `gh pr list`'s reply holding PR #7 only.
 fn open(head: &str, mergeable: &str, failing: &[&str]) -> String {
     let checks: Vec<String> = failing
@@ -116,6 +120,26 @@ fn a_ci_failure_is_told_once_per_head_and_failing_checks() {
 }
 
 #[test]
+fn a_poll_records_pending_checks_and_draft_and_tells_no_one_of_them() {
+    let server = TestServer::new();
+    let dir = tempdir().unwrap();
+    let root = ship_project(dir.path(), &server, true, Some("implementer"));
+    let list = r#"[{"number":7,"headRefOid":"aaa","isDraft":true,"reviewDecision":"","mergeable":"MERGEABLE",
+        "statusCheckRollup":[{"name":"test","status":"IN_PROGRESS","conclusion":""},
+                             {"name":"lint","status":"COMPLETED","conclusion":"SUCCESS"}]}]"#;
+    let (_gh, _) = github(list, "");
+
+    run(&root, server.name()).unwrap();
+
+    let record = pr_poll::load(&root);
+    let watch = watch_of(&record, "login", &feature(&root)).unwrap();
+    assert_eq!(watch.pending, ["test"]);
+    assert!(watch.draft);
+    assert_eq!(standing(watch), None);
+    assert!(told(&root).is_empty());
+}
+
+#[test]
 fn a_conflict_is_told_again_only_after_the_pr_was_mergeable() {
     let server = TestServer::new();
     let dir = tempdir().unwrap();
@@ -131,16 +155,13 @@ fn a_conflict_is_told_again_only_after_the_pr_was_mergeable() {
     assert_eq!(poll_with("CONFLICTING"), 1);
     assert_eq!(poll_with("UNKNOWN"), 1);
     assert_eq!(
-        standing(&pr_poll::load(&root), "login", &feature(&root)),
+        standing_now(&root),
         Some(PrStanding::Conflicts {
             base: String::new()
         })
     );
     assert_eq!(poll_with("MERGEABLE"), 1);
-    assert_eq!(
-        standing(&pr_poll::load(&root), "login", &feature(&root)),
-        None
-    );
+    assert_eq!(standing_now(&root), None);
     assert_eq!(poll_with("CONFLICTING"), 2);
     assert!(told(&root)[1].contains("never force-push"));
 }
@@ -193,7 +214,7 @@ fn a_feature_whose_workflow_names_no_owner_is_not_told_but_shows_failing() {
     assert!(first.lines[0].contains("no one told"), "{:?}", first.lines);
     assert!(again.lines.is_empty(), "said again: {:?}", again.lines);
     assert_eq!(
-        standing(&pr_poll::load(&root), "login", &feature(&root)),
+        standing_now(&root),
         Some(PrStanding::CiFailing(vec!["test".to_string()]))
     );
 }
