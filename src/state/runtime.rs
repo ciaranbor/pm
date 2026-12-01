@@ -54,7 +54,8 @@
 //! ([`ready_notice`](crate::commands::ready_notice)).
 //!
 //! **Scheduled sends** are the project's own, in
-//! `<project>/.pm/runtime/.scheduled/` ([`scheduled`]).
+//! `<project>/.pm/runtime/.scheduled/` ([`scheduled`]), as is the **PR poll
+//! record** ([`pr_poll`]).
 
 use std::path::{Path, PathBuf};
 
@@ -70,6 +71,7 @@ mod dialog;
 mod ended;
 mod inbound;
 mod latest;
+pub mod pr_poll;
 pub mod scheduled;
 pub use denial::*;
 pub use dialog::*;

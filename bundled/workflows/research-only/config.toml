@@ -2,3 +2,4 @@ description = "Researcher explores and reports findings to the user"
 agents = ["researcher"]
 brief_agents = ["researcher"]
 when_to_use = "Broad exploration that could spin out multiple features, or none — pure investigation, no commitment to build."
+summary_owner = "researcher"

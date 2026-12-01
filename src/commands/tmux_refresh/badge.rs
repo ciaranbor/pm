@@ -95,7 +95,8 @@ fn agent_mark(state: AgentState) -> (&'static str, &'static str) {
     }
 }
 
-/// nf-fa-hand, nf-md-broom, nf-fa-check_circle, nf-fa-ban, nf-fa-pause.
+/// nf-fa-hand, nf-md-broom, nf-fa-check_circle, nf-fa-ban, nf-fa-code_fork,
+/// nf-fa-bug, nf-fa-pause.
 fn attention_mark(kind: AttentionKind) -> Option<(&'static str, &'static str)> {
     Some(match kind {
         AttentionKind::Blocked => ("fg=red,bold", "\u{f256}"),
@@ -105,6 +106,8 @@ fn attention_mark(kind: AttentionKind) -> Option<(&'static str, &'static str)> {
         AttentionKind::Dead => agent_mark(AgentState::Dead),
         AttentionKind::Unarmed => agent_mark(AgentState::Unarmed),
         AttentionKind::Denied => ("fg=yellow", "\u{f05e}"),
+        AttentionKind::Conflicts => ("fg=red", "\u{f126}"),
+        AttentionKind::CiFailing => ("fg=red", "\u{f188}"),
         AttentionKind::Stalled => ("fg=yellow", "\u{f04c}"),
         AttentionKind::None => return None,
     })

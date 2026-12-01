@@ -129,9 +129,9 @@ pub enum FeatCommands {
         #[command(flatten)]
         target: ProjectFlag,
     },
-    /// Sync feature statuses with their linked GitHub PRs
+    /// Sync feature statuses with their linked GitHub PRs; in a `[github] ship` project, poll every watched feature's PR now
     Sync {
-        /// Feature name (syncs just this feature). Detected from CWD if omitted. If not in a feature worktree, syncs all features.
+        /// Feature name (syncs just this feature). Detected from CWD if omitted. If not in a feature worktree, syncs all features. A `[github] ship` project's poll covers every feature it watches regardless.
         name: Option<String>,
         #[command(flatten)]
         target: ProjectFlag,

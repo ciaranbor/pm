@@ -1,6 +1,7 @@
 //! Reading the snapshot. It reads pm state and the tmux server once
-//! ([`Windows`]), takes the PR state `pm feat sync` last recorded, and
-//! never calls `gh` or a harness, so it is cheap enough to poll. Each
+//! ([`Windows`]), takes the PR state `pm feat sync` and the PR poller
+//! ([`pr_poll`]) last recorded, and never calls `gh` or a harness, so it is
+//! cheap enough to poll. Each
 //! agent's conversation, read for its latest line, it rereads only once that
 //! has changed (`attention/latest.rs`).
 //!
@@ -19,7 +20,7 @@ use jiff::Timestamp;
 
 use crate::commands::feat_status_view::first_line;
 use crate::commands::running_agents::{AgentAt, Liveness, Windows, classify, starting};
-use crate::commands::{doctor, hooks_dialog, onboard};
+use crate::commands::{doctor, hooks_dialog, onboard, pr_poll};
 use crate::error::Result;
 use crate::harness::Harness;
 use crate::messages;
@@ -187,6 +188,11 @@ fn project_features(
 ) -> Result<ProjectRead> {
     let project_config = ProjectConfig::load(&paths::pm_dir(project_root))?;
     let config = resolve_harness_config(&project_config.harness, global);
+    let pr_poll = project_config
+        .github
+        .ship
+        .unwrap_or(false)
+        .then(|| runtime::pr_poll::load(project_root));
     let project = project_config.project.name;
     let reader = ScopeReader {
         project_root,
@@ -207,6 +213,9 @@ fn project_features(
                 last_activity,
                 ..
             } = reader.read(&name, state.team.clone())?;
+            let pr_standing = pr_poll
+                .as_ref()
+                .and_then(|record| pr_poll::standing(record, &name, &state));
             let mut feature = FeatureSnapshot {
                 project: project.clone(),
                 attention: Attention {
@@ -220,6 +229,7 @@ fn project_features(
                 summary: first_line(project_root, &name),
                 lifecycle: state.status,
                 pr: Some(state.pr).filter(|pr| !pr.is_empty()),
+                pr_standing,
                 session,
                 session_exists,
                 agents,

@@ -9,10 +9,12 @@ use serde::Deserialize;
 
 mod checks;
 mod merge;
+mod poll;
 pub use checks::{Outcome, PrChecks, pr_checks};
 pub use merge::{
     MergeMethod, PrMergeState, RepoMergeSettings, merge_pr, pr_merge_state, repo_merge_settings,
 };
+pub use poll::{Mergeable, OpenPr, open_prs, pr_state};
 
 #[cfg(test)]
 pub(crate) mod fake;
@@ -32,6 +34,23 @@ fn run_gh(repo_dir: &Path, args: &[&str]) -> Result<String> {
     } else {
         let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
         Err(PmError::Gh(stderr))
+    }
+}
+
+/// [`run_gh`], stopping a call that has not answered within `limit`.
+fn run_gh_within(repo_dir: &Path, args: &[&str], limit: std::time::Duration) -> Result<String> {
+    #[cfg(test)]
+    if let Some(reply) = fake::reply(args) {
+        return reply;
+    }
+    let output = crate::bounded::run(Command::new("gh").args(args).current_dir(repo_dir), limit)
+        .map_err(|failure| PmError::Gh(failure.describe(&format!("`gh {}`", args.join(" ")))))?;
+    if output.status.success() {
+        Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
+    } else {
+        Err(PmError::Gh(
+            String::from_utf8_lossy(&output.stderr).trim().to_string(),
+        ))
     }
 }
 

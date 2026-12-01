@@ -169,6 +169,8 @@ first of these that applies, most urgent first:
 | `dead` | an agent's window is gone from an open session, or its harness exited |
 | `unarmed` | an agent sits at its prompt where no message wakes it ([why](#agents-are-message-processors)) |
 | `denied` | an agent between turns had a tool call refused by Claude Code's auto mode, and has not been prompted since: check it worked around the refusal, or do the thing yourself |
+| `conflicts` | in a `[github] ship` project, its PR conflicts with its base: pm messages its summary owner |
+| `ci-failing` | in a `[github] ship` project, checks fail on its PR's head: pm messages its summary owner |
 | `stalled` | status `wip`, but every agent is idle with no unread messages: the team stopped without saying why |
 
 `main` gets a row too when one of its agents is asking, it is blocked, or
@@ -369,6 +371,19 @@ ready` then refuses until the PR holds the branch's latest commit and none
 of its checks is failing or still running, naming the ones that are; a PR
 with no checks passes. A feature with no commits of its own and a clean
 worktree, and a `pm feat review` feature, are exempt.
+
+In such a project pm also watches each feature's open PR, so `pm feat sync`
+is never needed (it polls at once). Every few minutes, while any agent of
+the project waits between turns (an idle `main` is enough), pm asks GitHub
+for the project's open PRs in one `gh` call. It records a merged or closed
+PR as `pm feat sync` would, and shows a PR whose checks fail or that
+conflicts with its base as `ci-failing` or `conflicts`, never `ready`. It
+messages the feature's summary owner once per failure — again after a new
+push fails — and once per conflict, but not while the feature's session is
+closed; it never messages `main`. The summary owner is the workflow's
+`summary_owner` ([Workflows and agents](#workflows-and-agents)); `pm doctor`
+names a feature whose workflow has none, and a poll that could not reach
+GitHub.
 
 ### Around a reboot
 
@@ -650,8 +665,9 @@ pm harness pull <feature>       # existing features don't get it otherwise
 ```
 
 For a workflow, copy `<pm data dir>/workflows/<name>/` into
-`<project>/.pm/workflows/<name>/` and edit its `config.toml` (the team)
-and `workflow.md` (the routing). `pm workflow list` shows what is
+`<project>/.pm/workflows/<name>/` and edit its `config.toml` (the team,
+who gets the brief, and the `summary_owner` pm messages about the
+feature's PR) and `workflow.md` (the routing). `pm workflow list` shows what is
 installed and where from; `pm harness agents list` and `pm harness skills
 list` show each bundled one, whether it is installed globally, and any
 project override; their `install` and `uninstall` act on one by name, or

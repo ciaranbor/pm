@@ -140,6 +140,12 @@ pub enum IssueKind {
     /// A feature's or main's worktree has a rebase paused, so its branch
     /// does not yet hold the rebased commits and `pm feat merge` refuses it.
     RebaseInProgress,
+    /// The last PR poll of a project shipping to GitHub could not ask
+    /// GitHub (`gh` missing, unauthenticated or failing).
+    PrPollFailed,
+    /// A feature that ships a PR runs a workflow that names no summary
+    /// owner, so no one is told when the PR's checks fail or it conflicts.
+    NoSummaryOwner,
 }
 
 /// A single issue detected for a scope or the project.

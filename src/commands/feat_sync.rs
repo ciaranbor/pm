@@ -26,7 +26,17 @@ pub fn sync_one(
     repo_dir: &Path,
 ) -> Result<()> {
     let info = gh::pr_info(repo_dir, &state.pr)?;
-    let new_status = status_from_pr(&info).unwrap_or(state.status);
+    apply(state, features_dir, name, &info)
+}
+
+/// Set `state`'s status from its PR's `info`, saving it if that changed it.
+pub fn apply(
+    state: &mut FeatureState,
+    features_dir: &Path,
+    name: &str,
+    info: &gh::PrInfo,
+) -> Result<()> {
+    let new_status = status_from_pr(info).unwrap_or(state.status);
     if new_status != state.status {
         state.status = new_status;
         if new_status.is_active() {
@@ -48,12 +58,19 @@ pub fn sync_one(
 /// - OPEN + ready -> Review
 ///
 /// If `name` is Some, syncs only that feature; otherwise syncs all features.
-/// Returns a list of human-readable status change messages.
-pub fn feat_sync(project_root: &Path, name: Option<&str>) -> Result<Vec<String>> {
+/// In a project that ships to GitHub it first runs the PR poll
+/// ([`pr_poll`](super::pr_poll)), which covers every feature it watches,
+/// whatever `name` is. Returns a list of human-readable status change
+/// messages.
+pub fn feat_sync(
+    project_root: &Path,
+    name: Option<&str>,
+    tmux_server: Option<&str>,
+) -> Result<Vec<String>> {
     let features_dir = paths::features_dir(project_root);
     let main_worktree = paths::main_worktree(project_root);
 
-    let features: Vec<(String, FeatureState)> = if let Some(name) = name {
+    let mut features: Vec<(String, FeatureState)> = if let Some(name) = name {
         let state = FeatureState::load(&features_dir, name)?;
         vec![(name.to_string(), state)]
     } else {
@@ -62,6 +79,12 @@ pub fn feat_sync(project_root: &Path, name: Option<&str>) -> Result<Vec<String>>
 
     let mut messages = Vec::new();
     let mut merged_features = Vec::new();
+    if crate::state::project::ships_to_github(project_root) {
+        let polled = super::pr_poll::poll_now(project_root, tmux_server)?;
+        messages.extend(polled.lines);
+        merged_features.extend(polled.merged);
+        features.retain(|(_, f)| !super::pr_poll::watches(project_root, f));
+    }
 
     for (feat_name, mut state) in features {
         if state.pr.is_empty() {
@@ -220,7 +243,7 @@ mod tests {
         let state = make_feature(FeatureStatus::Wip, "");
         state.save(&features_dir, "no-pr").unwrap();
 
-        let messages = feat_sync(project_root, Some("no-pr")).unwrap();
+        let messages = feat_sync(project_root, Some("no-pr"), None).unwrap();
         assert_eq!(messages, vec!["All features up to date"]);
 
         let reloaded = FeatureState::load(&features_dir, "no-pr").unwrap();
@@ -234,7 +257,7 @@ mod tests {
         let features_dir = paths::features_dir(project_root);
         std::fs::create_dir_all(&features_dir).unwrap();
 
-        let result = feat_sync(project_root, Some("nonexistent"));
+        let result = feat_sync(project_root, Some("nonexistent"), None);
         assert!(result.is_err());
     }
 
@@ -246,7 +269,7 @@ mod tests {
         std::fs::create_dir_all(&features_dir).unwrap();
         std::fs::create_dir_all(paths::main_worktree(project_root)).unwrap();
 
-        let messages = feat_sync(project_root, None).unwrap();
+        let messages = feat_sync(project_root, None, None).unwrap();
         assert_eq!(messages, vec!["All features up to date"]);
     }
 }

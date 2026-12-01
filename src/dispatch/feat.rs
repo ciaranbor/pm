@@ -274,7 +274,7 @@ fn in_project(cmd: FeatCommands, server: Option<&str>) -> Result<()> {
         }
         FeatCommands::Sync { name, .. } => {
             let name = name.or_else(|| current_feature(&project_root));
-            let messages = commands::feat_sync::feat_sync(&project_root, name.as_deref())?;
+            let messages = commands::feat_sync::feat_sync(&project_root, name.as_deref(), server)?;
             for msg in messages {
                 println!("{msg}");
             }

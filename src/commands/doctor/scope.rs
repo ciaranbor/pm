@@ -11,14 +11,15 @@ use super::config::{
 use super::hooks::hook_issues;
 use super::{Depth, Finding, Fix, FixAction, Issue, IssueKind, PROJECT};
 use crate::commands::bundled_disable::Disabled;
-use crate::commands::feat_delete;
+use crate::commands::{feat_delete, ship_gate};
 use crate::error::Result;
 use crate::harness::Probe;
 use crate::state::feature::{FeatureState, FeatureStatus};
 use crate::state::paths;
-use crate::state::project::{ProjectConfig, ProjectEntry};
+use crate::state::project::{self as project, ProjectConfig, ProjectEntry};
+use crate::state::runtime::pr_poll;
 use crate::state::scope::MAIN;
-use crate::state::workflow;
+use crate::state::workflow::{self, WorkflowDef};
 use crate::{gh, git, tmux};
 
 /// Run all diagnostic checks without applying any fixes.
@@ -191,6 +192,8 @@ pub fn diagnose(
 
         issues.extend(scope.issues(&name, &worktree_path, state.status.is_active())?);
 
+        issues.extend(summary_owner_issue(project_root, &state));
+
         if depth == Depth::Full && !state.pr.is_empty() {
             issues.extend(pr_drift_issue(&main_repo, &state));
         }
@@ -216,6 +219,7 @@ fn project_issues(
     issues.extend(unread_key_issues(project_root));
     issues.extend(workflow_config_issues(project_root)?);
     issues.extend(legacy_vanilla_row_issues(project_root)?);
+    issues.extend(pr_poll_issue(project_root));
     issues.extend(asset_issues(project_root, projections)?);
     issues.extend(
         main_branch
@@ -268,6 +272,47 @@ impl ScopeCheck<'_> {
         issues.extend(legacy_vanilla_agent_issues(self.project_root, scope));
         Ok(issues)
     }
+}
+
+/// The error the last PR poll recorded, in a project that ships to GitHub.
+fn pr_poll_issue(project_root: &Path) -> Option<Issue> {
+    if !project::ships_to_github(project_root) {
+        return None;
+    }
+    let error = pr_poll::load(project_root).error?;
+    Some(Issue {
+        kind: IssueKind::PrPollFailed,
+        message: format!(
+            "pm could not check the features' PRs on GitHub, so no one is told of failing \
+             checks or conflicts: {error}"
+        ),
+        fix: Fix::None,
+    })
+}
+
+/// A feature that ships a PR whose workflow names no summary owner to tell
+/// of the PR's failing checks or conflicts.
+fn summary_owner_issue(project_root: &Path, state: &FeatureState) -> Option<Issue> {
+    if !state.status.is_active() || !ship_gate::applies(project_root, state.workflow.as_deref()) {
+        return None;
+    }
+    let message = match &state.workflow {
+        Some(wf) => match WorkflowDef::load(project_root, wf) {
+            Ok(def) if def.summary_owner.is_none() => {
+                format!("workflow '{wf}' names no `summary_owner`")
+            }
+            _ => return None,
+        },
+        None => "the feature runs no workflow".to_string(),
+    };
+    Some(Issue {
+        kind: IssueKind::NoSummaryOwner,
+        message: format!(
+            "{message}, so no one is told when its PR's checks fail or it conflicts \
+             (`pm feat status` still shows it)"
+        ),
+        fix: Fix::None,
+    })
 }
 
 /// A linked PR whose GitHub state the feature's status hasn't caught up with.
@@ -384,6 +429,55 @@ mod tests {
                 .iter()
                 .any(|i| i.kind() == IssueKind::RebaseInProgress)
         );
+    }
+
+    #[test]
+    fn a_shipping_project_reports_its_last_poll_error_and_features_no_one_is_told_of() {
+        let dir = tempdir().unwrap();
+        let server = TestServer::new();
+        let (root, _, _) = server.setup_project_no_tmux(dir.path());
+        let pm_dir = paths::pm_dir(&root);
+        let workflow = pm_dir.join("workflows/team");
+        std::fs::create_dir_all(&workflow).unwrap();
+        let write_workflow = |extra: &str| {
+            std::fs::write(
+                workflow.join("config.toml"),
+                format!("description = \"x\"\nagents = [\"plain\"]\n{extra}"),
+            )
+            .unwrap();
+        };
+        write_workflow("");
+        let feature = FeatureState {
+            workflow: Some("team".into()),
+            ..crate::testing::feature_state("login")
+        };
+        pr_poll::save(
+            &root,
+            &pr_poll::PrPoll {
+                error: Some("gh: not logged in".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert!(pr_poll_issue(&root).is_none());
+        assert!(summary_owner_issue(&root, &feature).is_none());
+
+        let mut config = ProjectConfig::load(&pm_dir).unwrap();
+        config.github.ship = Some(true);
+        config.save(&pm_dir).unwrap();
+        let polled = pr_poll_issue(&root).unwrap();
+        assert!(
+            polled.message().contains("not logged in"),
+            "{}",
+            polled.message()
+        );
+        assert_eq!(
+            summary_owner_issue(&root, &feature).map(|i| i.kind()),
+            Some(IssueKind::NoSummaryOwner)
+        );
+
+        write_workflow("summary_owner = \"plain\"\n");
+        assert!(summary_owner_issue(&root, &feature).is_none());
     }
 
     #[test]

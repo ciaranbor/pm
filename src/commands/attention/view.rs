@@ -4,6 +4,7 @@
 use jiff::Timestamp;
 use serde::Serialize;
 
+use crate::commands::pr_poll::PrStanding;
 use crate::state::feature::{FeatureStatus, Progress};
 use crate::state::runtime::{Latest, WaitingClass, WaitingKind};
 
@@ -99,9 +100,12 @@ pub struct FeatureSnapshot {
     pub blocked_by: Option<String>,
     /// The summary's first line of text.
     pub summary: Option<String>,
-    /// The PR-derived status `pm feat sync` last recorded.
+    /// The PR-derived status `pm feat sync` or the PR poller last recorded.
     pub lifecycle: FeatureStatus,
     pub pr: Option<String>,
+    /// A conflict or failing checks on the PR, as the PR poller last saw.
+    #[serde(skip)]
+    pub pr_standing: Option<PrStanding>,
     /// The feature's tmux session.
     pub session: String,
     pub session_exists: bool,
@@ -222,6 +226,9 @@ pub enum AttentionKind {
     Dead,
     Unarmed,
     Denied,
+    Conflicts,
+    #[serde(rename = "ci-failing")]
+    CiFailing,
     Stalled,
     None,
 }
@@ -232,6 +239,8 @@ impl std::fmt::Display for AttentionKind {
             Self::Blocked => "blocked",
             Self::Asking => "asking",
             Self::Cleanup => "cleanup",
+            Self::Conflicts => "conflicts",
+            Self::CiFailing => "ci-failing",
             Self::Ready => "ready",
             Self::Stalled => "stalled",
             Self::Dead => "dead",
@@ -286,7 +295,8 @@ fn denied_in(agents: &[AgentSnapshot]) -> Option<Attention> {
 
 /// The attention a feature needs: the first kind that applies, in
 /// [`AttentionKind`]'s order. A feature is ready only while none of its
-/// agents is busy; its stored progress stays ready meanwhile.
+/// agents is busy and its PR neither conflicts nor fails its checks; its
+/// stored progress stays ready meanwhile.
 pub fn attention(feature: &FeatureSnapshot) -> Attention {
     if let Some(asking) = agent_in(&feature.agents, AgentState::Asking, AttentionKind::Asking) {
         return asking;
@@ -303,7 +313,8 @@ pub fn attention(feature: &FeatureSnapshot) -> Attention {
         FeatureStatus::Stale => return of(AttentionKind::Cleanup, Some("stale".into()), None),
         _ => {}
     }
-    if !feature.agents.iter().any(|a| a.state == AgentState::Busy) {
+    if feature.pr_standing.is_none() && !feature.agents.iter().any(|a| a.state == AgentState::Busy)
+    {
         if feature.progress == Progress::Ready {
             return of(AttentionKind::Ready, feature.summary.clone(), None);
         }
@@ -319,6 +330,19 @@ pub fn attention(feature: &FeatureSnapshot) -> Attention {
     }
     if let Some(denied) = denied_in(&feature.agents) {
         return denied;
+    }
+    match &feature.pr_standing {
+        Some(PrStanding::Conflicts { base }) => {
+            return of(
+                AttentionKind::Conflicts,
+                Some(format!("merge conflict with {base}")),
+                None,
+            );
+        }
+        Some(PrStanding::CiFailing(failing)) => {
+            return of(AttentionKind::CiFailing, Some(failing.join(", ")), None);
+        }
+        None => {}
     }
     let running: Vec<&AgentSnapshot> = feature
         .agents

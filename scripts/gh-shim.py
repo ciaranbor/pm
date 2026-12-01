@@ -5,8 +5,10 @@ commands run offline. Every call is appended to $HOME/log/gh.argv.
   $HOME/gh/repo.json      `gh repo view --json` (edit to disallow methods
                           or change viewerDefaultMergeMethod)
   $HOME/gh/pr-<n>.json    PR <n> as `gh pr view --json` returns it; edit
-                          state, isDraft, mergeable, statusCheckRollup, ...
-                          (`gh pr checks` reads the rollup and never waits;
+                          state, isDraft, mergeable (MERGEABLE, CONFLICTING
+                          or UNKNOWN), statusCheckRollup, ... (pm's PR poll
+                          reads them all through `gh pr list`;
+                          `gh pr checks` reads the rollup and never waits;
                           an open PR's headRefOid follows origin's branch;
                           `gh run view` names the open PRs' failing checks)
   $HOME/gh/pr-<n>.merge   optional: "queue" makes `gh pr merge` succeed
@@ -142,8 +144,13 @@ match args[:2]:
         print(json.dumps(fields(repo)))
     case ["pr", "list"]:
         head = flag("--head")
-        found = [pr for _, pr in prs() if pr["headRefName"] == head and pr["state"] == "OPEN"]
-        print(json.dumps([fields(pr) for pr in found[:1]]))
+        state = (flag("--state") or "open").upper()
+        found = [
+            follow_head(n, pr)
+            for n, pr in prs()
+            if (head is None or pr["headRefName"] == head) and state in ("ALL", pr["state"])
+        ]
+        print(json.dumps([fields(pr) for pr in found[: int(flag("--limit") or 30)]]))
     case ["pr", "create"]:
         head, base = flag("--head"), flag("--base")
         n = str(1 + max((int(k) for k, _ in prs()), default=0))

@@ -134,6 +134,7 @@ fn feature_scope(progress: Progress, busy: bool, agents: Vec<AgentSnapshot>) -> 
         summary: Some("Adds login".into()),
         lifecycle: FeatureStatus::Review,
         pr: None,
+        pr_standing: None,
         session: "app/login".into(),
         session_exists: true,
         agents,
