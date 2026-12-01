@@ -5,11 +5,12 @@
 //! It runs on every watcher tick ([`tmux_watch`](super::tmux_watch)) and
 //! every push ([`tmux_push`](super::tmux_push)), so it costs the snapshot's
 //! own reads, one `tmux` call that takes what is published now along with the
-//! attached clients, and, only when something changed, one more that writes
-//! the difference. What it last published is also the previous state a
-//! transition alert is judged against ([`transition`]); pm keeps no other
-//! record of it, so refreshes of one server take turns on a lock keyed by
-//! the server's socket, which names it however it was reached.
+//! attached clients, and, only when something changed, the calls that write
+//! the difference: one, unless much changed at once, as on a new server. What
+//! it last published is also the previous state a transition alert is judged
+//! against ([`transition`]); pm keeps no other record of it, so refreshes of
+//! one server take turns on a lock keyed by the server's socket, which names
+//! it however it was reached.
 //!
 //! A scope's agents, main's included, are found through the registry, never
 //! by window, and only their windows carry options. A main session carries
@@ -127,8 +128,9 @@ pub fn refresh(projects_dir: &Path, tmux_server: Option<&str>) -> Result<()> {
     )
 }
 
-/// Run `commands`, the client tail last. A client that detached since the
-/// read cuts that tail short, but the options are written by then.
+/// Run `commands`, the client tail last, in as many `tmux` calls as they
+/// need ([`options::run`]). A client that detached since the read cuts that
+/// tail short, but the options are written by then.
 fn write(tmux_server: Option<&str>, commands: &[Command]) -> Result<()> {
     match options::run(tmux_server, commands) {
         Err(PmError::Tmux(msg)) if msg.contains("can't find client") => Ok(()),
@@ -136,9 +138,9 @@ fn write(tmux_server: Option<&str>, commands: &[Command]) -> Result<()> {
     }
 }
 
-/// What turns `published` into `snapshot`, as of `now`: the changed
-/// options, the announcement of any alerts ([`announce`]), then a redraw
-/// for each client.
+/// What turns `published` into `snapshot`, as of `now`: the announcement
+/// of any alerts ([`announce`]), the changed options, then a redraw for
+/// each client.
 fn commands(snapshot: &Snapshot, published: &Options, now: Timestamp) -> Vec<Command> {
     let mut writes = Vec::new();
     let mut alerts = Vec::new();
@@ -272,7 +274,10 @@ fn commands(snapshot: &Snapshot, published: &Options, now: Timestamp) -> Vec<Com
         &global_values(needing, &record),
     );
 
-    writes.extend(announce(&alerts, published, now));
+    // The announcement goes first: a refresh cut short after recording an
+    // alert, but before announcing it, would never announce it, since the
+    // record is what the next refresh judges against.
+    let mut writes = [announce(&alerts, published, now), writes].concat();
     if !writes.is_empty() {
         writes.extend(
             published

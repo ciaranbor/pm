@@ -1,6 +1,7 @@
 //! User options (`@name`) read and written in bulk: [`read`] takes every
 //! session's and window's values, the global ones and the attached clients
-//! in one `tmux` call, and [`run`] sends any number of commands in one.
+//! in one `tmux` call, and [`run`] sends any number of commands in as few as
+//! tmux's limit on one call's arguments allows.
 //!
 //! Values go through tmux formats, so they are text, not markup, only once
 //! [`format_text`] has escaped them: a `#` in a value would otherwise be read
@@ -252,18 +253,41 @@ pub fn refresh_status(client: &str) -> Command {
     ]
 }
 
-/// Run `commands` in one `tmux` invocation, in order. A failing command
-/// skips the rest.
+/// Run `commands` in order, in as few `tmux` invocations as tmux's limit
+/// on one call's arguments allows. A failing command skips the rest.
 pub fn run(server: Option<&str>, commands: &[Command]) -> Result<()> {
-    let args = joined(commands);
-    if args.is_empty() {
-        return Ok(());
+    for args in calls(commands) {
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        run_tmux(server, &args)?;
     }
-    let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    run_tmux(server, &args).map(|_| ())
+    Ok(())
 }
 
-/// Start [`run`]'s `tmux` invocation without waiting for it. It reads and
+/// How many bytes of arguments, each counted with its terminating NUL, one
+/// `tmux` call is given. A client refuses more than 16364 ("command too
+/// long"): its 16384-byte message less a 16-byte header and the argument
+/// count. Half that leaves room for a tmux built with a smaller message.
+const CALL_BUDGET: usize = 8192;
+
+/// `commands` as the argument lists of successive `tmux` calls, each within
+/// [`CALL_BUDGET`] unless one command alone exceeds it.
+fn calls(commands: &[Command]) -> Vec<Vec<String>> {
+    let mut calls: Vec<Vec<String>> = Vec::new();
+    for command in commands {
+        let args = args(command);
+        match calls.last_mut() {
+            Some(call) if size(call) + 2 + size(&args) <= CALL_BUDGET => {
+                call.push(";".into());
+                call.extend(args);
+            }
+            _ => calls.push(args),
+        }
+    }
+    calls
+}
+
+/// Start `commands` as one `tmux` invocation without waiting for it, so
+/// unlike [`run`] it takes only as many as fit one call. It reads and
 /// writes nothing of the caller's and leaves the caller's process group, so
 /// it neither holds a pipe the caller's reader waits on nor dies with the
 /// group.
@@ -284,9 +308,19 @@ fn joined(commands: &[Command]) -> Vec<String> {
         if !args.is_empty() {
             args.push(";".into());
         }
-        args.extend(command.iter().map(|arg| separator_safe(arg)));
+        args.extend(self::args(command));
     }
     args
+}
+
+/// `command`'s arguments as they are passed to `tmux`.
+fn args(command: &Command) -> Vec<String> {
+    command.iter().map(|arg| separator_safe(arg)).collect()
+}
+
+/// How many bytes of a `tmux` call's message `args` take.
+fn size(args: &[String]) -> usize {
+    args.iter().map(|arg| arg.len() + 1).sum()
 }
 
 /// `arg` as it must be passed for tmux not to read a trailing `;` as the end
@@ -312,6 +346,32 @@ mod tests {
     use super::*;
     use crate::testing::TestServer;
     use tempfile::tempdir;
+
+    #[test]
+    fn commands_are_split_into_calls_within_the_budget_in_order() {
+        let value = "v".repeat(1000);
+        let commands: Vec<Command> = (0..40)
+            .map(|i| set(Scope::Global, &format!("@pm_{i}"), Some(&value)))
+            .chain([set(
+                Scope::Global,
+                "@pm_huge",
+                Some(&"h".repeat(CALL_BUDGET)),
+            )])
+            .chain([set(Scope::Global, "@pm_last", Some("x;"))])
+            .collect();
+
+        let calls = calls(&commands);
+
+        let over: Vec<usize> = calls
+            .iter()
+            .map(|call| size(call))
+            .filter(|s| *s > CALL_BUDGET)
+            .collect();
+        assert_eq!(over.len(), 1, "only the command too big alone: {over:?}");
+        assert!(calls.len() > 2);
+        let rejoined: Vec<String> = calls.join(&";".to_string());
+        assert_eq!(rejoined, joined(&commands));
+    }
 
     #[test]
     fn values_survive_the_round_trip_whatever_they_contain() {
