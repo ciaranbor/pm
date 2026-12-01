@@ -1,8 +1,27 @@
 //! Test utilities shared across modules.
 //!
 //! Each test binary owns one `pm-test-<pid>` tmux server (hermetic: no tmux
-//! config, `/bin/sh` windows, a `keepalive` session). Servers of dead pids
-//! are reaped as the next run starts, and the current one is killed at exit.
+//! config, `/bin/sh` windows, a `keepalive` session), servers of its tests'
+//! own (`pm-test-<pid>-<suffix>`), and a `pm-test-home-<pid>` home. However
+//! the binary ends, they go:
+//!
+//! - **Guardian**: the binary's first use of either spawns a `sh` holding a
+//!   pipe from it, in its own process group and deaf to the terminal's
+//!   signals. Whenever the binary dies (exit, panic, Ctrl-C, SIGTERM,
+//!   SIGKILL), the pipe closes and the guardian kills those servers and
+//!   removes the home. An atexit handler does the same on a normal exit, so
+//!   that is done before the binary returns.
+//! - **Run limit**: a binary still running past its limit
+//!   (`PM_TEST_DEADLINE_SECS`, default in `guardian.rs`) has hung. It
+//!   names the tests holding a [`TestServer`], kills its servers and exits
+//!   101.
+//! - **Sweep**: each binary reaps the servers and homes of binaries that are
+//!   gone, by pid or by a pid reused since. A socket is unlinked only once no
+//!   server listens on it: a server whose socket is deleted keeps running,
+//!   unreachable. A `scripts/sandbox` named after a dead pid loses its
+//!   server here, but processes it started outside tmux are
+//!   `scripts/sandbox prune`'s.
+//!
 //! Every session consumes a pty, so [`TestServer::new`] aborts the run once
 //! the system-wide count reaches a budget below the system's limit, and
 //! `.cargo/config.toml` caps runs at 4 threads. A budget failure means leaked
@@ -22,6 +41,7 @@ mod fake_app_server;
 mod fake_harness;
 mod fake_opencode_server;
 mod fake_socket;
+mod guardian;
 mod home;
 mod projects;
 mod pty_budget;
@@ -116,6 +136,67 @@ pub fn claude_key(path: &std::path::Path) -> String {
         .chars()
         .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
         .collect()
+}
+
+/// Whether the test binary `pid` that made something at `made()` (in Unix
+/// seconds, when known) is gone: its pid is dead, or now names a process
+/// started well after it, so a reused pid does not keep a dead run's
+/// leftovers. `made` is read only for a live pid.
+fn owner_is_gone(pid: u32, made: impl FnOnce() -> Option<u64>) -> bool {
+    if !pid_is_alive(pid) {
+        return true;
+    }
+    matches!((made(), process_start_secs(pid)), (Some(made), Some(started)) if started > made + REUSE_MARGIN_SECS)
+}
+
+/// How much later than its leftovers a live pid's process must have started
+/// to count as a reuse. Start times are whole seconds, and on Linux one is
+/// derived from the wall clock, which may have stepped since; a margin
+/// keeps a live run's leftovers from being reaped.
+const REUSE_MARGIN_SECS: u64 = 3;
+
+/// When process `pid` started, in Unix seconds.
+#[cfg(target_os = "macos")]
+fn process_start_secs(pid: u32) -> Option<u64> {
+    // SAFETY: an all-zero `proc_bsdinfo` is valid, and the call writes at
+    // most `size` bytes into it.
+    let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
+    let size = std::mem::size_of::<libc::proc_bsdinfo>() as libc::c_int;
+    let read = unsafe {
+        libc::proc_pidinfo(
+            pid as libc::c_int,
+            libc::PROC_PIDTBSDINFO,
+            0,
+            (&raw mut info).cast(),
+            size,
+        )
+    };
+    (read == size).then_some(info.pbi_start_tvsec)
+}
+
+/// When process `pid` started, in Unix seconds: its start in clock ticks
+/// since boot (`stat`'s 22nd field, the 20th after the command) plus the
+/// boot time.
+#[cfg(not(target_os = "macos"))]
+fn process_start_secs(pid: u32) -> Option<u64> {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    let ticks: u64 = stat
+        .rsplit_once(')')?
+        .1
+        .split_whitespace()
+        .nth(19)?
+        .parse()
+        .ok()?;
+    let boot: u64 = std::fs::read_to_string("/proc/stat")
+        .ok()?
+        .lines()
+        .find_map(|l| l.strip_prefix("btime "))?
+        .trim()
+        .parse()
+        .ok()?;
+    // SAFETY: sysconf has no preconditions.
+    let hz = u64::try_from(unsafe { libc::sysconf(libc::_SC_CLK_TCK) }).ok()?;
+    Some(boot + ticks / hz.max(1))
 }
 
 /// Check whether a pid refers to a live process. Uses `kill(pid, 0)` which
