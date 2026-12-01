@@ -40,7 +40,9 @@ val SNAPSHOT =
       }, {
         "project": "app", "name": "search",
         "attention": {"kind": "ready", "detail": "Adds search", "agent": null},
-        "progress": "ready", "lifecycle": "review", "session": "app/search", "session_exists": false,
+        "progress": "ready", "lifecycle": "review", "pr": "12",
+        "pr_checks": {"ci": "pending", "failing": [], "conflicts": false, "draft": false},
+        "session": "app/search", "session_exists": false,
         "agents": [], "working": true, "last_activity": null
       }]
     }

@@ -43,6 +43,7 @@ import dev.pm.app.model.ProjectSnapshot
 import dev.pm.app.model.Snapshot
 import dev.pm.app.model.Tone
 import dev.pm.app.model.activity
+import dev.pm.app.model.prLine
 import dev.pm.app.model.progressLabel
 import dev.pm.app.model.span
 import java.time.Duration
@@ -215,8 +216,8 @@ fun needLine(attention: Attention): String? =
     }
 
 /**
- * A list row for a scope: its mark, name and where it is, then a line of what it is about; on the
- * right, its status in the mark's tone, and unread messages.
+ * A list row for a scope: its mark, name and where it is, then a line of what it is about, and a
+ * feature's PR; on the right, its status in the mark's tone, and unread messages.
  */
 @Composable
 private fun ScopeRow(
@@ -227,6 +228,7 @@ private fun ScopeRow(
     line: String?,
     unread: Int,
     open: () -> Unit,
+    pr: String? = null,
 ) {
     val description =
         listOfNotNull(
@@ -234,6 +236,7 @@ private fun ScopeRow(
                 place,
                 status,
                 line,
+                pr,
                 unread.takeIf { it > 0 }?.let { "$it unread" },
             )
             .joinToString(", ")
@@ -288,6 +291,15 @@ private fun ScopeRow(
                     )
                     if (unread > 0) Unread(unread)
                 }
+            }
+            if (pr != null) {
+                Text(
+                    pr,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
         }
     }
@@ -402,6 +414,7 @@ fun ScopesList(
             item(key = "main") {
                 ProjectScopeRow(
                     name = Snapshot.MAIN,
+                    pr = null,
                     attention = main.attention,
                     line = needLine(main.attention) ?: latestLine(main.agents),
                     agents = main.agents,
@@ -416,6 +429,7 @@ fun ScopesList(
         items(snapshot.featuresOf(project), key = { it.name }) { feature ->
             ProjectScopeRow(
                 name = feature.name,
+                pr = prLine(feature),
                 attention = feature.attention,
                 line = featureLine(feature),
                 agents = feature.agents,
@@ -441,11 +455,12 @@ fun featureLine(feature: FeatureSnapshot): String? =
 
 /**
  * A scope on its project's page: its attention where it needs the user, else what it is doing; a
- * scope without a session says so.
+ * scope without a session says so; under it, a feature's PR.
  */
 @Composable
 private fun ProjectScopeRow(
     name: String,
+    pr: String?,
     attention: Attention,
     line: String?,
     agents: List<AgentSnapshot>,
@@ -481,5 +496,6 @@ private fun ProjectScopeRow(
         line = line,
         unread = agents.sumOf { it.unread },
         open = open,
+        pr = pr,
     )
 }

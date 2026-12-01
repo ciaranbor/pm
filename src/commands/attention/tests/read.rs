@@ -377,3 +377,59 @@ fn every_project_here_is_snapshotted_most_urgent_first_and_an_unreadable_one_ski
     );
     assert_eq!(lines.len(), 4);
 }
+
+#[test]
+fn a_watched_feature_carries_its_pr_checks_and_any_other_none() {
+    use crate::state::project::ProjectConfig;
+    use crate::state::runtime::pr_poll::{PrPoll, PrWatch};
+    let dir = tempdir().unwrap();
+    let server = TestServer::new();
+    let (project, _, _) = server.setup_project_with_feature_no_tmux(dir.path(), "login");
+    let pm_dir = paths::pm_dir(&project);
+    let mut config = ProjectConfig::load(&pm_dir).unwrap();
+    config.github.ship = Some(true);
+    config.save(&pm_dir).unwrap();
+    let features = paths::features_dir(&project);
+    for (name, pr) in [("login", "7"), ("renumbered", "9"), ("unpolled", "8")] {
+        let mut state = crate::testing::feature_state(name);
+        state.pr = pr.to_string();
+        state.save(&features, name).unwrap();
+    }
+    let watch = PrWatch {
+        pr: "7".into(),
+        head_oid: "aaa".into(),
+        pending: vec!["slow".into()],
+        checks: 2,
+        draft: true,
+        conflicting: true,
+        ..PrWatch::default()
+    };
+    let mut record = PrPoll::default();
+    record.features.insert("login".into(), watch.clone());
+    record.features.insert(
+        "renumbered".into(),
+        PrWatch {
+            pr: "3".into(),
+            ..watch
+        },
+    );
+    runtime::pr_poll::save(&project, &record).unwrap();
+
+    let snapshot = serde_json::to_value(super::project(&project, server.name()).unwrap()).unwrap();
+    let checks = |name: &str| {
+        snapshot["features"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|f| f["name"] == name)
+            .unwrap()["pr_checks"]
+            .clone()
+    };
+
+    assert_eq!(
+        checks("login"),
+        serde_json::json!({"ci": "pending", "failing": [], "conflicts": true, "draft": true})
+    );
+    assert!(checks("renumbered").is_null());
+    assert!(checks("unpolled").is_null());
+}

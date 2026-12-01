@@ -12,7 +12,7 @@ mod view;
 pub use latest::WIDTH as LATEST_WIDTH;
 pub use read::{all, project, scope_agents, scope_agents_in, scope_latest};
 pub use view::{
-    Activity, AgentSnapshot, AgentState, Attention, AttentionKind, FeatureSnapshot,
+    Activity, AgentSnapshot, AgentState, Attention, AttentionKind, Ci, FeatureSnapshot, PrChecks,
     ProjectSnapshot, QUIET_SECS, ScopeSnapshot, Snapshot, VERSION, WORKING_SECS, WaitingSnapshot,
     activity, attention, main_attention,
 };

@@ -151,7 +151,14 @@ fn activity_is_work_then_background_work_then_a_quiet_spell_long_enough_to_matte
 
 #[test]
 fn the_json_keeps_the_documented_shape() {
-    let mut f = feature(Progress::Blocked, FeatureStatus::Wip);
+    let mut f = feature(Progress::Blocked, FeatureStatus::Review);
+    f.pr = Some("12".into());
+    f.pr_checks = Some(PrChecks {
+        ci: Ci::Failing,
+        failing: vec!["test".into()],
+        conflicts: false,
+        draft: false,
+    });
     f.blocked_reason = Some("which DB?".into());
     f.blocked_by = Some("implementer".into());
     f.agents = vec![AgentSnapshot {
@@ -244,8 +251,9 @@ fn the_json_keeps_the_documented_shape() {
                 "blocked_reason": "which DB?",
                 "blocked_by": "implementer",
                 "summary": "Adds login",
-                "lifecycle": "wip",
-                "pr": null,
+                "lifecycle": "review",
+                "pr": "12",
+                "pr_checks": {"ci": "failing", "failing": ["test"], "conflicts": false, "draft": false},
                 "session": "app/login",
                 "session_exists": true,
                 "agents": [{
@@ -515,4 +523,18 @@ fn a_blocked_main_needs_its_answer_after_any_dialog_and_an_idle_one_never_stalls
             .kind,
         AttentionKind::None
     );
+}
+
+#[test]
+fn a_pr_s_ci_reads_failing_over_pending_over_passing() {
+    use crate::state::runtime::pr_poll::PrWatch;
+    let mut watch = PrWatch::default();
+    let ci = |w: &PrWatch| PrChecks::from(w).ci;
+    assert_eq!(ci(&watch), Ci::None);
+    watch.checks = 3;
+    assert_eq!(ci(&watch), Ci::Passing);
+    watch.pending = vec!["slow".into()];
+    assert_eq!(ci(&watch), Ci::Pending);
+    watch.failing = vec!["test".into()];
+    assert_eq!(ci(&watch), Ci::Failing);
 }

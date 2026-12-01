@@ -66,12 +66,15 @@ top bar jumps to a heading. A server that predates the docs shows no Docs button
 
 A feature's workspace is its agents' chats, with a tab per agent once it
 has two. The ⓘ in its top bar opens the feature's page: where it stands
-(what it needs, its status and PR, its activity) over its summary, brief
-and details; Up returns to the chat. While the feature is ready for
-review, a strip above the composer says so and leads to that page, whose
-Merge button sits at the bottom. A feature with no agents running opens
-straight on its page. Merge, Delete, and the shown agent's terminal and
-restart are in the chat's ⋮ menu.
+(what it needs, its status, its PR with its checks, its activity) over
+its summary, brief and details; Up returns to the chat. While the
+feature is ready for review, a strip above the composer says so and leads
+to that page, whose Merge button sits at the bottom. A feature with no
+agents running opens straight on its page. Merge, Delete, and the shown
+agent's terminal and restart are in the chat's ⋮ menu. In a
+`[github] ship` project a feature's row on its project's page names its
+PR with what pm's poll last saw of it: checks passing, pending or
+failing, a conflict, or a draft.
 
 ## Agents
 
@@ -92,8 +95,11 @@ agent added, started or forked is then shown.
 A feature's Merge is off while merging would not land its branch as it
 stands, with the reason under the menu's Merge, and on the feature's page
 under where it stands, or above its Merge button once it is ready:
-uncommitted changes, a paused merge or rebase, or a branch behind its
-base, which needs a rebase at a terminal first. The app
+uncommitted changes, a paused merge or rebase, a branch behind its
+base, which needs a rebase at a terminal first, commits not pushed, or,
+in a `[github] ship` project, a PR pm's poll saw in the last 10 minutes
+ahead of the branch, a draft, conflicting or failing its checks
+(still-running checks leave it on). The app
 asks each time the feature's chat or page shows, or its state changes,
 and every 25 s while its page is on screen, so a commit at a terminal
 shows without reopening it. A server too old to say leaves Merge on and

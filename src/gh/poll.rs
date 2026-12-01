@@ -38,6 +38,10 @@ pub struct OpenPr {
     pub mergeable: Mergeable,
     /// The checks failing on the head, in rollup order.
     pub failing: Vec<String>,
+    /// The checks still running or waiting on the head, in rollup order.
+    pub pending: Vec<String>,
+    /// How many checks the head has, whatever their outcome.
+    pub checks: usize,
 }
 
 #[derive(Deserialize)]
@@ -76,23 +80,29 @@ pub fn open_prs(repo_dir: &Path) -> Result<Vec<OpenPr>> {
         serde_json::from_str(&output).map_err(|e| PmError::Gh(format!("parse PR list: {e}")))?;
     Ok(parsed
         .into_iter()
-        .map(|pr| OpenPr {
-            number: pr.number.to_string(),
-            head_oid: pr.head_ref_oid,
-            is_draft: pr.is_draft,
-            review_decision: pr.review_decision.unwrap_or_default().to_uppercase(),
-            mergeable: match pr.mergeable.unwrap_or_default().to_uppercase().as_str() {
-                "MERGEABLE" => Mergeable::Mergeable,
-                "CONFLICTING" => Mergeable::Conflicting,
-                _ => Mergeable::Unknown,
-            },
-            failing: pr
-                .status_check_rollup
-                .unwrap_or_default()
-                .iter()
-                .filter(|c| outcome(c) == Outcome::Fail)
-                .map(name)
-                .collect(),
+        .map(|pr| {
+            let rollup = pr.status_check_rollup.unwrap_or_default();
+            let named = |want: Outcome| -> Vec<String> {
+                rollup
+                    .iter()
+                    .filter(|c| outcome(c) == want)
+                    .map(name)
+                    .collect()
+            };
+            OpenPr {
+                number: pr.number.to_string(),
+                head_oid: pr.head_ref_oid,
+                is_draft: pr.is_draft,
+                review_decision: pr.review_decision.unwrap_or_default().to_uppercase(),
+                mergeable: match pr.mergeable.unwrap_or_default().to_uppercase().as_str() {
+                    "MERGEABLE" => Mergeable::Mergeable,
+                    "CONFLICTING" => Mergeable::Conflicting,
+                    _ => Mergeable::Unknown,
+                },
+                failing: named(Outcome::Fail),
+                pending: named(Outcome::Pending),
+                checks: rollup.len(),
+            }
         })
         .collect())
 }
@@ -114,13 +124,15 @@ mod tests {
     use crate::gh::fake;
 
     #[test]
-    fn an_open_pr_reads_its_failing_checks_and_mergeability() {
+    fn an_open_pr_reads_its_checks_draft_and_mergeability() {
         let _gh = fake::install(|_| {
             Ok(r#"[
               {"number":7,"headRefOid":"abc","isDraft":false,"reviewDecision":"","mergeable":"CONFLICTING",
                "statusCheckRollup":[
                  {"__typename":"CheckRun","name":"test","status":"COMPLETED","conclusion":"FAILURE"},
                  {"__typename":"CheckRun","name":"slow","status":"IN_PROGRESS","conclusion":""},
+                 {"__typename":"CheckRun","name":"lint","status":"COMPLETED","conclusion":"SUCCESS"},
+                 {"__typename":"StatusContext","context":"ci/deploy","state":"PENDING"},
                  {"__typename":"StatusContext","context":"ci/legacy","state":"ERROR"}]},
               {"number":8,"headRefOid":"def","isDraft":true,"reviewDecision":null,"mergeable":"UNKNOWN",
                "statusCheckRollup":null}
@@ -129,8 +141,12 @@ mod tests {
         });
         let prs = open_prs(Path::new(".")).unwrap();
         assert_eq!(prs[0].failing, ["test", "ci/legacy"]);
+        assert_eq!(prs[0].pending, ["slow", "ci/deploy"]);
+        assert_eq!(prs[0].checks, 5);
+        assert!(!prs[0].is_draft);
         assert_eq!(prs[0].mergeable, Mergeable::Conflicting);
-        assert!(prs[1].failing.is_empty());
+        assert!(prs[1].failing.is_empty() && prs[1].pending.is_empty());
+        assert_eq!(prs[1].checks, 0);
         assert_eq!(prs[1].mergeable, Mergeable::Unknown);
         assert!(prs[1].is_draft);
     }

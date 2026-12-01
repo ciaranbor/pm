@@ -37,6 +37,7 @@ import dev.pm.app.model.FeatureSnapshot
 import dev.pm.app.model.Marks
 import dev.pm.app.model.Snapshot
 import dev.pm.app.model.activity
+import dev.pm.app.model.prChecksLabel
 import dev.pm.app.model.prLabel
 import dev.pm.app.model.progressLabel
 import java.time.Instant
@@ -368,8 +369,8 @@ fun headerNeedLine(attention: Attention, feature: FeatureSnapshot?): String? =
     else needLine(attention)
 
 /**
- * A feature's status and its PR's, in words: `in progress · PR #12 open`. A status its attention
- * badge already says (ready, blocked) is left out.
+ * A feature's status and its PR's, in words: `in progress · PR #12 open · checks pending`. A status
+ * its attention badge already says (ready, blocked) is left out.
  */
 fun statusLine(feature: FeatureSnapshot): String =
     listOfNotNull(
@@ -379,5 +380,6 @@ fun statusLine(feature: FeatureSnapshot): String =
             feature.pr?.let { pr ->
                 listOfNotNull("PR #$pr", prLabel(feature.lifecycle)).joinToString(" ")
             },
+            feature.pr?.let { prChecksLabel(feature.prChecks) },
         )
         .joinToString(" · ")

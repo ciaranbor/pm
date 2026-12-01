@@ -202,12 +202,25 @@ data class FeatureSnapshot(
     val summary: String? = null,
     val lifecycle: String = "",
     val pr: String? = null,
+    /**
+     * The PR as pm's poll last saw it; null outside a `[github] ship` project or an older server.
+     */
+    @SerialName("pr_checks") val prChecks: PrChecks? = null,
     val session: String = "",
     @SerialName("session_exists") val sessionExists: Boolean = false,
     val agents: List<AgentSnapshot> = emptyList(),
     val working: Boolean = false,
     @SerialName("background_since") val backgroundSince: String? = null,
     @SerialName("last_activity") val lastActivity: String? = null,
+)
+
+@Serializable
+data class PrChecks(
+    /** `failing`, `pending`, `passing` or `none`; a newer value reads as none. */
+    val ci: String = "",
+    val failing: List<String> = emptyList(),
+    val conflicts: Boolean = false,
+    val draft: Boolean = false,
 )
 
 @Serializable

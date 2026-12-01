@@ -102,7 +102,50 @@ class SnapshotTest {
     }
 }
 
+class PrChecksTest {
+    private fun feature(pr: String) =
+        Snapshot.parse("""{"version": 1, "features": [{"project": "a", "name": "f", $pr}]}""")
+            .feature("a", "f")!!
+
+    @Test
+    fun a_polled_pr_shows_its_number_with_what_the_poll_saw() {
+        assertEquals(
+            "PR #12 · checks pending",
+            prLine(Snapshot.parse(SNAPSHOT).feature("app", "search")!!),
+        )
+        assertEquals(
+            "PR #7 · draft · conflicts · 2 failing",
+            prLine(
+                feature(
+                    """"pr": "7", "pr_checks": {"ci": "failing", "failing": ["test", "lint"],
+                       "conflicts": true, "draft": true}"""
+                )
+            ),
+        )
+        assertEquals(
+            "PR #7 · checks passing",
+            prLine(feature(""""pr": "7", "pr_checks": {"ci": "passing"}""")),
+        )
+    }
+
+    @Test
+    fun a_pr_the_poll_has_not_seen_shows_its_number_alone() {
+        assertEquals("PR #7", prLine(feature(""""pr": "7"""")))
+        assertEquals("PR #7", prLine(feature(""""pr": "7", "pr_checks": {"ci": "none"}""")))
+        assertNull(prLine(feature(""""pr": null""")))
+    }
+}
+
 class MarksTest {
+    @Test
+    fun a_pr_s_kinds_are_known_and_drawn_as_trouble() {
+        assertEquals(AttentionKind.Conflicts, AttentionKind.of("conflicts"))
+        assertEquals(AttentionKind.CiFailing, AttentionKind.of("ci-failing"))
+        for (kind in listOf(AttentionKind.Conflicts, AttentionKind.CiFailing)) {
+            assertEquals(Tone.Danger, Marks.attention(kind)?.tone)
+        }
+    }
+
     @Test
     fun an_attention_kind_that_means_an_agent_state_is_drawn_as_that_state() {
         assertEquals(Marks.agent(AgentState.Asking), Marks.attention(AttentionKind.Asking))

@@ -12,6 +12,8 @@ enum class AttentionKind(val wire: String) {
     Dead("dead"),
     Unarmed("unarmed"),
     Denied("denied"),
+    Conflicts("conflicts"),
+    CiFailing("ci-failing"),
     Stalled("stalled"),
     None("none"),
 
@@ -73,6 +75,8 @@ enum class Glyph {
     Broom,
     CheckCircle,
     Ban,
+    Fork,
+    Bug,
     Pause,
     Unknown,
 }
@@ -85,7 +89,7 @@ enum class Tone {
     /** Waiting on the user: asking, blocked. */
     Attention,
 
-    /** Something broke: dead. */
+    /** Something broke: dead, a PR conflicting or failing its checks. */
     Danger,
 
     /** Going well: working, ready. */
@@ -130,6 +134,8 @@ object Marks {
             AttentionKind.Dead -> agent(AgentState.Dead)
             AttentionKind.Unarmed -> agent(AgentState.Unarmed)
             AttentionKind.Denied -> Mark(Glyph.Ban, Tone.Caution)
+            AttentionKind.Conflicts -> Mark(Glyph.Fork, Tone.Danger)
+            AttentionKind.CiFailing -> Mark(Glyph.Bug, Tone.Danger)
             AttentionKind.Stalled -> Mark(Glyph.Pause, Tone.Caution)
             AttentionKind.Unknown -> Mark(Glyph.Unknown, Tone.Neutral)
             AttentionKind.None -> null
@@ -152,6 +158,35 @@ fun prLabel(lifecycle: String): String? =
         "merged" -> "merged"
         "stale" -> "closed"
         else -> null
+    }
+
+/**
+ * What pm's poll last saw of a feature's PR, in words: `draft · conflicts · 2 failing`; null when
+ * there is nothing to say, as without a poll.
+ */
+fun prChecksLabel(checks: PrChecks?): String? {
+    if (checks == null) return null
+    val ci =
+        when (checks.ci) {
+            "failing" ->
+                checks.failing.size.takeIf { it > 0 }?.let { "$it failing" } ?: "checks failing"
+            "pending" -> "checks pending"
+            "passing" -> "checks passing"
+            else -> null
+        }
+    return listOfNotNull(
+            "draft".takeIf { checks.draft },
+            "conflicts".takeIf { checks.conflicts },
+            ci,
+        )
+        .joinToString(" · ")
+        .ifEmpty { null }
+}
+
+/** A feature's PR number with what pm's poll last saw of it: `PR #12 · checks passing`. */
+fun prLine(feature: FeatureSnapshot): String? =
+    feature.pr?.let { pr ->
+        listOfNotNull("PR #$pr", prChecksLabel(feature.prChecks)).joinToString(" · ")
     }
 
 /** What a scope's activity line shows. */

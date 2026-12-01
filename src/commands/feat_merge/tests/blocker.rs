@@ -4,12 +4,6 @@
 use super::*;
 use crate::git::run_git;
 
-fn commit(repo: &Path, file: &str) {
-    std::fs::write(repo.join(file), file).unwrap();
-    git::stage_file(repo, file).unwrap();
-    git::commit(repo, file).unwrap();
-}
-
 #[test]
 fn a_device_is_told_why_merge_is_off_whenever_the_cli_would_refuse_or_the_branch_is_behind() {
     let dir = tempdir().unwrap();
@@ -91,6 +85,18 @@ fn a_feature_already_merged_only_cleans_up_so_is_never_behind() {
     let mut state = FeatureState::load(&features_dir, "login").unwrap();
     state.status = FeatureStatus::Merged;
     state.save(&features_dir, "login").unwrap();
+
+    assert_eq!(super::blocker(&project, &registry, "login").unwrap(), None);
+}
+
+#[test]
+fn a_feature_kept_after_its_merge_and_committed_to_since_is_not_behind() {
+    let dir = tempdir().unwrap();
+    let server = TestServer::new();
+    let (project, registry, _) = server.setup_project_with_feature_no_tmux(dir.path(), "login");
+    TestServer::add_feature_commit(&project, "login");
+    feat_merge(&project, &registry, "login", true, server.name()).unwrap();
+    commit(&project.join("login"), "later.txt");
 
     assert_eq!(super::blocker(&project, &registry, "login").unwrap(), None);
 }
