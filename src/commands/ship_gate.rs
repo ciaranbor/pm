@@ -13,7 +13,8 @@ use crate::git;
 use crate::state::feature::FeatureState;
 use crate::state::{paths, project};
 
-/// How many uncommitted paths a refusal names before eliding the rest.
+/// How many uncommitted paths or unsigned commits a refusal names before
+/// eliding the rest.
 const NAMED_PATHS: usize = 5;
 
 /// Whether a feature running `workflow` ships its work as a PR: the
@@ -33,17 +34,9 @@ pub fn check(project_root: &Path, name: &str, feature: &FeatureState) -> Result<
 
     let changed = git::changed_paths(&worktree)?;
     if !changed.is_empty() {
-        let mut named: Vec<&str> = changed
-            .iter()
-            .take(NAMED_PATHS)
-            .map(String::as_str)
-            .collect();
-        if changed.len() > NAMED_PATHS {
-            named.push("…");
-        }
         return refuse(format!(
             "has uncommitted changes; commit them first:\n  {}",
-            named.join("\n  ")
+            named(&changed)
         ));
     }
 
@@ -59,6 +52,19 @@ pub fn check(project_root: &Path, name: &str, feature: &FeatureState) -> Result<
     }
     if git::commits_beyond(&worktree, &feature.branch, &bases)? == 0 {
         return Ok(());
+    }
+
+    if project::github(project_root).signoff == Some(true) {
+        let unsigned = git::unsigned_commits(&worktree, &feature.branch, &bases)?;
+        if !unsigned.is_empty() {
+            return refuse(format!(
+                "has commits without a `Signed-off-by:` trailer, which this project \
+                 requires:\n  {}\nAn unpushed last commit can be signed with \
+                 `git commit --amend -s --no-edit`; signing earlier or pushed commits \
+                 rewrites history, which needs a force-push.",
+                named(&unsigned)
+            ));
+        }
     }
 
     if feature.pr.is_empty() {
@@ -94,6 +100,15 @@ pub fn check(project_root: &Path, name: &str, feature: &FeatureState) -> Result<
         ));
     }
     Ok(())
+}
+
+/// The first `NAMED_PATHS` of `items`, one per indented line.
+fn named(items: &[String]) -> String {
+    let mut shown: Vec<&str> = items.iter().take(NAMED_PATHS).map(String::as_str).collect();
+    if items.len() > NAMED_PATHS {
+        shown.push("…");
+    }
+    shown.join("\n  ")
 }
 
 #[cfg(test)]
@@ -148,6 +163,33 @@ mod tests {
         fn check(&self) -> Result<()> {
             check(&self.project, "login", &self.feature())
         }
+
+        fn require_signoff(&self) {
+            let pm_dir = paths::pm_dir(&self.project);
+            let mut config = ProjectConfig::load(&pm_dir).unwrap();
+            config.github.signoff = Some(true);
+            config.save(&pm_dir).unwrap();
+        }
+
+        /// Commit on the feature branch, signed off when `signed`.
+        fn commit_signed(&self, signed: bool, message: &str) -> String {
+            let worktree = self.project.join("login");
+            let mut args = vec!["commit", "--allow-empty", "-m", message];
+            if signed {
+                args.push("-s");
+            }
+            run(&worktree, &args);
+            git::branch_commit(&worktree, "login").unwrap().unwrap()
+        }
+    }
+
+    fn run(dir: &Path, args: &[&str]) {
+        let out = std::process::Command::new("git")
+            .current_dir(dir)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "git {args:?}: {out:?}");
     }
 
     /// A `gh pr view` reply for a PR at `head` with `rollup` as its checks.
@@ -194,14 +236,6 @@ mod tests {
         let fx = Fixture::new(true);
         let main = paths::main_worktree(&fx.project);
         let origin = fx.dir.path().join("origin.git");
-        let run = |dir: &Path, args: &[&str]| {
-            let out = std::process::Command::new("git")
-                .current_dir(dir)
-                .args(args)
-                .output()
-                .unwrap();
-            assert!(out.status.success(), "git {args:?}: {out:?}");
-        };
         git::init_bare(&origin).unwrap();
         run(
             &main,
@@ -346,5 +380,53 @@ mod tests {
         let inbox =
             crate::messages::check(&paths::messages_dir(&fx.project), "main", "main").unwrap();
         assert!(inbox.is_empty());
+    }
+
+    #[test]
+    fn an_unsigned_commit_of_its_own_is_refused_and_named_before_asking_github() {
+        let fx = Fixture::new(true);
+        fx.require_signoff();
+        fx.commit_signed(true, "signed work");
+        fx.commit_signed(false, "unsigned work");
+        fx.set_feature(|s| s.pr = "7".to_string());
+        let gh = fake::install(|args| panic!("unexpected gh call: {args:?}"));
+        let why = refusal(fx.check());
+        assert!(why.contains("Signed-off-by"), "{why}");
+        assert!(why.contains("unsigned work"), "{why}");
+        assert!(!why.contains(" signed work"), "{why}");
+        assert!(gh.calls().is_empty());
+    }
+
+    #[test]
+    fn signed_commits_go_on_to_the_pr_checks() {
+        let fx = Fixture::new(true);
+        fx.require_signoff();
+        let head = fx.commit_signed(true, "signed work");
+        fx.set_feature(|s| s.pr = "7".to_string());
+        let _gh = fake::install(move |_| Ok(pr_reply(&head, "")));
+        fx.check().unwrap();
+    }
+
+    #[test]
+    fn an_unsigned_commit_from_the_base_does_not_count() {
+        let fx = Fixture::new(true);
+        fx.require_signoff();
+        let main = paths::main_worktree(&fx.project);
+        run(&main, &["commit", "--allow-empty", "-m", "base work"]);
+        let worktree = fx.project.join("login");
+        run(&worktree, &["merge", "--no-edit", "main"]);
+        let head = fx.commit_signed(true, "signed work");
+        fx.set_feature(|s| s.pr = "7".to_string());
+        let _gh = fake::install(move |_| Ok(pr_reply(&head, "")));
+        fx.check().unwrap();
+    }
+
+    #[test]
+    fn without_signoff_unsigned_commits_pass() {
+        let fx = Fixture::new(true);
+        let head = fx.commit_signed(false, "unsigned work");
+        fx.set_feature(|s| s.pr = "7".to_string());
+        let _gh = fake::install(move |_| Ok(pr_reply(&head, "")));
+        fx.check().unwrap();
     }
 }

@@ -38,13 +38,28 @@ pub fn fresh_base(project_root: &Path) -> bool {
         .unwrap_or(false)
 }
 
+/// What `pm feat new` prepends to a feature's branch: `branch_prefix`
+/// under `[project]`, project over global, unset meaning none.
+pub fn branch_prefix(project_root: &Path) -> String {
+    ProjectConfig::load(&paths::pm_dir(project_root))
+        .ok()
+        .and_then(|c| c.project.branch_prefix)
+        .or_else(|| GlobalConfig::load_or_default().project.branch_prefix)
+        .unwrap_or_default()
+}
+
 /// Whether the project ships each feature as a GitHub PR: `ship` under
 /// `[github]`, project config only, unset meaning no.
 pub fn ships_to_github(project_root: &Path) -> bool {
+    github(project_root).ship.unwrap_or(false)
+}
+
+/// The project's `[github]` settings, project config only, all unset when
+/// it doesn't load.
+pub fn github(project_root: &Path) -> GithubConfig {
     ProjectConfig::load(&paths::pm_dir(project_root))
-        .ok()
-        .and_then(|c| c.github.ship)
-        .unwrap_or(false)
+        .map(|c| c.github)
+        .unwrap_or_default()
 }
 
 /// Check whether creating a new feature would exceed the configured limit.

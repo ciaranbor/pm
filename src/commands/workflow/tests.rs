@@ -115,10 +115,36 @@ fn show_appends_shipping_guidance_only_in_a_shipping_project() {
     config.github.ship = Some(true);
     config.save(&pm_dir).unwrap();
     let shipping = show(&root, "feat").unwrap().unwrap();
-    assert_eq!(
-        shipping,
-        format!("{plain}\n{}", shipping::SHIPPING_GUIDANCE)
+    assert!(shipping.starts_with(&format!("{plain}\n## Shipping to GitHub\n")));
+    assert!(shipping.contains("CONTRIBUTING.md"), "{shipping}");
+    assert!(shipping.contains("imperative messages"), "{shipping}");
+    assert!(!shipping.contains("-s`"), "{shipping}");
+    assert!(!shipping.contains("--signoff"), "{shipping}");
+}
+
+#[test]
+fn show_carries_the_projects_commit_conventions_into_shipping() {
+    let (_dir, root) = setup_project_root();
+    write_workflow(&root, "demo", "description = \"d\"\n", "# demo\n");
+    write_feature_state(&paths::features_dir(&root), "feat", Some("demo"));
+    let mut config = crate::testing::project_config("proj");
+    config.github.ship = Some(true);
+    config.github.commit_style = Some("Conventional Commits: type(scope): summary".to_string());
+    config.github.signoff = Some(true);
+    config.save(&paths::pm_dir(&root)).unwrap();
+
+    let body = show(&root, "feat").unwrap().unwrap();
+    assert!(
+        body.contains("Conventional Commits: type(scope): summary"),
+        "{body}"
     );
+    assert!(!body.contains("imperative messages"), "{body}");
+    assert!(body.contains("`git commit -s`"), "{body}");
+    assert!(
+        body.contains("`git merge --signoff origin/<base>`"),
+        "{body}"
+    );
+    assert!(body.contains("CONTRIBUTING.md"), "{body}");
 }
 
 #[test]

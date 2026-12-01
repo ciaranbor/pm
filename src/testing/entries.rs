@@ -61,6 +61,7 @@ pub fn project_config(name: &str) -> ProjectConfig {
             name: name.to_string(),
             max_features: None,
             fresh_base: None,
+            branch_prefix: None,
         },
         agents: AgentsConfig::default(),
         harness: Default::default(),

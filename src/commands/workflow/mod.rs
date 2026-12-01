@@ -101,7 +101,9 @@ pub fn show(project_root: &Path, scope: &str) -> Result<Option<String>> {
         && crate::commands::ship_gate::applies(project_root, Some(&workflow_name))
     {
         body.push('\n');
-        body.push_str(shipping::SHIPPING_GUIDANCE);
+        body.push_str(&shipping::guidance(&crate::state::project::github(
+            project_root,
+        )));
     }
     Ok(Some(body))
 }

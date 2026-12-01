@@ -18,6 +18,7 @@ fn registered_project(home: &std::path::Path, name: &str) -> std::path::PathBuf 
             name: name.to_string(),
             max_features: None,
             fresh_base: None,
+            branch_prefix: None,
         },
         agents: Default::default(),
         harness: Default::default(),

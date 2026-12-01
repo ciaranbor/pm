@@ -34,6 +34,16 @@ pub struct GithubConfig {
     /// Unset means no.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ship: Option<bool>,
+    /// The project's commit message style, free text (e.g. "Conventional
+    /// Commits: type(scope): summary"), told to a shipping feature's team
+    /// for its commit subjects and PR title. Unset means imperative messages.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub commit_style: Option<String>,
+    /// Every commit a shipping feature makes carries a `Signed-off-by:`
+    /// trailer, and `pm feat status ready` refuses until it does. Unset
+    /// means no.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signoff: Option<bool>,
 }
 
 pub(super) fn is_default<T: Default + PartialEq>(value: &T) -> bool {
@@ -78,6 +88,10 @@ pub struct ProjectInfo {
     /// remote copy (`pm feat new --fresh`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fresh_base: Option<bool>,
+    /// Prepended verbatim to the branch `pm feat new` creates; the feature
+    /// name leaves it out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch_prefix: Option<String>,
 }
 
 /// Global configuration stored at ~/.config/pm/config.toml.
@@ -158,6 +172,8 @@ pub struct GlobalProjectConfig {
     pub max_features: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fresh_base: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch_prefix: Option<String>,
 }
 
 impl GlobalConfig {
@@ -373,6 +389,7 @@ default = "implementer"
             name: "myapp".to_string(),
             max_features: None,
             fresh_base: None,
+            branch_prefix: None,
         };
         let serialized = toml::to_string_pretty(&info).unwrap();
         assert!(!serialized.contains("max_features"));
@@ -384,6 +401,7 @@ default = "implementer"
             name: "myapp".to_string(),
             max_features: Some(3),
             fresh_base: None,
+            branch_prefix: None,
         };
         let serialized = toml::to_string_pretty(&info).unwrap();
         assert!(serialized.contains("max_features = 3"));

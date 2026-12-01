@@ -372,6 +372,15 @@ of its checks is failing or still running, naming the ones that are; a PR
 with no checks passes. A feature with no commits of its own and a clean
 worktree, and a `pm feat review` feature, are exempt.
 
+The shipping steps tell agents to follow the repo's contributing guide
+(`CONTRIBUTING.md` at its root, in `.github/` or in `docs/`). Two project
+settings refine them: **`commit_style`**, free text such as "Conventional
+Commits: type(scope): summary", replaces imperative messages for commit
+subjects and the PR title, and wins over the guide; **`signoff = true`** has
+agents sign off commits (`git commit -s`, `git merge --signoff`), and `pm
+feat status ready` refuses while any of the feature's own non-merge commits
+lacks a `Signed-off-by:` trailer.
+
 In such a project pm also watches each feature's open PR, so `pm feat sync`
 is never needed (it polls at once). Every few minutes, while any agent of
 the project waits between turns (an idle `main` is enough), pm asks GitHub
@@ -837,10 +846,13 @@ reviewer = "read-only"       # codex's -s sandbox mode, as reviewer runs on code
 [project]
 max_features = 6             # refuse feat new / feat adopt beyond 6 unmerged features
 fresh_base = true            # feat new on main starts from the remote's main (see --fresh)
+branch_prefix = "ciaran/"    # feat new login → branch ciaran/login, feature login
 
 [github]
 merge_method = "squash"      # how pm feat merge merges a feature's PR (see Finish a feature)
 ship = true                  # agents open each feature's PR; ready waits for green CI (ditto)
+commit_style = "Conventional Commits: type(scope): summary"  # shipping agents' commit subjects and PR title
+signoff = true               # shipping agents sign off commits; ready refuses unsigned ones
 ```
 
 **Rows.** Keys are the `--agent` definition, not the display name: an agent
@@ -887,6 +899,9 @@ their next idle.
 merged or stale); the project value beats the global one, and unset means
 no cap. **`[project] fresh_base`** resolves the same way, unset meaning
 off; when the fetch fails it warns and starts from the local main.
+**`[project] branch_prefix`** (e.g. `"ciaran/"`) resolves the same way:
+`pm feat new login` and `pm feat new ciaran/login` both create branch
+`ciaran/login`, feature `login`.
 
 ### Where pm keeps its files
 
