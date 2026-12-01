@@ -79,3 +79,46 @@ fn a_client_gone_since_the_read_fails_no_refresh() {
     let now = published(&server);
     assert_eq!(values(&now.sessions, &session, &[ATTENTION]), ["blocked"]);
 }
+
+#[test]
+fn a_difference_longer_than_one_tmux_command_takes_is_published_whole() {
+    let dir = tempdir().unwrap();
+    let server = TestServer::own("refresh-many");
+    let (project, projects_dir, project_name) = server.setup_project(dir.path());
+    let features: Vec<String> = (0..20)
+        .map(|i| format!("feature-{i:02}-with-a-name-as-long-as-a-descriptive-branch"))
+        .collect();
+    let reason = "waiting on the user to choose between the two designs in the summary ".repeat(3);
+    for feature in &features {
+        crate::testing::feature_state(feature)
+            .save(&paths::features_dir(&project), feature)
+            .unwrap();
+        feat_status(
+            &project,
+            feature,
+            Progress::Blocked,
+            Some(&reason),
+            None,
+            crate::testing::NO_SERVER,
+        )
+        .unwrap();
+        tmux::create_session(
+            server.name(),
+            &tmux::session_name(&project_name, feature),
+            dir.path(),
+        )
+        .unwrap();
+    }
+
+    refresh(&projects_dir, server.name()).unwrap();
+
+    let now = published(&server);
+    for feature in &features {
+        let session = tmux::session_name(&project_name, feature);
+        assert_eq!(
+            values(&now.sessions, &session, &[PROJECT, FEATURE, ATTENTION]),
+            [project_name.as_str(), feature.as_str(), "blocked"]
+        );
+    }
+    assert_eq!(now.global.get(COUNT), features.len().to_string());
+}

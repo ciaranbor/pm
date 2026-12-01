@@ -150,6 +150,26 @@ fn the_count_is_the_sessions_that_publish_an_attention() {
 }
 
 #[test]
+fn an_alert_is_announced_before_it_is_recorded() {
+    let published = Options {
+        sessions: vec![Holder::session("app/login", &[(PROJECT, "app")])],
+        ..Options::default()
+    };
+
+    let commands = commands(&ready_feature(false), &published, jiff::Timestamp::now());
+    let first = |name: &str| {
+        commands
+            .iter()
+            .position(|c| c[0] == "set-option" && c.iter().any(|a| a == name))
+            .unwrap()
+    };
+    assert!(
+        first(ANNOUNCEMENT) < first(ALERTED),
+        "a write cut short between them would lose the alert"
+    );
+}
+
+#[test]
 fn a_kind_alerts_once_per_episode_however_often_it_is_outranked() {
     let dir = tempdir().unwrap();
     let server = OwnServer::start("episode");
