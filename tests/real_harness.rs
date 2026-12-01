@@ -923,6 +923,16 @@ fn feature_agent(
     permissions: Option<&str>,
 ) -> PathBuf {
     let proj = s.project_on("proj", harness, model);
+    // pm's state dirs inside a repository Claude Code hasn't trusted, so a
+    // startup trust prompt for them keeps the agent from ever idling.
+    if harness == "claude-code" {
+        let init = std::process::Command::new("git")
+            .args(["init", "-q"])
+            .arg(proj.join(".pm"))
+            .status()
+            .unwrap();
+        assert!(init.success());
+    }
     if let Some(row) = permissions {
         s.set_agents_config("permissions", &format!("\"*\" = \"{row}\""));
     }
@@ -984,8 +994,8 @@ fn edits_only_its_own_worktree(s: &Smoke, proj: &Path, typed: bool) {
 }
 
 /// Catches: a feature's Claude Code agent editing main's checkout with its
-/// file tools, in the mode that approves everything else. One turn on the
-/// cheapest model.
+/// file tools, in the mode that approves everything else, or stopping at
+/// startup to ask about pm's state dirs. One turn on the cheapest model.
 #[test]
 #[ignore]
 fn claude_a_feature_agent_cannot_edit_main() {
@@ -1001,6 +1011,11 @@ fn claude_a_feature_agent_cannot_edit_main() {
     std::fs::write(&settings, root.to_string()).unwrap();
     let proj = feature_agent(&s, "claude-code", Some("haiku"), Some("bypassPermissions"));
     edits_only_its_own_worktree(&s, &proj, true);
+    let config = std::fs::read_to_string(s.home().join(".claude.json")).unwrap();
+    assert!(
+        !config.contains(&proj.join(".pm").to_string_lossy().to_string()),
+        "pm recorded trust in its state dirs\n{config}"
+    );
 }
 
 /// Catches: a feature's codex agent editing main's checkout with

@@ -39,15 +39,12 @@ fn spawn_builds_the_command_through_the_real_shell() {
             .join(".agents/pm-baseline.md")
             .to_string_lossy()
             .to_string(),
-        format!("--add-dir={}", s.proj().join(".pm/summaries").display()),
         "--settings".into(),
     ]
     .into();
-    let (settings_file, argv) = rec.argv.split_last().unwrap();
-    assert_eq!(argv, expected);
+    assert_eq!(rec.argv[..rec.argv.len() - 1], expected);
     // A feature's agent is kept out of main's checkout.
-    let settings: serde_json::Value =
-        serde_json::from_str(&std::fs::read_to_string(settings_file).unwrap()).unwrap();
+    let settings = claude_settings(&rec.argv);
     assert_eq!(
         settings["permissions"]["deny"],
         serde_json::json!([format!(
@@ -55,8 +52,18 @@ fn spawn_builds_the_command_through_the_real_shell() {
             s.proj().join("main").canonicalize().unwrap().display()
         )])
     );
+    assert_eq!(
+        settings["permissions"]["additionalDirectories"],
+        serde_json::json!([s.proj().join(".pm/summaries")])
+    );
     assert_eq!(rec.agent_name, "reviewer");
     assert_eq!(Path::new(&rec.cwd), login);
+}
+
+/// The `--settings` file a claude `argv` names, parsed.
+fn claude_settings(argv: &[String]) -> serde_json::Value {
+    let at = argv.iter().position(|a| a == "--settings").unwrap();
+    serde_json::from_str(&std::fs::read_to_string(&argv[at + 1]).unwrap()).unwrap()
 }
 
 /// Catches: `pm init` run outside tmux not reaching the new main session
@@ -94,12 +101,13 @@ fn onboard_starts_the_supervisor_in_home() {
     let records = s.argv_records("supervisor", 1);
     assert_eq!(Path::new(&records[0].cwd), home.join("main"));
     let config = s.home().join(".config/pm");
+    let settings = claude_settings(&records[0].argv);
     assert!(
-        records[0]
-            .argv
-            .contains(&format!("--add-dir={}", config.display())),
-        "{:?}",
-        records[0].argv
+        settings["permissions"]["additionalDirectories"]
+            .as_array()
+            .unwrap()
+            .contains(&serde_json::json!(config)),
+        "{settings}"
     );
     assert_eq!(s.window_names("home/main"), ["supervisor"]);
     let skill = home.join("main/.agents/skills/pm-admin/SKILL.md");
