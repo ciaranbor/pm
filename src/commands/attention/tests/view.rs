@@ -45,6 +45,41 @@ fn ready_progress_or_an_approved_pr_can_merge() {
 }
 
 #[test]
+fn a_red_pr_hides_ready_and_ranks_below_an_agent_needing_the_user_a_conflict_first() {
+    use crate::commands::pr_poll::PrStanding;
+    let mut f = feature(Progress::Ready, FeatureStatus::Approved);
+    f.agents = vec![agent("implementer", AgentState::Busy, 0)];
+    f.pr_standing = Some(PrStanding::CiFailing(vec!["test".into(), "lint".into()]));
+    assert_eq!(attention(&f).kind, AttentionKind::CiFailing);
+    assert_eq!(attention(&f).detail.as_deref(), Some("test, lint"));
+
+    f.pr_standing = Some(PrStanding::Conflicts {
+        base: "main".into(),
+    });
+    assert_eq!(attention(&f).kind, AttentionKind::Conflicts);
+    assert_eq!(
+        attention(&f).detail.as_deref(),
+        Some("merge conflict with main")
+    );
+
+    for (state, needs) in [
+        (AgentState::Dead, AttentionKind::Dead),
+        (AgentState::Unarmed, AttentionKind::Unarmed),
+    ] {
+        f.agents = vec![agent("implementer", state, 0)];
+        assert_eq!(kind(&f), needs);
+    }
+    f.agents = vec![AgentSnapshot {
+        denied: Some("Bash: rm -rf /tmp/x".into()),
+        ..agent("implementer", AgentState::Idle, 0)
+    }];
+    assert_eq!(kind(&f), AttentionKind::Denied);
+
+    f.progress = Progress::Blocked;
+    assert_eq!(kind(&f), AttentionKind::Blocked);
+}
+
+#[test]
 fn a_feature_is_ready_only_while_none_of_its_agents_is_busy() {
     for (progress, lifecycle) in [
         (Progress::Ready, FeatureStatus::Review),
@@ -236,6 +271,8 @@ fn the_json_keeps_the_documented_shape() {
         AttentionKind::Dead,
         AttentionKind::Unarmed,
         AttentionKind::Denied,
+        AttentionKind::Conflicts,
+        AttentionKind::CiFailing,
         AttentionKind::Stalled,
         AttentionKind::None,
     ]
@@ -245,7 +282,15 @@ fn the_json_keeps_the_documented_shape() {
     assert_eq!(
         kinds,
         [
-            "cleanup", "ready", "dead", "unarmed", "denied", "stalled", "none"
+            "cleanup",
+            "ready",
+            "dead",
+            "unarmed",
+            "denied",
+            "conflicts",
+            "ci-failing",
+            "stalled",
+            "none"
         ]
     );
     let states: Vec<serde_json::Value> = [

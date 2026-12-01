@@ -13,7 +13,7 @@ use super::scope::{
     cwd_project_root, optional_project_root, resolve_feature_name, resolve_scope_with_flag,
 };
 use super::window::{
-    agent_window, publish, push, restart_at_idle, running_agent, tmux_server_from_env,
+    agent_window, pr_poll, publish, push, restart_at_idle, running_agent, tmux_server_from_env,
 };
 use crate::cli::*;
 
@@ -131,6 +131,15 @@ pub(super) fn run(cmd: HarnessCommands) -> Result<()> {
                 waiter_sweeper(tmux_server_from_env().as_deref()),
                 &mut waiter_turns(),
             )),
+            HarnessHooksCommands::PrPoll => {
+                let root = cwd_project_root()?;
+                if let Some(_claim) = commands::pr_poll::claim_if_due(&root, jiff::Timestamp::now())
+                {
+                    let _ = commands::pr_poll::run(&root, tmux_server_from_env().as_deref());
+                    push();
+                }
+                Ok(())
+            }
             HarnessHooksCommands::RestartAtIdle { agent, scope } => {
                 let root = cwd_project_root()?;
                 commands::restart_at_idle::run(
@@ -338,6 +347,7 @@ fn waiter_sweeper(server: Option<&str>) -> Sweeper<'_> {
     Sweeper {
         tmux_server: server,
         on_delivered: &push,
+        poll_prs: &pr_poll,
     }
 }
 

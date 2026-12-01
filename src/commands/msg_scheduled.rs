@@ -168,12 +168,14 @@ fn local(at: Timestamp) -> String {
 /// error other than a missing recipient, before it is failed for good.
 const RETRY_WINDOW: jiff::SignedDuration = jiff::SignedDuration::from_mins(10);
 
-/// How a waiter sweeps: the tmux server sends heal through, and what it
-/// does once a sweep delivered something.
+/// How a waiter sweeps: the tmux server sends heal through, what it does
+/// once a sweep delivered something, and how it starts the project's PR
+/// poll ([`pr_poll`](super::pr_poll)) when one is due.
 #[derive(Clone, Copy)]
 pub struct Sweeper<'a> {
     pub tmux_server: Option<&'a str>,
     pub on_delivered: &'a dyn Fn(),
+    pub poll_prs: &'a dyn Fn(&Path),
 }
 
 /// What a sweep did.

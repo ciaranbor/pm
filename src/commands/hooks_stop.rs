@@ -103,8 +103,9 @@ pub fn turn_waiter(
 }
 
 /// Send the project's due scheduled sends ([`msg_scheduled`]), logging
-/// what became of each.
+/// what became of each, and start its PR poll if one is due.
 fn sweep(project_root: &std::path::Path, scope: &str, agent: &str, sweeper: Sweeper<'_>) {
+    (sweeper.poll_prs)(project_root);
     let swept =
         msg_scheduled::deliver_due(project_root, jiff::Timestamp::now(), sweeper.tmux_server);
     for line in &swept.lines {
@@ -364,12 +365,14 @@ mod tests {
     pub(super) const NO_SWEEP: Sweeper = Sweeper {
         tmux_server: None,
         on_delivered: &|| {},
+        poll_prs: &|_| {},
     };
 
     pub(super) fn sweeper(server: &crate::testing::TestServer) -> Sweeper<'_> {
         Sweeper {
             tmux_server: server.name(),
             on_delivered: &|| {},
+            poll_prs: &|_| {},
         }
     }
 
@@ -681,6 +684,7 @@ mod tests {
             Sweeper {
                 tmux_server: server.name(),
                 on_delivered: &|| pushed.set(pushed.get() + 1),
+                poll_prs: &|_| {},
             },
             Some(Duration::from_millis(10)),
             &mut |_, _| {},

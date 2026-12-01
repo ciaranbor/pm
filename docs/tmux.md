@@ -70,6 +70,8 @@ and a session's activity `<gear> working`, `<spinner> background 1d` or
 | `nf-md-skull` | red | `dead` | `dead` |
 | `nf-fa-bell_slash` | magenta | `unarmed` | `unarmed` |
 | `nf-fa-ban` | yellow | | `denied` |
+| `nf-fa-code_fork` | red | | `conflicts` |
+| `nf-fa-bug` | red | | `ci-failing` |
 | `nf-fa-pause` | yellow | | `stalled` |
 | `nf-fa-gear` | green | `busy` | |
 | `nf-fa-spinner` | green | `background` | |

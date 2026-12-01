@@ -8,13 +8,12 @@
 //! workflow); `pm doctor` reports such leftovers.
 //!
 //! Each workflow directory contains:
-//! - `config.toml` — machine-readable: description, agents, brief_agents list
+//! - `config.toml` — machine-readable: description, agents, brief_agents,
+//!   summary_owner
 //! - `workflow.md` — human-readable routing prose, surfaced by
 //!   `pm workflow show`
 //!
-//! The TOML schema is intentionally minimal — v1 only uses `description`,
-//! `agents`, and `brief_agents`. New fields can be added later without
-//! breaking on-disk files.
+//! New fields can be added without breaking on-disk files.
 
 use std::path::{Path, PathBuf};
 
@@ -60,6 +59,11 @@ pub struct WorkflowDef {
     /// Spawning is *not* its job — that's `agents`.
     #[serde(default)]
     pub brief_agents: Vec<String>,
+    /// The member of `agents` who writes the summary and whom pm tells of
+    /// a failing or conflicting PR. A workflow without one gets no such
+    /// message.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub summary_owner: Option<String>,
 }
 
 impl WorkflowDef {
@@ -100,7 +104,8 @@ impl WorkflowDef {
     /// Validate the workflow's spawn set:
     ///   1. every member of `agents` has a definition file in a canonical
     ///      store (see [`definition_paths`]), and
-    ///   2. every `brief_agents` entry is a member of `agents`.
+    ///   2. every `brief_agents` entry, and the `summary_owner`, is a member
+    ///      of `agents`.
     ///
     /// The feature worktree typically doesn't exist yet when this runs, so
     /// it isn't consulted.
@@ -150,6 +155,14 @@ impl WorkflowDef {
                      `agents`. Every brief recipient must be a member of the spawned team."
                 )));
             }
+        }
+        if let Some(owner) = &self.summary_owner
+            && !team.contains(owner)
+        {
+            return Err(PmError::SafetyCheck(format!(
+                "workflow '{workflow_name}' names '{owner}' as `summary_owner` but not in \
+                 `agents`. The summary owner must be a member of the spawned team."
+            )));
         }
         Ok(())
     }
@@ -687,6 +700,25 @@ brief_agents = ["reviewer"]
         let def = WorkflowDef::load(dir.path(), "demo").unwrap();
         let result = def.validate_with_home(dir.path(), "demo", Some(dir.path()));
         assert!(matches!(result.unwrap_err(), PmError::SafetyCheck(_)));
+    }
+
+    #[test]
+    fn validate_errors_when_summary_owner_not_in_team() {
+        let dir = tempdir().unwrap();
+        write_workflow(
+            dir.path(),
+            "demo",
+            r#"description = "x"
+agents = ["plain"]
+summary_owner = "implementer"
+"#,
+        );
+
+        let def = WorkflowDef::load(dir.path(), "demo").unwrap();
+        let err = def
+            .validate_with_home(dir.path(), "demo", Some(dir.path()))
+            .unwrap_err();
+        assert!(err.to_string().contains("`summary_owner`"), "{err}");
     }
 
     #[test]

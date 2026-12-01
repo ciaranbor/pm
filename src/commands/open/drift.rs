@@ -55,6 +55,8 @@ fn is_open_recoverable(kind: IssueKind) -> bool {
         | IssueKind::ProviderKeyUnset
         | IssueKind::ProviderUnreachable
         | IssueKind::RebaseInProgress
+        | IssueKind::PrPollFailed
+        | IssueKind::NoSummaryOwner
         | IssueKind::BundledDisabled
         | IssueKind::BundledUnknown
         | IssueKind::DisabledStillInstalled

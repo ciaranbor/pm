@@ -346,6 +346,7 @@ mod tests {
             summary: Some("Adds login".into()),
             lifecycle: FeatureStatus::Review,
             pr: None,
+            pr_standing: None,
             session: "app/login".into(),
             session_exists: true,
             agents: vec![agent(state)],
@@ -390,6 +391,31 @@ mod tests {
                 ..TeamStatus::default()
             },
         )
+    }
+
+    #[test]
+    fn a_red_pr_never_alerts_and_going_green_again_does_not_re_announce_ready() {
+        use crate::commands::pr_poll::PrStanding;
+        let wip = feature(Progress::Wip, false, AgentState::Idle);
+        let ready = feature(Progress::Ready, false, AgentState::Idle);
+        let announced = judge_feature(Some(&judge_feature(None, &wip).judged), &ready);
+        assert!(announced.alert);
+
+        let mut judged = announced.judged;
+        for standing in [
+            PrStanding::CiFailing(vec!["test".into()]),
+            PrStanding::Conflicts {
+                base: "main".into(),
+            },
+        ] {
+            let mut red = ready.clone();
+            red.pr_standing = Some(standing);
+            red.attention = attention(&red);
+            let verdict = judge_feature(Some(&judged), &red);
+            assert!(!verdict.alert, "{:?}", red.attention.kind);
+            judged = verdict.judged;
+        }
+        assert!(!judge_feature(Some(&judged), &ready).alert);
     }
 
     #[test]

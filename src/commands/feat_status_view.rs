@@ -437,6 +437,7 @@ mod tests {
             summary: None,
             lifecycle: crate::state::feature::FeatureStatus::Wip,
             pr: None,
+            pr_standing: None,
             session: format!("app/{name}"),
             session_exists: true,
             agents,

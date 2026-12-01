@@ -59,6 +59,7 @@ pub mod msg_scheduled;
 pub mod notes;
 pub mod onboard;
 pub mod open;
+pub mod pr_poll;
 pub mod ready_notice;
 pub mod reexec;
 pub mod register;

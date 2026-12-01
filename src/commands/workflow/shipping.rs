@@ -22,7 +22,11 @@ Once the team's review loop has approved the work:
 4. Wait for CI with `gh pr checks --watch`. On a failure, read
    `gh run view --log-failed`, fix it, send a non-trivial fix back through
    the review loop, commit, `git push`, and wait again.
+5. If the PR conflicts with its base, merge `origin/<base>` into the
+   branch, resolve the conflicts, commit, `git push`, and wait for CI again.
 
 `pm feat status ready` refuses until the PR holds the branch's latest
-commit and all its checks pass.
+commit and all its checks pass. pm watches the open PR afterwards and
+messages the summary owner when its checks fail or it conflicts; take the
+feature back to `pm feat status wip` while fixing it.
 ";

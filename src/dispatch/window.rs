@@ -60,23 +60,53 @@ pub(super) fn push() {
 
 /// Start `pm harness hooks restart-at-idle` for `agent` of `scope`, in a
 /// session of its own: the restart kills the agent's pane, and with it
-/// every process of the pane's session. It runs from the project root, and
-/// without `PM_AGENT_NAME`, so the restart does not take it for the agent
-/// restarting itself.
+/// every process of the pane's session. It runs without `PM_AGENT_NAME`, so
+/// the restart does not take it for the agent restarting itself.
 pub(super) fn restart_at_idle(project_root: &std::path::Path, scope: &str, agent: &str) {
-    let Ok(pm) = std::env::current_exe() else {
-        return;
-    };
-    let mut command = std::process::Command::new(pm);
-    command
-        .args([
+    spawn_detached(
+        project_root,
+        &[
             "harness",
             "hooks",
             "restart-at-idle",
             agent,
             "--scope",
             scope,
-        ])
+        ],
+    );
+}
+
+/// How often a waiter checks whether its project is due a PR poll.
+const PR_POLL_CHECK: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// Start the project's PR poll if it is due and none runs, in a detached
+/// `pm harness hooks pr-poll` ([`pr_poll`](pm::commands::pr_poll)).
+pub(super) fn pr_poll(project_root: &std::path::Path) {
+    static CHECKED: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+    {
+        let Ok(mut checked) = CHECKED.lock() else {
+            return;
+        };
+        if checked.is_some_and(|at| at.elapsed() < PR_POLL_CHECK) {
+            return;
+        }
+        *checked = Some(std::time::Instant::now());
+    }
+    if pm::commands::pr_poll::should_start(project_root, jiff::Timestamp::now()) {
+        spawn_detached(project_root, &["harness", "hooks", "pr-poll"]);
+    }
+}
+
+/// Run `pm <args>` from `project_root` in a session of its own, outside any
+/// agent (no `PM_AGENT_NAME`), with no stdio; neither waited for nor failed
+/// on, but reaped once it exits.
+fn spawn_detached(project_root: &std::path::Path, args: &[&str]) {
+    let Ok(pm) = std::env::current_exe() else {
+        return;
+    };
+    let mut command = std::process::Command::new(pm);
+    command
+        .args(args)
         .current_dir(project_root)
         .env_remove("PM_AGENT_NAME")
         .stdin(Stdio::null())
@@ -90,7 +120,9 @@ pub(super) fn restart_at_idle(project_root: &std::path::Path, scope: &str, agent
             Ok(())
         });
     }
-    let _ = command.spawn();
+    if let Ok(mut child) = command.spawn() {
+        std::thread::spawn(move || child.wait());
+    }
 }
 
 /// The window of `agent`, run in the pane this command runs in.

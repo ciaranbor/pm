@@ -228,6 +228,9 @@ pub enum HarnessHooksCommands {
         /// The harness whose tool-call payload arrives on stdin
         harness: pm::harness::Harness,
     },
+    /// Poll the project's feature PRs if no other process is and a poll is due (started by the Stop hook)
+    #[command(hide = true)]
+    PrPoll,
     /// Restart an agent `pm update` deferred, now idle (started by the Stop hook)
     #[command(hide = true)]
     RestartAtIdle {
