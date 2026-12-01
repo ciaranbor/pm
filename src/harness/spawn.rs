@@ -142,7 +142,7 @@ mod tests {
             cmd,
             "claude --agent reviewer -n 'reviewer.login' --model 'opus' \
              --append-system-prompt-file '/proj/main/.agents/pm-baseline.md' \
-             --permission-mode 'acceptEdits' --add-dir='/proj/.pm/summaries' \
+             --permission-mode 'acceptEdits' \
              --settings '/proj/.pm/runtime/login/reviewer/claude-settings.json' \
              --resume abc123 --fork-session 'go'"
         );

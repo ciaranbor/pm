@@ -28,8 +28,17 @@
 //! which holds in every permission mode and at the symlink-resolved path.
 //! It covers Claude Code's file tools and the shell file commands it
 //! recognises (redirects, `sed`, `tee`), not an arbitrary subprocess such
-//! as `cp` (2.1.296). Its `--add-dir` dirs are pm's own, pre-trusted so
-//! the session starts unattended ([`trust`]).
+//! as `cp` (2.1.296).
+//!
+//! pm's own state dirs an agent edits (`SpawnSpec::edit_dirs`) are listed
+//! there as `permissions.additionalDirectories`, not passed as `--add-dir`:
+//! inside a git repository Claude Code hasn't trusted, an `--add-dir` dir
+//! stops the session on a trust prompt, while a dir listed by `--settings`
+//! gets the same access with no prompt (verified on 2.1.334; undocumented
+//! either way). `--add-dir` would also load skills and agents from the dir,
+//! which pm's state dirs never hold. pm records no trust in `.claude.json`:
+//! Claude Code's own saves of that file overwrite an unlocked writer's
+//! concurrent change, so such an entry can vanish as sessions run.
 //!
 //! A running session picks up edits to the user-level hooks file through
 //! its file watcher (verified on 2.1.272), so a new release's hook entries
@@ -47,7 +56,6 @@ pub(super) mod mode;
 pub(super) mod screen;
 pub(super) mod sessions;
 pub(super) mod transcript;
-pub(super) mod trust;
 pub(super) mod waiting;
 
 use std::path::{Path, PathBuf};
@@ -157,7 +165,7 @@ pub(super) fn build_cmd(spec: &SpawnSpec<'_>, pre: &PreLaunch) -> String {
         permission_mode,
         model,
         writable_dirs: _,
-        edit_dirs,
+        edit_dirs: _,
         protected_dirs: _,
     } = *spec;
 
@@ -189,15 +197,6 @@ pub(super) fn build_cmd(spec: &SpawnSpec<'_>, pre: &PreLaunch) -> String {
     if let Some(mode) = permission_mode {
         parts.push("--permission-mode".to_string());
         parts.push(tmux::shell_quote(mode));
-    }
-
-    // `--add-dir` is variadic: given as a separate argument, it would also
-    // take the positional prompt that follows. The `=` form takes one value.
-    for dir in edit_dirs {
-        parts.push(format!(
-            "--add-dir={}",
-            tmux::shell_quote(&dir.to_string_lossy())
-        ));
     }
 
     // A file, not inline JSON: the command is typed into the window's shell,
@@ -243,12 +242,13 @@ const ALLOWED_PM: &[&str] = &[
     "Bash(pm feat status *)",
 ];
 
-/// The `--settings` layer: [`ALLOWED_PM`], and a rule denying edits under
-/// each of `protected_dirs`, which holds in every permission mode,
+/// The `--settings` layer: [`ALLOWED_PM`], `edit_dirs` as additional
+/// working directories, and a rule denying edits under each of
+/// `protected_dirs`, which holds in every permission mode,
 /// bypassPermissions included. A rule path is `//` for the filesystem
 /// root, so the absolute path follows a single `/`; a dir no rule can name
 /// is left out.
-fn settings(protected_dirs: &[PathBuf]) -> String {
+fn settings(protected_dirs: &[PathBuf], edit_dirs: &[PathBuf]) -> String {
     let deny: Vec<String> = protected_dirs
         .iter()
         .filter_map(|dir| glob_literal(dir))
@@ -258,25 +258,22 @@ fn settings(protected_dirs: &[PathBuf]) -> String {
     if !deny.is_empty() {
         permissions["deny"] = json!(deny);
     }
+    if !edit_dirs.is_empty() {
+        permissions["additionalDirectories"] = json!(edit_dirs);
+    }
     json!({ "permissions": permissions }).to_string()
 }
 
-/// Write the agent's [`settings`] layer to its runtime dir, record trust
-/// in its `--add-dir` dirs, all pm's own ([`trust`]), and remark on
-/// protected dirs no rule can name or trust it could not record.
+/// Write the agent's [`settings`] layer to its runtime dir, and remark on
+/// protected dirs no rule can name.
 pub(super) fn pre_launch(ctx: &LaunchContext<'_>, spec: &SpawnSpec<'_>) -> Result<PreLaunch> {
     let file = runtime::agent_dir(ctx.project_root, ctx.feature, ctx.agent)?.join(SETTINGS_FILE);
-    write_atomic(&file, settings(spec.protected_dirs).as_bytes())?;
-    let mut notes: Vec<String> = unguarded_note(spec.protected_dirs).into_iter().collect();
-    let config = trust::global_config(&crate::state::paths::home_dir()?);
-    if let Err(e) = trust::trust_dirs(&config, spec.edit_dirs) {
-        notes.push(format!(
-            "could not record Claude Code's trust in pm's state dirs ({e}); \
-             the agent may stop at a trust prompt"
-        ));
-    }
+    write_atomic(
+        &file,
+        settings(spec.protected_dirs, spec.edit_dirs).as_bytes(),
+    )?;
     Ok(PreLaunch {
-        notes,
+        notes: unguarded_note(spec.protected_dirs).into_iter().collect(),
         settings_file: Some(file),
         ..Default::default()
     })
@@ -372,23 +369,14 @@ mod tests {
     }
 
     #[test]
-    fn build_cmd_edit_dir_leaves_the_prompt_positional() {
-        let dirs = [std::path::PathBuf::from("/proj/.pm/summaries")];
-        let cmd = cmd(SpawnSpec {
-            prompt: Some("go"),
-            edit_dirs: &dirs,
-            ..Default::default()
-        });
-        assert_eq!(cmd, "claude --add-dir='/proj/.pm/summaries' 'go'");
-    }
-
-    #[test]
     fn the_settings_file_allows_pm_reads_and_denies_edits_under_protected_dirs() {
         let dir = tempfile::tempdir().unwrap();
         let protected = [PathBuf::from("/proj/main"), PathBuf::from("/p[1]/main")];
+        let edit = [PathBuf::from("/proj/.pm/summaries")];
         let spec = SpawnSpec {
             prompt: Some("go"),
             protected_dirs: &protected,
+            edit_dirs: &edit,
             ..Default::default()
         };
         let ctx = LaunchContext {
@@ -413,6 +401,10 @@ mod tests {
         assert_eq!(
             settings["permissions"]["deny"],
             json!(["Edit(//proj/main/**)"])
+        );
+        assert_eq!(
+            settings["permissions"]["additionalDirectories"],
+            json!(["/proj/.pm/summaries"])
         );
         assert_eq!(settings["permissions"]["allow"], json!(ALLOWED_PM));
         let allow = settings["permissions"]["allow"].as_array().unwrap();

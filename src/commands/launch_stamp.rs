@@ -74,6 +74,8 @@ pub(crate) fn stamp(
         "permission_mode": launch.settings.permission_mode,
         "model": launch.settings.model,
         "harness_config": harness.config_section(&launch.harness_config),
+        // A harness may take these outside its command line.
+        "edit_dirs": launch.edit_dirs,
         "command": harness.build_cmd(&spec, &launch.harness_config, &PreLaunch::default()),
         "loop": (!harness.hooks_reload_live()).then(|| hooks_install::loop_fingerprint(harness)),
     });
@@ -125,4 +127,22 @@ pub fn is_stale(
         return Ok(true);
     };
     Ok(current(project_root, scope, name, entry, config, global)? != had)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_change_to_the_edit_dirs_changes_the_stamp() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let config = crate::testing::project_config("proj");
+        let global = GlobalConfig::default();
+        let mut launch = resolve_launch(root, "login", "reviewer", &config, &global).unwrap();
+        let before = stamp(root, "reviewer", &launch).unwrap();
+        assert_eq!(stamp(root, "reviewer", &launch).unwrap(), before);
+        launch.edit_dirs.push(root.join("elsewhere"));
+        assert_ne!(stamp(root, "reviewer", &launch).unwrap(), before);
+    }
 }

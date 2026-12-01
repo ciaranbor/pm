@@ -939,7 +939,16 @@ package = "second-pkg"
         let target = tmux::find_window(server.name(), &session_name, "plain")
             .unwrap()
             .expect("window");
-        server.wait_for_pane_text(&target, &format!("--add-dir='{}'", summaries.display()));
+        server.wait_for_pane_text(&target, "--settings");
+        let file = crate::state::runtime::agent_dir(dir.path(), &feature, "plain")
+            .unwrap()
+            .join("claude-settings.json");
+        let settings: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap();
+        assert_eq!(
+            settings["permissions"]["additionalDirectories"],
+            serde_json::json!([summaries])
+        );
     }
 
     #[test]
