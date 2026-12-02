@@ -13,13 +13,50 @@ use crate::error::Result;
 use crate::state::feature::FeatureState;
 use crate::state::paths;
 use crate::state::project::{ProjectConfig, ProjectEntry};
+use crate::term::{Line, Role, Span, Text};
 use crate::{git, tmux};
 
 /// One line of a [`Report`], for one scope.
 struct Entry {
-    /// Whether the line reports an issue rather than a healthy scope.
-    issue: bool,
-    line: String,
+    scope: String,
+    outcome: Outcome,
+}
+
+/// What a scope's check, or one of its issues, came to.
+enum Outcome {
+    Ok,
+    Issue(String),
+    Fixed(String),
+    FixFailed { error: String, issue: String },
+    Skipped(String),
+}
+
+impl Entry {
+    fn is_issue(&self) -> bool {
+        !matches!(self.outcome, Outcome::Ok)
+    }
+
+    fn line(&self) -> Line {
+        let mut spans = vec![
+            Span::plain("  "),
+            Role::Name.span(&self.scope),
+            Span::plain(" — "),
+        ];
+        let (head, rest) = match &self.outcome {
+            Outcome::Ok => (Role::Good.span("ok"), None),
+            Outcome::Issue(issue) => (Role::Bad.span(issue), None),
+            Outcome::Fixed(issue) => (Role::Good.span("fixed"), Some(issue)),
+            Outcome::FixFailed { error, issue } => {
+                (Role::Bad.span(format!("fix failed ({error})")), Some(issue))
+            }
+            Outcome::Skipped(issue) => (Role::Warn.span("skipped (ambiguous)"), Some(issue)),
+        };
+        spans.push(head);
+        if let Some(rest) = rest {
+            spans.push(Span::plain(format!(": {rest}")));
+        }
+        Line::from(spans)
+    }
 }
 
 /// The outcome of a [`doctor`] run.
@@ -34,16 +71,16 @@ pub struct Report {
 impl Report {
     /// Issues found, fixed ones included.
     pub fn issue_count(&self) -> usize {
-        self.entries.iter().filter(|e| e.issue).count()
+        self.entries.iter().filter(|e| e.is_issue()).count()
     }
 
     /// One line per issue found, naming its scope and, under `--fix`, what
     /// became of it.
-    pub fn issue_lines(&self) -> impl Iterator<Item = &str> {
+    pub fn issue_lines(&self) -> impl Iterator<Item = Line> {
         self.entries
             .iter()
-            .filter(|e| e.issue)
-            .map(|e| e.line.as_str())
+            .filter(|e| e.is_issue())
+            .map(Entry::line)
     }
 
     /// Project-independent warnings.
@@ -51,25 +88,37 @@ impl Report {
         &self.warnings
     }
 
+    /// [`Self::warnings`], one line each.
+    pub fn warning_lines(&self) -> impl Iterator<Item = Line> {
+        self.warnings.iter().map(|w| Line::from(Role::Warn.span(w)))
+    }
+
     /// The full report: a summary line, a line per scope or issue, then the
     /// warnings.
-    pub fn lines(&self) -> Vec<String> {
-        let checked = format!("Checked main and {} feature(s)", self.feature_count);
+    pub fn text(&self) -> Text {
+        let mut summary = vec![Span::plain(format!(
+            "Checked main and {} feature(s): ",
+            self.feature_count
+        ))];
         let total = self.issue_count();
-        let summary = if total == 0 {
-            format!("{checked}: all healthy")
-        } else if self.fix && self.fixed_count > 0 {
-            format!(
-                "{checked}: {total} issue(s) found, {} fixed",
-                self.fixed_count
-            )
+        if total == 0 {
+            summary.push(Role::Good.span("all healthy"));
         } else {
-            format!("{checked}: {total} issue(s) found")
-        };
-        std::iter::once(summary)
-            .chain(self.entries.iter().map(|e| e.line.clone()))
-            .chain(self.warnings.iter().cloned())
+            summary.push(Role::Bad.span(format!("{total} issue(s) found")));
+            if self.fix && self.fixed_count > 0 {
+                summary.push(Span::plain(", "));
+                summary.push(Role::Good.span(format!("{} fixed", self.fixed_count)));
+            }
+        }
+        std::iter::once(Line::from(summary))
+            .chain(self.entries.iter().map(Entry::line))
+            .chain(self.warning_lines())
             .collect()
+    }
+
+    /// [`Self::text`] without formatting.
+    pub fn lines(&self) -> Vec<String> {
+        self.text().plain_lines()
     }
 }
 
@@ -126,14 +175,14 @@ fn run(
     for finding in &findings {
         if finding.issues.is_empty() {
             entries.push(Entry {
-                issue: false,
-                line: format!("  {} — ok", finding.scope),
+                scope: finding.scope.clone(),
+                outcome: Outcome::Ok,
             });
             continue;
         }
 
         for issue in &finding.issues {
-            let line = match &issue.fix {
+            let outcome = match &issue.fix {
                 Fix::Auto(action) if fix => {
                     match applied(&mut outcomes, &finding.scope, action, || {
                         apply_fix(
@@ -147,26 +196,25 @@ fn run(
                     }) {
                         Ok(notes) => {
                             fixed_count += 1;
-                            format!(
-                                "  {} — fixed: {}{}",
-                                finding.scope,
+                            Outcome::Fixed(format!(
+                                "{}{}",
                                 issue.message,
                                 agent_spawn::notes_suffix(&notes)
-                            )
+                            ))
                         }
-                        Err(e) => format!(
-                            "  {} — fix failed ({}): {}",
-                            finding.scope, e, issue.message
-                        ),
+                        Err(error) => Outcome::FixFailed {
+                            error,
+                            issue: issue.message.clone(),
+                        },
                     }
                 }
-                Fix::Skip if fix => format!(
-                    "  {} — skipped (ambiguous): {}",
-                    finding.scope, issue.message
-                ),
-                _ => format!("  {} — {}", finding.scope, issue.message),
+                Fix::Skip if fix => Outcome::Skipped(issue.message.clone()),
+                _ => Outcome::Issue(issue.message.clone()),
             };
-            entries.push(Entry { issue: true, line });
+            entries.push(Entry {
+                scope: finding.scope.clone(),
+                outcome,
+            });
         }
     }
 
@@ -319,9 +367,9 @@ mod tests {
             .unwrap()
             .lines();
         assert!(
-            lines
-                .iter()
-                .any(|l| l.contains("fixed") && l.contains("tmux session")),
+            lines.contains(&format!(
+                "  login — fixed: tmux session '{session_name}' missing"
+            )),
             "got: {lines:?}"
         );
         assert!(tmux::has_session(server.name(), &session_name).unwrap());

@@ -17,6 +17,7 @@ pub mod path_utils;
 pub mod state;
 pub mod tailscale;
 pub mod tar;
+pub mod term;
 #[cfg(test)]
 pub mod testing;
 pub mod text;

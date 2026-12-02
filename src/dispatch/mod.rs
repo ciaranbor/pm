@@ -22,6 +22,11 @@ mod state;
 mod window;
 mod workflow;
 
+/// Write `text` to stdout, formatted for it.
+fn print_text(text: &pm::term::Text) {
+    print!("{}", pm::term::stdout().render(text));
+}
+
 pub fn run(cli: Cli) -> pm::error::Result<()> {
     commands::tool_inbound::record();
     let server = window::tmux_server_from_env();

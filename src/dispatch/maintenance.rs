@@ -8,17 +8,16 @@ use pm::harness::Probe;
 use pm::state::paths;
 use pm::state::project::GlobalConfig;
 
+use super::print_text;
 use super::scope::project_root;
 use super::window::push;
 
 pub(super) fn doctor(fix: bool, project: Option<String>, server: Option<&str>) -> Result<()> {
     let projects_dir = paths::global_projects_dir()?;
     let project_root = project_root(&projects_dir, project.as_deref())?;
-    let lines = commands::doctor::doctor(&project_root, &projects_dir, fix, server)?.lines();
+    let report = commands::doctor::doctor(&project_root, &projects_dir, fix, server)?;
     println!("pm {}", pm::version::VERSION);
-    for line in lines {
-        println!("{line}");
-    }
+    print_text(&report.text());
     if fix {
         push();
     }
@@ -65,7 +64,9 @@ pub(super) fn migrate_check(
     if json {
         println!("{:#}", report.json());
     } else {
-        let style = commands::migrate_check::Style::detect();
+        let style = commands::migrate_check::Style {
+            color: pm::term::stdout().color(),
+        };
         for line in report.lines(style, verbose) {
             println!("{line}");
         }

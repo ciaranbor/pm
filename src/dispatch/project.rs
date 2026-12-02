@@ -8,6 +8,7 @@ use pm::state::paths;
 use pm::state::scope;
 use pm::tmux;
 
+use super::print_text;
 use super::report::{plural, report_main_spawn};
 use super::scope::{cwd_project_root, project_root};
 use super::window::{connect, finish_in_own_session, push};
@@ -229,9 +230,10 @@ pub(super) fn docs(category: Option<String>, project: Option<String>) -> Result<
 pub(super) fn status(project: Option<String>, server: Option<&str>) -> Result<()> {
     let projects_dir = paths::global_projects_dir()?;
     let project_root = project_root(&projects_dir, project.as_deref())?;
-    let lines = commands::status::status(&project_root, &projects_dir, server)?;
-    for line in lines {
-        println!("{line}");
-    }
+    print_text(&commands::status::status(
+        &project_root,
+        &projects_dir,
+        server,
+    )?);
     Ok(())
 }

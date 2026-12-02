@@ -2,6 +2,7 @@ use pm::commands;
 use pm::error::{PmError, Result};
 use pm::state::paths;
 
+use super::print_text;
 use super::report::{report_agent_op_results, report_restart_all, restart_select};
 use super::scope::{project_root, resolve_scope_with_flag};
 use super::window::push;
@@ -127,20 +128,23 @@ pub(super) fn run(cmd: AgentCommands, server: Option<&str>) -> Result<()> {
         }
         AgentCommands::List { active, scope, .. } => {
             let feature = resolve_scope_with_flag(&project_root, scope)?;
-            let lines = commands::agent_list::agent_list(&project_root, &feature, active)?;
-            for line in lines {
-                println!("{line}");
-            }
+            print_text(&commands::agent_list::agent_list(
+                &project_root,
+                &feature,
+                active,
+            )?);
             Ok(())
         }
         AgentCommands::Log {
             name, lines, scope, ..
         } => {
             let scope = resolve_scope_with_flag(&project_root, scope)?;
-            print!(
-                "{}",
-                commands::agent_log::log(&project_root, &scope, &name, usize::from(lines))?
-            );
+            print_text(&commands::agent_log::log(
+                &project_root,
+                &scope,
+                &name,
+                usize::from(lines),
+            )?);
             Ok(())
         }
         AgentCommands::Mode {

@@ -9,6 +9,7 @@ use crate::git::{self, BranchDivergence};
 use crate::state::feature::{FeatureState, FeatureStatus, Progress};
 use crate::state::paths;
 use crate::state::project::ProjectEntry;
+use crate::term::{Line, Role, Span, Text};
 
 /// Human-readable label for a feature status derived from PR state.
 fn pr_status_label(status: FeatureStatus) -> &'static str {
@@ -87,9 +88,17 @@ pub fn info(project_root: &Path, projects_dir: &Path, name: &str) -> Result<Feat
     })
 }
 
+fn key(key: &str) -> Span {
+    Role::Dim.span(format!("{key:<13}"))
+}
+
+fn field(name: &str, value: impl Into<String>) -> Line {
+    Line::from(vec![key(name), Span::plain(value)])
+}
+
 /// Display full details for a single feature, first syncing its status
 /// from its PR. Returns formatted lines for display.
-pub fn feat_info(project_root: &Path, projects_dir: &Path, name: &str) -> Result<Vec<String>> {
+pub fn feat_info(project_root: &Path, projects_dir: &Path, name: &str) -> Result<Text> {
     let features_dir = paths::features_dir(project_root);
     let mut state = FeatureState::load(&features_dir, name)?;
     let pr_status = (!state.pr.is_empty()).then(|| {
@@ -103,62 +112,67 @@ pub fn feat_info(project_root: &Path, projects_dir: &Path, name: &str) -> Result
     });
     let info = info(project_root, projects_dir, name)?;
 
-    let mut lines = Vec::new();
-    lines.push(format!("name:        {name}"));
-    lines.push(format!("status:      {}", info.progress));
-    lines.push(format!("lifecycle:   {}", info.lifecycle));
-    lines.push(format!(
-        "summary:     {}",
+    let mut text = Text::new();
+    text.push(field("name:", name));
+    text.push(field("status:", info.progress.to_string()));
+    text.push(field("lifecycle:", info.lifecycle.to_string()));
+    text.push(field(
+        "summary:",
         if info.has_summary {
             paths::summary_path(project_root, name)
                 .display()
                 .to_string()
         } else {
             "none".to_string()
-        }
+        },
     ));
-    lines.push(format!("branch:      {}", info.branch));
-    lines.push(format!("worktree:    {}", info.worktree));
+    text.push(field("branch:", &info.branch));
+    text.push(field("worktree:", &info.worktree));
     if info.rebase_in_progress {
-        lines.push(
-            "rebase:      in progress (finish with `git rebase --continue` or `--abort`)"
-                .to_string(),
-        );
+        text.push(field(
+            "rebase:",
+            "in progress (finish with `git rebase --continue` or `--abort`)",
+        ));
     }
-    lines.push(format!(
-        "remote:      {}",
-        info.remote.as_deref().unwrap_or("None")
-    ));
-    lines.push(format!("base:        {}", info.base));
+    text.push(field("remote:", info.remote.as_deref().unwrap_or("None")));
+    text.push(field("base:", &info.base));
     if let Some(pr) = &info.pr {
-        lines.push(format!("pr:          #{pr}"));
-        lines.push(match pr_status {
-            Some(Ok(status)) => format!("pr_status:   {}", pr_status_label(status)),
-            _ => "pr_status:   (query failed)".to_string(),
-        });
+        text.push(field("pr:", format!("#{pr}")));
+        text.push(field(
+            "pr_status:",
+            match pr_status {
+                Some(Ok(status)) => pr_status_label(status).to_string(),
+                _ => "(query failed)".to_string(),
+            },
+        ));
     }
     if let Some(div) = &info.divergence {
-        lines.push(format!("divergence:  {div} {}", info.base));
+        text.push(field("divergence:", format!("{div} {}", info.base)));
     }
     if let Some(workflow) = &info.workflow {
-        lines.push(match &workflow.description {
-            Some(description) => format!("workflow:    {} — {description}", workflow.name),
-            None => format!("workflow:    {}", workflow.name),
-        });
+        text.push(field(
+            "workflow:",
+            match &workflow.description {
+                Some(description) => format!("{} — {description}", workflow.name),
+                None => workflow.name.clone(),
+            },
+        ));
     }
     if let Some(context) = &info.context {
-        lines.push(format!("context:     {context}"));
+        text.push(Line::markdown(vec![key("context:")], context));
     }
-    lines.push(format!(
-        "created:     {}",
-        info.created.strftime("%Y-%m-%d %H:%M:%S UTC")
+    text.push(field(
+        "created:",
+        info.created.strftime("%Y-%m-%d %H:%M:%S UTC").to_string(),
     ));
-    lines.push(format!(
-        "last_active: {}",
-        info.last_active.strftime("%Y-%m-%d %H:%M:%S UTC")
+    text.push(field(
+        "last_active:",
+        info.last_active
+            .strftime("%Y-%m-%d %H:%M:%S UTC")
+            .to_string(),
     ));
 
-    Ok(lines)
+    Ok(text)
 }
 
 #[cfg(test)]
@@ -186,7 +200,9 @@ mod tests {
         })
         .unwrap();
 
-        let lines = feat_info(&project_path, &projects_dir, "alpha").unwrap();
+        let lines = feat_info(&project_path, &projects_dir, "alpha")
+            .unwrap()
+            .plain_lines();
         let output = lines.join("\n");
         assert!(output.contains("name:        alpha"));
         assert!(output.contains("status:      wip"));
@@ -206,7 +222,9 @@ mod tests {
             "notes",
         )
         .unwrap();
-        let lines = feat_info(&project_path, &projects_dir, "alpha").unwrap();
+        let lines = feat_info(&project_path, &projects_dir, "alpha")
+            .unwrap()
+            .plain_lines();
         let summary = paths::summary_path(&project_path, "alpha");
         assert!(lines.contains(&format!("summary:     {}", summary.display())));
     }
@@ -220,12 +238,20 @@ mod tests {
         let rebase_line = |lines: Vec<String>| lines.into_iter().find(|l| l.starts_with("rebase:"));
         TestServer::add_feature_commit(&project_path, "login");
         assert_eq!(
-            rebase_line(feat_info(&project_path, &projects_dir, "login").unwrap()),
+            rebase_line(
+                feat_info(&project_path, &projects_dir, "login")
+                    .unwrap()
+                    .plain_lines()
+            ),
             None
         );
 
         TestServer::pause_rebase(&project_path.join("login"), "main");
-        let line = rebase_line(feat_info(&project_path, &projects_dir, "login").unwrap());
+        let line = rebase_line(
+            feat_info(&project_path, &projects_dir, "login")
+                .unwrap()
+                .plain_lines(),
+        );
         assert!(line.unwrap().contains("in progress"));
     }
 
@@ -294,7 +320,9 @@ mod tests {
             .output()
             .unwrap();
 
-        let lines = feat_info(&project_path, &projects_dir, "tracked").unwrap();
+        let lines = feat_info(&project_path, &projects_dir, "tracked")
+            .unwrap()
+            .plain_lines();
         let output = lines.join("\n");
         assert!(
             output.contains("remote:      origin/tracked"),
@@ -323,7 +351,9 @@ mod tests {
         state.base.clear();
         state.save(&features_dir, "beta").unwrap();
 
-        let lines = feat_info(&project_path, &projects_dir, "beta").unwrap();
+        let lines = feat_info(&project_path, &projects_dir, "beta")
+            .unwrap()
+            .plain_lines();
         let output = lines.join("\n");
         assert!(output.contains("base:        main"), "{output}");
         assert!(!output.contains("pr:"));
@@ -343,7 +373,9 @@ mod tests {
         git::stage_file(&wt_path, "feat.txt").unwrap();
         git::commit(&wt_path, "feature commit").unwrap();
 
-        let lines = feat_info(&project_path, &projects_dir, "diverge").unwrap();
+        let lines = feat_info(&project_path, &projects_dir, "diverge")
+            .unwrap()
+            .plain_lines();
         let output = lines.join("\n");
         assert!(
             output.contains("divergence:  1 commit ahead main"),
@@ -358,7 +390,9 @@ mod tests {
         let (project_path, projects_dir, _) =
             server.setup_project_with_feature(dir.path(), "synced");
 
-        let lines = feat_info(&project_path, &projects_dir, "synced").unwrap();
+        let lines = feat_info(&project_path, &projects_dir, "synced")
+            .unwrap()
+            .plain_lines();
         let output = lines.join("\n");
         assert!(
             output.contains("divergence:  up to date main"),
@@ -379,7 +413,9 @@ mod tests {
         git::stage_file(&main_repo, "main.txt").unwrap();
         git::commit(&main_repo, "main commit").unwrap();
 
-        let lines = feat_info(&project_path, &projects_dir, "behind").unwrap();
+        let lines = feat_info(&project_path, &projects_dir, "behind")
+            .unwrap()
+            .plain_lines();
         let output = lines.join("\n");
         assert!(
             output.contains("divergence:  1 commit behind main"),
@@ -405,7 +441,9 @@ mod tests {
         git::stage_file(&main_repo, "main.txt").unwrap();
         git::commit(&main_repo, "main commit").unwrap();
 
-        let lines = feat_info(&project_path, &projects_dir, "both").unwrap();
+        let lines = feat_info(&project_path, &projects_dir, "both")
+            .unwrap()
+            .plain_lines();
         let output = lines.join("\n");
         assert!(
             output.contains("divergence:  1 commit ahead, 1 behind main"),

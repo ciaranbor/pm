@@ -345,8 +345,9 @@ fn every_project_here_is_snapshotted_most_urgent_first_and_an_unreadable_one_ski
     let no_pm = format!("no pm project at {}", cleared.display());
     assert!(skipped.contains(&(server.scope("cleared").as_str(), Some(no_pm.as_str()))));
 
-    let lines =
-        crate::commands::feat_status_view::all(&projects_dir, false, server.name()).unwrap();
+    let lines = crate::commands::feat_status_view::all(&projects_dir, false, server.name())
+        .unwrap()
+        .plain_lines();
     let words: Vec<Vec<&str>> = lines
         .iter()
         .map(|l| l.split_whitespace().collect())

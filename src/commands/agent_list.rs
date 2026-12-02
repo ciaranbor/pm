@@ -4,25 +4,32 @@ use crate::error::Result;
 use crate::messages;
 use crate::state::agent::AgentRegistry;
 use crate::state::paths;
+use crate::term::{Line, Role, Span, Text};
 
 /// List all agents for a feature from the agent registry.
-pub fn agent_list(project_root: &Path, feature: &str, active_only: bool) -> Result<Vec<String>> {
+pub fn agent_list(project_root: &Path, feature: &str, active_only: bool) -> Result<Text> {
     let agents_dir = paths::agents_dir(project_root);
     let messages_dir = paths::messages_dir(project_root);
     let registry = AgentRegistry::load(&agents_dir, feature)?;
 
     if registry.agents.is_empty() {
-        return Ok(vec!["No agents".to_string()]);
+        return Ok(Text::from_iter([Line::from("No agents")]));
     }
 
-    let mut lines = vec![format!("Agents in '{feature}':")];
+    let mut text = Text::from_iter([Line::from(
+        Role::Header.span(format!("Agents in '{feature}':")),
+    )]);
 
     for (name, entry) in &registry.agents {
         if active_only && !entry.active {
             continue;
         }
 
-        let status_str = if entry.active { "active" } else { "inactive" };
+        let status = if entry.active {
+            Role::Good.span("active")
+        } else {
+            Role::Dim.span("inactive")
+        };
         // Surface aliases so users can see at a glance which display
         // names map to which claude agent definitions. Omitted when the
         // display name doubles as the definition (the common case).
@@ -34,28 +41,32 @@ pub fn agent_list(project_root: &Path, feature: &str, active_only: bool) -> Resu
             .unwrap_or_default();
         let summaries = messages::check(&messages_dir, feature, name)?;
         let unread: u32 = summaries.iter().map(|s| s.count).sum();
-        let unread_str = if unread > 0 {
-            format!(", {unread} unread")
-        } else {
-            String::new()
-        };
 
-        lines.push(format!(
-            "  {name} ({status_str}, {}{alias_str}{unread_str})",
-            entry.harness
-        ));
+        let mut line = vec![
+            Span::plain("  "),
+            Role::Name.span(name),
+            Span::plain(" ("),
+            status,
+            Span::plain(format!(", {}{alias_str}", entry.harness)),
+        ];
+        if unread > 0 {
+            line.push(Span::plain(", "));
+            line.push(Role::Warn.span(format!("{unread} unread")));
+        }
+        line.push(Span::plain(")"));
+        text.push(line);
     }
 
-    if lines.len() == 1 {
+    if text.len() == 1 {
         let msg = if active_only {
             "No active agents"
         } else {
             "No agents"
         };
-        return Ok(vec![msg.to_string()]);
+        return Ok(Text::from_iter([Line::from(msg)]));
     }
 
-    Ok(lines)
+    Ok(text)
 }
 
 #[cfg(test)]
@@ -71,7 +82,9 @@ mod tests {
         let dir = tempdir().unwrap();
         bare_project(dir.path());
 
-        let lines = agent_list(dir.path(), "login", false).unwrap();
+        let lines = agent_list(dir.path(), "login", false)
+            .unwrap()
+            .plain_lines();
         assert_eq!(lines, vec!["No agents"]);
     }
 
@@ -94,7 +107,9 @@ mod tests {
         );
         registry.save(&agents_dir, "login").unwrap();
 
-        let lines = agent_list(dir.path(), "login", false).unwrap();
+        let lines = agent_list(dir.path(), "login", false)
+            .unwrap()
+            .plain_lines();
         assert!(
             lines
                 .iter()
@@ -126,7 +141,9 @@ mod tests {
         registry.register("reviewer", agent_entry("reviewer"));
         registry.save(&agents_dir, "login").unwrap();
 
-        let lines = agent_list(dir.path(), "login", false).unwrap();
+        let lines = agent_list(dir.path(), "login", false)
+            .unwrap()
+            .plain_lines();
         let frontend_line = lines
             .iter()
             .find(|l| l.contains("frontend-dev"))
@@ -156,7 +173,9 @@ mod tests {
         registry.register("reviewer", agent_entry("reviewer"));
         registry.save(&agents_dir, "login").unwrap();
 
-        let lines = agent_list(dir.path(), "login", false).unwrap();
+        let lines = agent_list(dir.path(), "login", false)
+            .unwrap()
+            .plain_lines();
         assert_eq!(lines[1], "  reviewer (active, claude-code)");
     }
 
@@ -174,7 +193,9 @@ mod tests {
         messages::send(&mdir, "login", "reviewer", "implementer", "msg 1").unwrap();
         messages::send(&mdir, "login", "reviewer", "implementer", "msg 2").unwrap();
 
-        let lines = agent_list(dir.path(), "login", false).unwrap();
+        let lines = agent_list(dir.path(), "login", false)
+            .unwrap()
+            .plain_lines();
         assert!(
             lines
                 .iter()

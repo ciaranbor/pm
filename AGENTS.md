@@ -12,6 +12,7 @@ docs (`//!`) hold each mechanism. What follows is only what the tree doesn't say
 - **Layering** — `cli/`/`main.rs`/`dispatch/` parse and dispatch,
   `commands/` handlers orchestrate, and all shelling-out is funnelled through
   wrappers (`git/`, `tmux.rs`, `gh.rs`, `editor.rs`, …) — never inline in a handler.
+  Only `term` decides formatting; agents and pipes always get plain text.
 - **State** (`state/`, TOML) — the pm config dir holds the global registry and
   config; `<project>/.pm/` is per-project state. Precedence: project > global > unset.
 - **Bundled assets** (`bundled/`, embedded by `commands/skills/`) — a global
@@ -86,8 +87,7 @@ Design decisions you can't recover by reading the tree. Preserve them.
 - An agent's `active` flag is the single source of truth for its lifecycle.
 - Whether a registered project is on this machine is read from disk
   (`state/project/presence.rs`), never stored in the registry, which syncs to
-  machines where it isn't true; every registry consumer checks it before
-  touching a root.
+  machines where it isn't true; every registry consumer checks it before touching a root.
 - `agent_definition` decouples the registry key (display name, tmux window,
   `PM_AGENT_NAME`) from the definition launched; restart, fork, `pm open`,
   and the dead-window heal all preserve the alias.
