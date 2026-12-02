@@ -6,6 +6,29 @@ notes.
 
 ## Unreleased
 
+- Antigravity CLI (`agy`) is a fourth harness: `[agents.harness] <name> =
+"antigravity"`. `pm update` installs its hooks in `~/.gemini/config/hooks.json`.
+Live tests need `scripts/sandbox up --real --keychain`, since agy keeps its
+sign-in in the login keychain.
+- A restart that `pm update` defers until a busy agent goes idle now
+completes. Before, Claude Code killed the restart as it exited, leaving the
+agent dead or launching it twice. An agent waiting at a startup prompt is
+restarted at once, by the sweep and by `pm agent restart` without `--force`.
+- Claude Code agents get pm's state dirs through their settings file instead
+of `--add-dir`, so no "Adding a new directory" prompt appears, and pm no
+longer writes `~/.claude.json`.
+- The tmux status line no longer goes blank on a busy server: option writes
+are split to fit tmux's command limit, and every published value is capped.
+- In `[github] ship` projects, waiters poll each feature's PR and tell its
+team about failing checks or conflicts. The app shows a PR's checks and
+keeps Merge off when GitHub would refuse it.
+- `[github]` takes commit conventions (style, sign-off) and `[project]
+branch_prefix` names feature branches.
+- `pm feat merge` merges new commits made after a `--keep` merge instead of
+refusing, and cleanup refuses a branch holding commits its merged PR lacks.
+- Test runs tear down their tmux servers however they end.
+- chrono is replaced by jiff (RUSTSEC-2026-0543).
+
 ## 0.7.3 — 2026-11-24
 
 - `pm feat merge` on a feature with a GitHub PR merges the PR on GitHub
