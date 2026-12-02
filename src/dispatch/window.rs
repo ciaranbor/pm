@@ -59,8 +59,9 @@ pub(super) fn push() {
 }
 
 /// Start `pm harness hooks restart-at-idle` for `agent` of `scope`, in a
-/// session of its own: the restart kills the agent's pane, and with it
-/// every process of the pane's session. It runs without `PM_AGENT_NAME`, so
+/// session of its own and orphaned: the restart kills the agent's pane,
+/// and with it every process of the pane's session, and the harness's exit
+/// kills its hooks' descendants. It runs without `PM_AGENT_NAME`, so
 /// the restart does not take it for the agent restarting itself.
 pub(super) fn restart_at_idle(project_root: &std::path::Path, scope: &str, agent: &str) {
     spawn_detached(
@@ -97,32 +98,22 @@ pub(super) fn pr_poll(project_root: &std::path::Path) {
     }
 }
 
-/// Run `pm <args>` from `project_root` in a session of its own, outside any
-/// agent (no `PM_AGENT_NAME`), with no stdio; neither waited for nor failed
-/// on, but reaped once it exits.
+/// Run `pm <args>` from `project_root` as an orphan in a session of its own
+/// ([`pm::orphan`]), outside any agent (no `PM_AGENT_NAME`), with no stdio;
+/// neither waited for nor failed on.
 fn spawn_detached(project_root: &std::path::Path, args: &[&str]) {
     let Ok(pm) = std::env::current_exe() else {
         return;
     };
-    let mut command = std::process::Command::new(pm);
-    command
-        .args(args)
-        .current_dir(project_root)
-        .env_remove("PM_AGENT_NAME")
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
-    // SAFETY: setsid is async-signal-safe, and nothing else runs between
-    // the fork and the exec.
-    unsafe {
-        command.pre_exec(|| {
-            libc::setsid();
-            Ok(())
-        });
-    }
-    if let Ok(mut child) = command.spawn() {
-        std::thread::spawn(move || child.wait());
-    }
+    let _ = pm::orphan::spawn(
+        std::process::Command::new(pm)
+            .args(args)
+            .current_dir(project_root)
+            .env_remove("PM_AGENT_NAME")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null()),
+    );
 }
 
 /// The window of `agent`, run in the pane this command runs in.

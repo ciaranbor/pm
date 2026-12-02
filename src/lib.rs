@@ -12,6 +12,7 @@ pub mod keychain;
 pub mod launchd;
 pub mod messages;
 pub mod notice;
+pub mod orphan;
 pub mod path_utils;
 pub mod state;
 pub mod tailscale;

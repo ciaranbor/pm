@@ -173,16 +173,14 @@ pub fn plan(
                 AgentState::Stopped => {}
                 AgentState::Closed => plan.unrestarted.push(skip("its session is closed")),
                 _ if is_caller => names.push(agent.name),
-                AgentState::Busy | AgentState::Asking | AgentState::Background
-                    if !force && defer =>
-                {
-                    let why = mid_turn(agent.state).to_string();
+                _ if agent_restart::mid_turn(&agent) && !force && defer => {
+                    let why = busy_reason(agent.state).to_string();
                     plan.deferred.push((scope.clone(), agent.name, why));
                 }
-                AgentState::Busy | AgentState::Asking | AgentState::Background if !force => {
+                _ if agent_restart::mid_turn(&agent) && !force => {
                     let hint = select.hint(scope, &agent.name);
                     plan.unrestarted
-                        .push(skip(&format!("{}; {hint}", mid_turn(agent.state))));
+                        .push(skip(&format!("{}; {hint}", busy_reason(agent.state))));
                 }
                 _ => names.push(agent.name),
             }
@@ -236,7 +234,7 @@ pub(super) fn restart_command(scope: &Scope, agent: &str) -> String {
 }
 
 /// Why restarting an agent in `state` would cut its turn short.
-fn mid_turn(state: AgentState) -> &'static str {
+fn busy_reason(state: AgentState) -> &'static str {
     match state {
         AgentState::Asking => "a dialog waits on the user",
         AgentState::Background => "it is waiting on background work",

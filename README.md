@@ -241,8 +241,9 @@ up: held on a login or trust screen, or before its startup, drawing nothing
 which, and is left running, since it may still come up.
 
 `pm agent restart --all` restarts every active agent of the scope, and
-`--all --global` every scope of every project. Idle agents restart and dead
-ones are respawned. One mid-turn, asking, or waiting on background work is
+`--all --global` every scope of every project. Idle agents restart, as do
+those at a startup prompt (folder or hook trust, login), and dead ones are
+respawned. One mid-turn, asking, or waiting on background work is
 skipped unless `--force`, which interrupts it and tells it to resume; an
 agent whose session is closed (a closed feature, a project not opened) is
 skipped, leaving the session closed. Run from an agent's own pane, that
@@ -263,9 +264,9 @@ baseline and notice boards, its config rows, and on codex and opencode pm's
 hooks. So `pm update` ends by restarting each running agent that would
 launch differently now — one of those changed since it started, or a pm
 release changed what agents launch with. Idle agents restart on the same
-conversation. A busy agent, and the agent running the upgrade, restart at
-their next idle, once the turn ends with nothing unread; a turn is never
-cut short. Left running and listed with the command that restarts them: one
+conversation, and one at a startup prompt at once. A busy agent, and the
+agent running the upgrade, restart at their next idle, once the turn ends
+with nothing unread; a turn is never cut short. Left running and listed with the command that restarts them: one
 whose configured harness changed (a restart would start its conversation
 over), and one that would not relaunch — no model row, or codex hooks not
 yet trusted (pm trusts them first if you consented; see
