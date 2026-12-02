@@ -6,6 +6,8 @@ notes.
 
 ## Unreleased
 
+## 0.7.4 — 2026-12-02
+
 - Antigravity CLI (`agy`) is a fourth harness: `[agents.harness] <name> =
 "antigravity"`. `pm update` installs its hooks in `~/.gemini/config/hooks.json`.
 Live tests need `scripts/sandbox up --real --keychain`, since agy keeps its
