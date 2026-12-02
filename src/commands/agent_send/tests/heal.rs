@@ -62,7 +62,7 @@ fn agent_pane_and_windows(server: &TestServer, session: &str, agent: &str) -> (S
     let pane = tmux::panes::agent_pane(server.name(), &window)
         .unwrap()
         .unwrap();
-    let windows = server.tmux_stdout(&["list-windows", "-t", session, "-F", "#{window_name}"]);
+    let windows = server.tmux_stdout(&["list-windows", "-t", session, "-F", "#{window_id}"]);
     (pane, windows)
 }
 
