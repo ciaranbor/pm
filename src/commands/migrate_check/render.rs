@@ -1,8 +1,6 @@
 //! The report as text: a verdict, the plan that clears every blocker, one
 //! line per subject in each section, and a checklist of manual steps.
-//! Colour and symbols only on a terminal.
-
-use std::io::IsTerminal;
+//! Colour and symbols only when [`crate::term`] colours stdout.
 
 use super::line::count;
 use super::plan::{self, PlanStep, Step};
@@ -17,13 +15,6 @@ pub struct Style {
 }
 
 impl Style {
-    /// Colour when stdout is a terminal and `NO_COLOR` is unset.
-    pub fn detect() -> Self {
-        Self {
-            color: std::io::stdout().is_terminal() && std::env::var_os("NO_COLOR").is_none(),
-        }
-    }
-
     fn paint(self, code: &str, text: &str) -> String {
         if self.color {
             format!("\x1b[{code}m{text}\x1b[0m")

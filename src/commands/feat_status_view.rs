@@ -14,8 +14,11 @@ use crate::state::paths;
 use crate::state::runtime::{self, Latest};
 use crate::state::scope::{self, TeamStatus};
 
+use crate::term::{self, Line, Role, Span, Text};
+
 use super::attention::{
-    self, Activity, AgentSnapshot, Attention, AttentionKind, FeatureSnapshot, ProjectSnapshot,
+    self, Activity, AgentSnapshot, AgentState, Attention, AttentionKind, FeatureSnapshot,
+    ProjectSnapshot,
 };
 
 /// Summary lines shown in a single feature's view.
@@ -84,36 +87,45 @@ pub fn project(
     name: Option<&str>,
     json: bool,
     tmux_server: Option<&str>,
-) -> Result<Vec<String>> {
+) -> Result<Text> {
     let mut snapshot = attention::project(project_root, tmux_server)?;
     if let Some(name) = name {
         snapshot.features.retain(|f| f.name == name);
     }
     if json {
-        return Ok(vec![serde_json::to_string_pretty(&snapshot)?]);
+        return Ok(Text::from_iter([Line::from(serde_json::to_string_pretty(
+            &snapshot,
+        )?)]));
     }
     let mains = if name.is_some() {
         &[][..]
     } else {
         &snapshot.projects[..]
     };
-    Ok(rows(&snapshot.features, mains, false))
+    Ok(rows(&snapshot.features, mains, false).into_iter().collect())
 }
 
 /// Every feature of every registered project, with a line for each project
 /// skipped: rows, or the snapshot as JSON.
-pub fn all(projects_dir: &Path, json: bool, tmux_server: Option<&str>) -> Result<Vec<String>> {
+pub fn all(projects_dir: &Path, json: bool, tmux_server: Option<&str>) -> Result<Text> {
     let snapshot = attention::all(projects_dir, tmux_server)?;
     if json {
-        return Ok(vec![serde_json::to_string_pretty(&snapshot)?]);
+        return Ok(Text::from_iter([Line::from(serde_json::to_string_pretty(
+            &snapshot,
+        )?)]));
     }
-    let mut lines = rows(&snapshot.features, &snapshot.projects, true);
-    lines.extend(snapshot.projects.iter().filter_map(|p| {
-        p.skipped
-            .as_ref()
-            .map(|why| format!("{}: skipped ({why})", p.name))
+    let mut text: Text = rows(&snapshot.features, &snapshot.projects, true)
+        .into_iter()
+        .collect();
+    text.extend(snapshot.projects.iter().filter_map(|p| {
+        let why = p.skipped.as_ref()?;
+        Some(Line::from(vec![
+            Role::Name.span(&p.name),
+            Span::plain(": "),
+            Role::Warn.span(format!("skipped ({why})")),
+        ]))
     }));
-    Ok(lines)
+    Ok(text)
 }
 
 /// One row per feature, in the snapshot's order, and one for each of
@@ -125,36 +137,36 @@ pub fn rows(
     features: &[FeatureSnapshot],
     projects: &[ProjectSnapshot],
     with_project: bool,
-) -> Vec<String> {
+) -> Vec<Line> {
     let now = Timestamp::now();
     let name = |project: &str, name: &str| {
-        if with_project {
+        let name = if with_project {
             format!("{project}/{name}")
         } else {
             name.to_string()
-        }
+        };
+        vec![Role::Name.span(name)]
     };
-    let quiet = |working, background_since, last_activity| match attention::activity(
-        working,
-        background_since,
-        last_activity,
-        now,
-    ) {
-        Some(Activity::Background(since)) => format!("background {}", span(since, now)),
-        Some(Activity::Quiet(since)) => format!("quiet {}", span(since, now)),
-        Some(Activity::Working) | None => String::new(),
+    let quiet = |working, background_since, last_activity| {
+        let quiet = match attention::activity(working, background_since, last_activity, now) {
+            Some(Activity::Background(since)) => format!("background {}", span(since, now)),
+            Some(Activity::Quiet(since)) => format!("quiet {}", span(since, now)),
+            Some(Activity::Working) | None => return Vec::new(),
+        };
+        vec![Role::Dim.span(quiet)]
     };
+    let detail = |attention: &Attention| vec![Span::plain(detail(attention))];
     let features = features.iter().map(|f| {
         let label = match f.attention.kind {
-            AttentionKind::None if f.progress == Progress::Ready => Progress::Wip.to_string(),
-            AttentionKind::None => f.progress.to_string(),
-            kind => kind.to_string(),
+            AttentionKind::None if f.progress == Progress::Ready => progress_span(Progress::Wip),
+            AttentionKind::None => progress_span(f.progress),
+            kind => kind_span(kind),
         };
         (
             f.attention.kind,
-            [
+            vec![
                 name(&f.project, &f.name),
-                label,
+                vec![label],
                 agents(f.session_exists, &f.agents),
                 quiet(f.working, f.background_since, f.last_activity),
                 detail(&f.attention),
@@ -168,9 +180,9 @@ pub fn rows(
         (kind != AttentionKind::None).then(|| {
             (
                 kind,
-                [
+                vec![
                     name(&p.name, scope::MAIN),
-                    kind.to_string(),
+                    vec![kind_span(kind)],
                     agents(main.session_exists, &main.agents),
                     quiet(main.working, main.background_since, main.last_activity),
                     detail(&main.attention),
@@ -179,34 +191,44 @@ pub fn rows(
             )
         })
     });
-    let mut rendered: Vec<(AttentionKind, [String; 5], &[AgentSnapshot])> =
-        features.chain(mains).collect();
+    let mut rendered: Vec<_> = features.chain(mains).collect();
     rendered.sort_by_key(|(kind, _, _)| *kind);
-    let widths: Vec<usize> = (0..5)
-        .map(|col| {
-            rendered
-                .iter()
-                .map(|(_, r, _)| r[col].len())
-                .max()
-                .unwrap_or(0)
-        })
-        .collect();
-    rendered
-        .iter()
-        .flat_map(|(_, cells, agents)| {
-            // A column empty in every row takes no space.
-            let row = cells
-                .iter()
-                .zip(&widths)
-                .filter(|(_, width)| **width > 0)
-                .map(|(cell, width)| format!("{cell:<width$}"))
-                .collect::<Vec<_>>()
-                .join("  ")
-                .trim_end()
-                .to_string();
-            std::iter::once(row).chain(latest_lines(agents, "    "))
+    let (cells, agents): (Vec<_>, Vec<_>) = rendered
+        .into_iter()
+        .map(|(_, cells, agents)| (cells, agents))
+        .unzip();
+    term::columns(cells)
+        .into_iter()
+        .zip(agents)
+        .flat_map(|(row, agents)| {
+            std::iter::once(row)
+                .chain(latest_lines(agents, "    ").map(|line| Line::from(Role::Dim.span(line))))
         })
         .collect()
+}
+
+fn kind_span(kind: AttentionKind) -> Span {
+    let role = match kind {
+        AttentionKind::Blocked
+        | AttentionKind::Asking
+        | AttentionKind::Dead
+        | AttentionKind::Denied
+        | AttentionKind::Conflicts
+        | AttentionKind::CiFailing => Role::Bad,
+        AttentionKind::Unarmed | AttentionKind::Stalled | AttentionKind::Cleanup => Role::Warn,
+        AttentionKind::Ready => Role::Good,
+        AttentionKind::None => Role::Dim,
+    };
+    role.span(kind.to_string())
+}
+
+fn progress_span(progress: Progress) -> Span {
+    let role = match progress {
+        Progress::Blocked => Role::Bad,
+        Progress::Ready => Role::Good,
+        Progress::Wip => Role::Dim,
+    };
+    role.span(progress.to_string())
 }
 
 /// `<indent><agent>: <latest line>` for each of `agents` that has one.
@@ -227,18 +249,27 @@ fn latest_line(indent: &str, agent: &str, latest: &Latest) -> String {
 
 /// `agent:state` for each agent, `+N` for its unread messages; `no session`
 /// when the scope's session is closed.
-fn agents(session_exists: bool, agents: &[AgentSnapshot]) -> String {
+fn agents(session_exists: bool, agents: &[AgentSnapshot]) -> Vec<Span> {
     if !session_exists {
-        return "no session".to_string();
+        return vec![Role::Dim.span("no session")];
     }
-    agents
-        .iter()
-        .map(|a| match a.unread {
-            0 => format!("{}:{}", a.name, a.state),
-            n => format!("{}:{}+{n}", a.name, a.state),
-        })
-        .collect::<Vec<_>>()
-        .join(" ")
+    let mut spans = Vec::new();
+    for (i, a) in agents.iter().enumerate() {
+        if i > 0 {
+            spans.push(Span::plain(" "));
+        }
+        let role = match a.state {
+            AgentState::Dead | AgentState::Asking => Role::Bad,
+            AgentState::Unarmed => Role::Warn,
+            AgentState::Idle | AgentState::Stopped | AgentState::Closed => Role::Dim,
+            AgentState::Busy | AgentState::Background => Role::Plain,
+        };
+        spans.push(role.span(format!("{}:{}", a.name, a.state)));
+        if a.unread > 0 {
+            spans.push(Role::Warn.span(format!("+{}", a.unread)));
+        }
+    }
+    spans
 }
 
 /// What a stalled scope is doing, which its attention has no detail for.
@@ -285,10 +316,13 @@ pub(crate) fn span(then: Timestamp, now: Timestamp) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::commands::attention::AgentState;
     use crate::commands::{feat_status::feat_status, feat_summary};
     use crate::testing::{TestServer, agent_entry};
     use tempfile::tempdir;
+
+    fn plain(lines: Vec<Line>) -> Vec<String> {
+        lines.iter().map(Line::plain).collect()
+    }
 
     fn write_summary(project: &Path, name: &str, body: &str) {
         std::fs::write(feat_summary::path(project, name).unwrap(), body).unwrap();
@@ -329,7 +363,9 @@ mod tests {
         )
         .unwrap();
 
-        let lines = super::project(&project, None, false, server.name()).unwrap();
+        let lines = super::project(&project, None, false, server.name())
+            .unwrap()
+            .plain_lines();
 
         assert_eq!(
             lines,
@@ -492,14 +528,14 @@ mod tests {
             }),
         };
 
-        let lines = rows(
+        let lines = plain(rows(
             &features,
             &[main(needs(
                 AttentionKind::Asking,
                 Some("main: plan approval"),
             ))],
             true,
-        );
+        ));
         assert_eq!(
             lines,
             vec![
@@ -510,7 +546,11 @@ mod tests {
             ]
         );
 
-        let lines = rows(&features, &[main(needs(AttentionKind::None, None))], false);
+        let lines = plain(rows(
+            &features,
+            &[main(needs(AttentionKind::None, None))],
+            false,
+        ));
         assert_eq!(lines.len(), 2, "a main that needs nothing has no row");
         assert!(lines[0].starts_with("login "), "{lines:?}");
     }
@@ -526,7 +566,7 @@ mod tests {
             );
             f.progress = Progress::Ready;
             f.attention = attention::attention(&f);
-            rows(&[f], &[], false).remove(0)
+            plain(rows(&[f], &[], false)).remove(0)
         };
         assert_eq!(row(AgentState::Busy), "login  wip  implementer:busy");
         assert_eq!(row(AgentState::Idle), "login  ready  implementer:idle");
@@ -554,7 +594,7 @@ mod tests {
             ),
             snapshot_feature("api", needs(AttentionKind::None, None), Vec::new(), None),
         ];
-        let lines = rows(&features, &[], false);
+        let lines = plain(rows(&features, &[], false));
         assert_eq!(
             lines[0],
             "login  wip  implementer:idle qa:idle reviewer:idle"
@@ -615,7 +655,9 @@ mod tests {
             ["main  blocked", "blocked on: next item? (main)"]
         );
         assert_eq!(
-            super::project(&project, None, false, server.name()).unwrap(),
+            super::project(&project, None, false, server.name())
+                .unwrap()
+                .plain_lines(),
             [
                 "main   blocked  no session  main: next item?",
                 "login  wip      no session",

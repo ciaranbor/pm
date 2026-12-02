@@ -33,6 +33,9 @@ http = "1"
 semver = "1.0.28"
 tungstenite = { version = "0.30.0", default-features = false, features = ["handshake"] }
 jiff = { version = "1.0.3", features = ["serde"] }
+pulldown-cmark = { version = "0.13", default-features = false }
+unicode-width = "0.2"
+anstyle = "1.0.14"
 
 [dev-dependencies]
 assert_cmd = "2.2.0"

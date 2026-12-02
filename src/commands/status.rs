@@ -7,40 +7,44 @@ use std::path::Path;
 
 use crate::commands::{attention, doctor, feat_status_view};
 use crate::error::Result;
+use crate::term::{Line, Role, Span, Text};
 
 /// Show a project dashboard: name, root, what each feature needs, and
 /// doctor's issues and warnings.
-pub fn status(
-    project_root: &Path,
-    projects_dir: &Path,
-    tmux_server: Option<&str>,
-) -> Result<Vec<String>> {
+pub fn status(project_root: &Path, projects_dir: &Path, tmux_server: Option<&str>) -> Result<Text> {
     let snapshot = attention::project(project_root, tmux_server)?;
 
-    let mut lines = vec![
-        format!("Project:  {}", snapshot.projects[0].name),
-        format!("Root:     {}", project_root.to_string_lossy()),
-        format!("Features: {}", snapshot.features.len()),
-    ];
+    let label = |label: &str, value: Span| Line::from(vec![Role::Header.span(label), value]);
+    let mut text = Text::from_iter([
+        label(
+            "Project:  ",
+            Role::Name.span(snapshot.projects[0].name.as_str()),
+        ),
+        label("Root:     ", Span::plain(project_root.to_string_lossy())),
+        label(
+            "Features: ",
+            Span::plain(snapshot.features.len().to_string()),
+        ),
+    ]);
     let rows = feat_status_view::rows(&snapshot.features, &snapshot.projects, false);
     if !rows.is_empty() {
-        lines.push(String::new());
-        lines.extend(rows.into_iter().map(|row| format!("  {row}")));
+        text.push("");
+        text.extend(rows.into_iter().map(|row| row.indent("  ")));
     }
 
     let report = doctor::offline(project_root, projects_dir, tmux_server)?;
     if report.issue_count() > 0 {
-        lines.push(String::new());
-        lines.push("Issues:".to_string());
-        lines.extend(report.issue_lines().map(str::to_string));
+        text.push("");
+        text.push(Role::Header.span("Issues:"));
+        text.extend(report.issue_lines());
     }
     if !report.warnings().is_empty() {
-        lines.push(String::new());
-        lines.push("Warnings:".to_string());
-        lines.extend(report.warnings().iter().map(|w| format!("  {w}")));
+        text.push("");
+        text.push(Role::Header.span("Warnings:"));
+        text.extend(report.warning_lines().map(|w| w.indent("  ")));
     }
 
-    Ok(lines)
+    Ok(text)
 }
 
 #[cfg(test)]
@@ -58,7 +62,9 @@ mod tests {
         let server = TestServer::new();
         let (project_path, projects_dir, _) = server.setup_project(dir.path());
 
-        let lines = status(&project_path, &projects_dir, server.name()).unwrap();
+        let lines = status(&project_path, &projects_dir, server.name())
+            .unwrap()
+            .plain_lines();
         assert!(lines[0].contains("Project:") && lines[0].contains(&server.scope("myapp")));
         assert!(lines[1].contains("Root:"));
         assert!(lines[2].contains("Features: 0"));
@@ -90,7 +96,9 @@ mod tests {
         beta.pr = "42".to_string();
         beta.save(&features_dir, "beta").unwrap();
 
-        let lines = status(&project_path, &projects_dir, server.name()).unwrap();
+        let lines = status(&project_path, &projects_dir, server.name())
+            .unwrap()
+            .plain_lines();
         assert!(lines[2].contains("Features: 2"));
         let rows: Vec<Vec<&str>> = lines[4..6]
             .iter()
@@ -113,7 +121,9 @@ mod tests {
         ))
         .unwrap();
 
-        let lines = status(&project_path, &projects_dir, server.name()).unwrap();
+        let lines = status(&project_path, &projects_dir, server.name())
+            .unwrap()
+            .plain_lines();
         assert!(!lines.iter().any(|l| l.contains("Issues:")));
     }
 
@@ -134,7 +144,9 @@ mod tests {
         crate::tmux::kill_session(server.name(), &format!("{}/login", server.scope("myapp")))
             .unwrap();
 
-        let lines = status(&project_path, &projects_dir, server.name()).unwrap();
+        let lines = status(&project_path, &projects_dir, server.name())
+            .unwrap()
+            .plain_lines();
         assert!(lines.iter().any(|l| l.contains("Issues:")));
         assert!(lines.iter().any(|l| l.contains("tmux session")));
     }
@@ -146,7 +158,9 @@ mod tests {
         let (project_path, projects_dir, _) = server.setup_project(dir.path());
         std::fs::write(projects_dir.join("bad.toml"), "root = ").unwrap();
 
-        let lines = status(&project_path, &projects_dir, server.name()).unwrap();
+        let lines = status(&project_path, &projects_dir, server.name())
+            .unwrap()
+            .plain_lines();
         assert!(!lines.iter().any(|l| l.contains("Issues:")), "{lines:?}");
         let warnings = lines.iter().position(|l| l == "Warnings:").unwrap();
         assert!(lines[warnings + 1].contains("'bad'"), "{lines:?}");
@@ -167,7 +181,9 @@ mod tests {
         TestServer::add_feature_commit(&project_path, "login");
         TestServer::pause_rebase(&project_path.join("login"), "main");
 
-        let lines = status(&project_path, &projects_dir, server.name()).unwrap();
+        let lines = status(&project_path, &projects_dir, server.name())
+            .unwrap()
+            .plain_lines();
         assert!(
             lines
                 .iter()
@@ -182,7 +198,9 @@ mod tests {
         let server = TestServer::new();
         let (project_path, projects_dir, _) = server.setup_project(dir.path());
 
-        let lines = status(&project_path, &projects_dir, server.name()).unwrap();
+        let lines = status(&project_path, &projects_dir, server.name())
+            .unwrap()
+            .plain_lines();
         assert!(lines[2].contains("Features: 0"));
         // No feature lines, no issues section
         assert_eq!(lines.len(), 3);
@@ -212,7 +230,9 @@ mod tests {
         crate::tmux::kill_session(server.name(), &format!("{}/beta", server.scope("myapp")))
             .unwrap();
 
-        let lines = status(&project_path, &projects_dir, server.name()).unwrap();
+        let lines = status(&project_path, &projects_dir, server.name())
+            .unwrap()
+            .plain_lines();
         // Both features listed
         assert!(
             lines

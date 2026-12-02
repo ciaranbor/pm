@@ -188,6 +188,13 @@ and PR. Under each row, every agent's *latest line* — the start of its
 last reply — says what it last said without attaching to it; pm's tmux
 tree and the phone app show it too.
 
+On your terminal, `pm status`, `pm feat status` (all features),
+`pm feat list`, `pm agent list` and `pm doctor` are coloured by state (red
+needs you, yellow is worth a look, green is done), and `pm feat summary show`, a feature's
+`context:` in `pm feat info` and what was written in `pm agent log` are
+rendered as markdown wrapped to the window. Piped, redirected or run by an
+agent, the output is plain text; `NO_COLOR` keeps the layout without colour.
+
 ### Work with the agents
 
 Type straight into an agent's window to answer a question, redirect, or

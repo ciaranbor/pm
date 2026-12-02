@@ -1,7 +1,8 @@
-//! `pm agent log`: the end of an agent's conversation as plain text, read
+//! `pm agent log`: the end of an agent's conversation as text, read
 //! through the same harness-neutral chat view `pm serve` hands the phone
 //! app, so it reads any harness's sessions. Tool output and thinking are
-//! cut to a few lines; what the agent and the human wrote is shown whole.
+//! cut to a few lines; what the agent and the human wrote is shown whole, as
+//! markdown.
 
 use std::fmt::Write;
 use std::path::Path;
@@ -14,41 +15,43 @@ use crate::error::{PmError, Result};
 use crate::harness::transcript::items::{Body, Item};
 use crate::state::agent::AgentRegistry;
 use crate::state::paths;
+use crate::term::{Line, Role, Text};
 
 /// Lines kept of a tool's output or a thought, and characters of each.
 const CUT: usize = 5;
 const WIDTH: usize = 200;
 
 /// The last `count` entries of agent `name`'s conversation in `scope`.
-pub fn log(project_root: &Path, scope: &str, name: &str, count: usize) -> Result<String> {
+pub fn log(project_root: &Path, scope: &str, name: &str, count: usize) -> Result<Text> {
     let registry = AgentRegistry::load(&paths::agents_dir(project_root), scope)?;
     let Some(entry) = registry.get(name) else {
         return Err(PmError::Agent(format!(
             "no agent '{name}' in scope '{scope}'"
         )));
     };
+    let note = |note: String| Ok(Text::from_iter([Line::from(note)]));
     let Some(conversation) = entry.conversation(project_root, scope, name)? else {
-        return Ok(format!("'{name}' has no conversation yet.\n"));
+        return note(format!("'{name}' has no conversation yet."));
     };
     let page = conversation.page(None, count)?;
     let skip = page.items.len().saturating_sub(count);
     let today = ZonedDateTime::now().date();
-    let mut out = String::new();
+    let mut out = Text::new();
     for (i, item) in page.items[skip..].iter().enumerate() {
         if i > 0 {
-            out.push('\n');
+            out.push("");
         }
         render(&mut out, item, today);
     }
     if out.is_empty() {
-        out = format!("'{name}' has an empty conversation.\n");
+        return note(format!("'{name}' has an empty conversation."));
     }
     Ok(out)
 }
 
-fn render(out: &mut String, item: &Item, today: Date) {
+fn render(out: &mut Text, item: &Item, today: Date) {
     let at = item.at.map(|at| stamp(at, today));
-    let head = |out: &mut String, label: &str, extra: &str| {
+    let head = |out: &mut Text, label: &str, extra: &str| {
         let mut line = format!("── {label}");
         if let Some(at) = &at {
             write!(line, " · {at}").unwrap();
@@ -56,7 +59,7 @@ fn render(out: &mut String, item: &Item, today: Date) {
         if !extra.is_empty() {
             write!(line, " · {extra}").unwrap();
         }
-        writeln!(out, "{line}").unwrap();
+        out.push(Role::Dim.span(line));
     };
     match &item.body {
         Body::User { text } => {
@@ -110,22 +113,22 @@ fn stamp(at: Timestamp, today: Date) -> String {
     }
 }
 
-fn body(out: &mut String, text: &str) {
+fn body(out: &mut Text, text: &str) {
     let text = text.trim_end();
     if !text.is_empty() {
-        writeln!(out, "{text}").unwrap();
+        out.push(Line::markdown(Vec::new(), text));
     }
 }
 
 /// The first [`CUT`] lines of `text`, each cut to [`WIDTH`] characters,
 /// then how many more there were.
-fn cut(out: &mut String, text: &str) {
+fn cut(out: &mut Text, text: &str) {
     let lines: Vec<&str> = text.trim_end().lines().collect();
     for line in lines.iter().take(CUT) {
-        writeln!(out, "{}", crate::text::ellipsize(line, WIDTH)).unwrap();
+        out.push(Role::Dim.span(crate::text::ellipsize(line, WIDTH)));
     }
     if lines.len() > CUT {
-        writeln!(out, "… {} more lines", lines.len() - CUT).unwrap();
+        out.push(Role::Dim.span(format!("… {} more lines", lines.len() - CUT)));
     }
 }
 
@@ -181,7 +184,7 @@ mod tests {
         std::fs::write(&transcript, text).unwrap();
 
         assert_eq!(
-            log(&project, "main", "worker", 2).unwrap(),
+            crate::term::Output::Plain.render(&log(&project, "main", "worker", 2).unwrap()),
             format!(
                 "── user\nFix the login bug\n\n\
                  ── Bash (error) · cargo test\n\

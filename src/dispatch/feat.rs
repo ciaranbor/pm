@@ -1,7 +1,9 @@
 use pm::commands;
 use pm::error::{PmError, Result};
 use pm::state::{paths, scope};
+use pm::term::{Line, Text};
 
+use super::print_text;
 use super::report::report_failed_launches;
 use super::scope::{
     current_feature, own_scope, project_root, resolve_feature_name, resolve_scope,
@@ -15,24 +17,20 @@ pub(super) fn run(cmd: FeatCommands, server: Option<&str>) -> Result<()> {
         FeatCommands::Status {
             all: true, json, ..
         } => {
-            let lines =
+            let text =
                 commands::feat_status_view::all(&paths::global_projects_dir()?, json, server)?;
-            if lines.is_empty() {
+            if text.is_empty() {
                 println!("No features");
             }
-            for line in lines {
-                println!("{line}");
-            }
+            print_text(&text);
             Ok(())
         }
         FeatCommands::List { all: true, .. } => {
-            let lines = commands::feat_list::feat_list_all(&paths::global_projects_dir()?)?;
-            if lines.is_empty() {
+            let text = commands::feat_list::feat_list_all(&paths::global_projects_dir()?)?;
+            if text.is_empty() {
                 println!("No projects");
             }
-            for line in lines {
-                println!("{line}");
-            }
+            print_text(&text);
             Ok(())
         }
         cmd => in_project(cmd, server),
@@ -96,22 +94,20 @@ fn in_project(cmd: FeatCommands, server: Option<&str>) -> Result<()> {
         }
         // `--all` is dispatched before a project is resolved.
         FeatCommands::List { .. } => {
-            let lines = commands::feat_list::feat_list(&project_root)?;
-            if lines.is_empty() {
+            let text = commands::feat_list::feat_list(&project_root)?;
+            if text.is_empty() {
                 println!("No features");
-            } else {
-                for line in lines {
-                    println!("{line}");
-                }
             }
+            print_text(&text);
             Ok(())
         }
         FeatCommands::Info { name, .. } => {
             let name = resolve_feature_name(name, &project_root)?;
-            let lines = commands::feat_info::feat_info(&project_root, &projects_dir, &name)?;
-            for line in lines {
-                println!("{line}");
-            }
+            print_text(&commands::feat_info::feat_info(
+                &project_root,
+                &projects_dir,
+                &name,
+            )?);
             Ok(())
         }
         FeatCommands::Delete { name, force, .. } => {
@@ -213,9 +209,12 @@ fn in_project(cmd: FeatCommands, server: Option<&str>) -> Result<()> {
                         None if viewing_project(&project_root)? => None,
                         None => Some(resolve_feature_name(None, &project_root)?),
                     };
-                    let lines = match name {
+                    let text = match name {
                         Some(name) if !json => {
                             commands::feat_status_view::feature(&project_root, &name)?
+                                .into_iter()
+                                .map(Line::from)
+                                .collect()
                         }
                         name => commands::feat_status_view::project(
                             &project_root,
@@ -224,12 +223,10 @@ fn in_project(cmd: FeatCommands, server: Option<&str>) -> Result<()> {
                             server,
                         )?,
                     };
-                    if lines.is_empty() {
+                    if text.is_empty() {
                         println!("No features");
                     }
-                    for line in lines {
-                        println!("{line}");
-                    }
+                    print_text(&text);
                     return Ok(());
                 }
             };
@@ -262,7 +259,10 @@ fn in_project(cmd: FeatCommands, server: Option<&str>) -> Result<()> {
             SummaryCommands::Show { name, .. } => {
                 let name = resolve_feature_name(name, &project_root)?;
                 let summary = commands::feat_summary::show(&project_root, &name)?;
-                println!("{}", summary.trim_end_matches('\n'));
+                print_text(&Text::from_iter([Line::markdown(
+                    Vec::new(),
+                    summary.trim_end_matches('\n'),
+                )]));
                 Ok(())
             }
         },

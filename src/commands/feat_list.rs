@@ -1,9 +1,12 @@
 use std::path::Path;
 
+use unicode_width::UnicodeWidthStr;
+
 use crate::error::Result;
-use crate::state::feature::{FeatureState, FeatureStatus};
+use crate::state::feature::{FeatureState, FeatureStatus, Progress};
 use crate::state::paths;
 use crate::state::project::ProjectEntry;
+use crate::term::{self, Role, Span, Text};
 
 /// The PR-derived lifecycle status as a listing token, omitted while it is
 /// the unremarkable `wip`.
@@ -12,49 +15,59 @@ pub(crate) fn lifecycle_token(status: FeatureStatus) -> Option<String> {
 }
 
 /// List all features for the project at the given root.
-/// Returns formatted lines for display.
-pub fn feat_list(project_root: &Path) -> Result<Vec<String>> {
+pub fn feat_list(project_root: &Path) -> Result<Text> {
     let features_dir = paths::features_dir(project_root);
     let features = FeatureState::list(&features_dir)?;
 
-    if features.is_empty() {
-        return Ok(Vec::new());
-    }
-
-    let name_w = features.iter().map(|(n, _)| n.len()).max().unwrap().max(4);
-    let progress_w = features
+    let rows = features
         .iter()
-        .map(|(_, s)| s.team.progress.to_string().len())
-        .max()
-        .unwrap();
+        .map(|(name, state)| {
+            let mut tokens = Vec::new();
+            let mut token = |span: Span| {
+                if !tokens.is_empty() {
+                    tokens.push(Span::plain("  "));
+                }
+                tokens.push(span);
+            };
+            if let Some(lifecycle) = lifecycle_token(state.status) {
+                let role = match state.status {
+                    FeatureStatus::Approved | FeatureStatus::Merged => Role::Good,
+                    _ => Role::Plain,
+                };
+                token(role.span(lifecycle));
+            }
+            if !state.branch.is_empty() && state.branch != *name {
+                token(Role::Dim.span(format!("branch:{}", state.branch)));
+            }
+            if !state.base.is_empty() {
+                token(Role::Dim.span(format!("base:{}", state.base)));
+            }
+            if !state.pr.is_empty() {
+                token(Role::Dim.span(format!("pr:{}", state.pr)));
+            }
+            let progress = match state.team.progress {
+                Progress::Blocked => Role::Bad,
+                Progress::Ready => Role::Good,
+                Progress::Wip => Role::Dim,
+            };
+            // The name column is at least 4 columns wide.
+            let pad = " ".repeat(4usize.saturating_sub(name.width()));
+            vec![
+                vec![Role::Name.span(name), Span::plain(pad)],
+                vec![progress.span(state.team.progress.to_string())],
+                tokens,
+            ]
+        })
+        .collect();
 
-    let mut lines = Vec::new();
-
-    for (name, state) in &features {
-        let mut line = format!("{:<name_w$}  {:<progress_w$}", name, state.team.progress);
-        if let Some(lifecycle) = lifecycle_token(state.status) {
-            line.push_str(&format!("  {lifecycle}"));
-        }
-        if !state.branch.is_empty() && state.branch != *name {
-            line.push_str(&format!("  branch:{}", state.branch));
-        }
-        if !state.base.is_empty() {
-            line.push_str(&format!("  base:{}", state.base));
-        }
-        if !state.pr.is_empty() {
-            line.push_str(&format!("  pr:{}", state.pr));
-        }
-        lines.push(line.trim_end().to_string());
-    }
-
-    Ok(lines)
+    Ok(term::columns(rows).into_iter().collect())
 }
 
 /// [`feat_list`] for every registered project on this machine, each
 /// project's rows under a header. A project whose state can't be read gets a
 /// one-line note instead, so one broken entry doesn't hide the rest.
-pub fn feat_list_all(projects_dir: &Path) -> Result<Vec<String>> {
-    let mut lines = Vec::new();
+pub fn feat_list_all(projects_dir: &Path) -> Result<Text> {
+    let mut text = Text::new();
     for (name, entry) in ProjectEntry::list(projects_dir)? {
         if !entry.presence().is_here() {
             continue;
@@ -65,16 +78,23 @@ pub fn feat_list_all(projects_dir: &Path) -> Result<Vec<String>> {
         } else {
             Err(format!("no pm project at {}", root.display()))
         };
+        let header = Role::Name.span(&name);
         match listed {
-            Ok(rows) if rows.is_empty() => lines.push(format!("{name}: no features")),
-            Ok(rows) => {
-                lines.push(format!("{name}:"));
-                lines.extend(rows.into_iter().map(|r| format!("  {r}")));
+            Ok(rows) if rows.is_empty() => {
+                text.push(vec![header, Span::plain(": no features")]);
             }
-            Err(e) => lines.push(format!("{name}: skipped ({e})")),
+            Ok(rows) => {
+                text.push(vec![header, Span::plain(":")]);
+                text.extend(rows.into_iter().map(|r| r.indent("  ")));
+            }
+            Err(e) => text.push(vec![
+                header,
+                Span::plain(": "),
+                Role::Warn.span(format!("skipped ({e})")),
+            ]),
         }
     }
-    Ok(lines)
+    Ok(text)
 }
 
 #[cfg(test)]
@@ -90,7 +110,7 @@ mod tests {
         let server = TestServer::new();
         let (project_path, _, _) = server.setup_project(dir.path());
 
-        let lines = feat_list(&project_path).unwrap();
+        let lines = feat_list(&project_path).unwrap().plain_lines();
         assert!(lines.is_empty());
     }
 
@@ -117,7 +137,7 @@ mod tests {
         };
         state.save(&features_dir, "login").unwrap();
 
-        let lines = feat_list(&project_path).unwrap();
+        let lines = feat_list(&project_path).unwrap().plain_lines();
         assert_eq!(lines.len(), 1);
         let columns: Vec<&str> = lines[0].split_whitespace().collect();
         assert_eq!(columns[..3], ["login", "blocked", "lifecycle:review"]);
@@ -132,7 +152,7 @@ mod tests {
         let server = TestServer::new();
         let (project_path, _, _) = server.setup_project_with_feature(dir.path(), "alpha");
 
-        let lines = feat_list(&project_path).unwrap();
+        let lines = feat_list(&project_path).unwrap().plain_lines();
         assert!(!lines[0].contains("branch:"));
     }
 
@@ -150,7 +170,7 @@ mod tests {
         ))
         .unwrap();
 
-        let lines = feat_list(&project_path).unwrap();
+        let lines = feat_list(&project_path).unwrap().plain_lines();
         assert_eq!(lines.len(), 2);
         assert_eq!(lines[0], "alpha  wip  base:main");
         assert_eq!(lines[1], "beta   wip  base:main");
@@ -184,7 +204,7 @@ mod tests {
         init::init(&stateless, &projects_dir, None, server.name()).unwrap();
         std::fs::remove_dir_all(paths::pm_dir(&stateless)).unwrap();
 
-        let lines = feat_list_all(&projects_dir).unwrap();
+        let lines = feat_list_all(&projects_dir).unwrap().plain_lines();
 
         assert_eq!(
             lines,
