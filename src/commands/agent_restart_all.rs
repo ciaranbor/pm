@@ -6,9 +6,10 @@
 //! Which agents to restart is decided from one scan of the server
 //! ([`plan()`]); each scope's restart reads its agents again, so
 //! one that turned mid-turn since is still refused. Idle, unarmed and dead
-//! agents restart — a dead one is healed by the respawn. An agent mid-turn,
-//! asking, or running background work is skipped unless `force`, which
-//! interrupts it and has it resume. An agent whose scope's session is
+//! agents restart — a dead one is healed by the respawn, and one at a
+//! startup dialog has no turn to lose. An agent mid-turn, asking, or
+//! running background work is skipped unless `force`, which interrupts it
+//! and has it resume. An agent whose scope's session is
 //! closed — a closed feature, or a project not opened — is skipped:
 //! restarting it would open the session. Stopped agents aren't active and
 //! aren't listed. The agent this process runs in is never skipped as busy
@@ -441,7 +442,7 @@ mod tests {
     }
 
     #[test]
-    fn stale_restarts_only_running_stale_agents_and_defers_a_busy_one_to_its_next_idle() {
+    fn stale_restarts_running_stale_agents_and_one_at_a_startup_dialog_and_defers_a_busy_one() {
         let server = TestServer::new();
         let dir = tempdir().unwrap();
         let (project, _, project_name) = server.setup_project_with_feature(dir.path(), "login");
@@ -450,7 +451,12 @@ mod tests {
         server.spawn_idle_fake_agent(&project, &session, "login", "current");
         server.spawn_fake_agent(&project, &session, "login", "implementer");
         server.spawn_dead_fake_agent(&project, &session, "login", "qa");
-        for agent in ["reviewer", "implementer", "qa"] {
+        server.spawn_fake_agent(&project, &session, "login", "researcher");
+        let mut startup =
+            crate::state::runtime::Waiting::now(crate::state::runtime::WaitingKind::Startup, None);
+        startup.since -= jiff::SignedDuration::from_mins(10);
+        crate::state::runtime::write_waiting(&project, "login", "researcher", &startup).unwrap();
+        for agent in ["reviewer", "implementer", "qa", "researcher"] {
             crate::state::runtime::write_launch_stamp(&project, "login", agent, "old").unwrap();
         }
         let runs = |agent: &str, what: &str| {
@@ -465,7 +471,7 @@ mod tests {
         let sweep = done.sweep();
 
         let lines = lines(&sweep);
-        assert_eq!(lines.len(), 2, "{lines:#?}");
+        assert_eq!(lines.len(), 3, "{lines:#?}");
         assert_eq!(
             lines[0],
             format!(
@@ -473,15 +479,22 @@ mod tests {
                  next idle"
             )
         );
-        assert!(
-            lines[1].starts_with(&format!("{session}: Restarted agent 'reviewer'")),
-            "{lines:#?}"
-        );
+        for (line, agent) in lines[1..].iter().zip(["researcher", "reviewer"]) {
+            assert!(
+                line.starts_with(&format!("{session}: Restarted agent '{agent}'")),
+                "{lines:#?}"
+            );
+        }
         assert_eq!(
             sweep.summary(),
-            "Restarted 1, deferred 1, skipped 0, failed 0, 1 up to date"
+            "Restarted 2, deferred 1, skipped 0, failed 0, 1 up to date"
         );
-        for (agent, marked) in [("implementer", true), ("reviewer", false), ("qa", false)] {
+        for (agent, marked) in [
+            ("implementer", true),
+            ("reviewer", false),
+            ("qa", false),
+            ("researcher", false),
+        ] {
             assert_eq!(
                 crate::state::runtime::restart_at_idle_marked(&project, "login", agent),
                 marked,

@@ -5,13 +5,14 @@
 use std::path::Path;
 
 use crate::commands::agent_spawn::{SpawnOutcome, agent_spawn, agent_spawn_in, notes_suffix};
-use crate::commands::attention::{AgentState, scope_agents};
+use crate::commands::attention::{AgentSnapshot, AgentState, scope_agents};
 use crate::commands::launch_check::{self, FailedLaunch};
 use crate::error::{PmError, Result};
 use crate::messages;
 use crate::state::agent::AgentRegistry;
 use crate::state::paths;
 use crate::state::project::ProjectConfig;
+use crate::state::runtime::WaitingKind;
 use crate::tmux::{self, panes};
 
 /// Restart a single agent: respawn it in its window's agent pane, which
@@ -227,7 +228,7 @@ pub fn agent_restart_many(
         Ok(agents) => agents
             .iter()
             .find(|a| a.name == name)
-            .filter(|a| mid_turn(a.state))
+            .filter(|a| mid_turn(a))
             .map(|_| {
                 (
                     format!("agent '{name}' is mid-turn; wait until it is idle"),
@@ -293,12 +294,17 @@ pub fn agent_restart_many(
     restarted
 }
 
-/// Whether a restart would cut short what an agent in `state` is doing.
-fn mid_turn(state: AgentState) -> bool {
+/// Whether a restart would cut short what `agent` is doing. A startup
+/// dialog comes before the session, so there is no turn to cut short.
+pub(crate) fn mid_turn(agent: &AgentSnapshot) -> bool {
+    let at_startup = agent
+        .waiting
+        .as_ref()
+        .is_some_and(|w| w.kind == WaitingKind::Startup);
     matches!(
-        state,
+        agent.state,
         AgentState::Busy | AgentState::Asking | AgentState::Background
-    )
+    ) && !at_startup
 }
 
 fn resume_body(caller: bool) -> &'static str {
@@ -775,5 +781,37 @@ mod tests {
         let line = results[0].as_ref().unwrap();
         assert!(line.ends_with("is told to resume"), "{line}");
         assert_eq!(told("implementer"), 1);
+    }
+
+    #[test]
+    fn an_agent_at_a_startup_dialog_restarts_without_force_and_is_never_told_to_resume() {
+        let server = TestServer::new();
+        let dir = tempdir().unwrap();
+        let (project, _, project_name) = server.setup_project_with_feature(dir.path(), "login");
+        let session = tmux::session_name(&project_name, "login");
+        server.spawn_fake_agent(&project, &session, "login", "reviewer");
+        let mut startup = crate::state::runtime::Waiting::now(WaitingKind::Startup, None);
+        startup.since -= jiff::SignedDuration::from_mins(10);
+        let messages_dir = paths::messages_dir(&project);
+        let told = || {
+            messages::list(&messages_dir, "login", "reviewer", Some(RESUME_SENDER))
+                .unwrap()
+                .len()
+        };
+
+        for force in [false, true] {
+            crate::state::runtime::write_waiting(&project, "login", "reviewer", &startup).unwrap();
+            let restarted = agent_restart_many(
+                &project,
+                "login",
+                &["reviewer".to_string()],
+                force,
+                true,
+                server.name(),
+            );
+            assert!(restarted.results[0].is_ok(), "{:?}", restarted.results[0]);
+            assert!(restarted.interrupted.is_empty(), "force={force}");
+            assert_eq!(told(), 0, "force={force}");
+        }
     }
 }

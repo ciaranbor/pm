@@ -144,8 +144,9 @@ back as `409` with `{"error", "refused"}`, `error` worded as the CLI
 prints it, but for a way out only a terminal offers (`--force`, a rebase),
 which it names as such: `unsafe` (uncommitted changes, unmerged or unpushed
 commits, a missing base), `conflict` (git could not merge; the merge was
-aborted), `mid-turn` (a busy, asking or background agent: send `"force":
-true` to interrupt it, and it is told to resume), `no-session` (the scope's
+aborted), `mid-turn` (a busy, asking or background agent, but not one at
+a startup prompt: send `"force": true` to interrupt it, and it is told to
+resume), `no-session` (the scope's
 session isn't running: open the project), `definition` (the definition
 doesn't resolve), `fork` (the source has no conversation to fork, its
 harness changed, or the new name is taken). A name no agent may take is a
