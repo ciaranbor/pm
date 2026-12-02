@@ -196,7 +196,9 @@ pub enum Scope<'a> {
 }
 
 /// Set `name` in `scope`, or unset it when `value` is `None`. A target that
-/// has gone is skipped rather than failing the commands after it.
+/// has gone is skipped rather than failing the commands after it. A value
+/// is cut to [`VALUE_LIMIT`] bytes: tmux refuses a longer command outright,
+/// which would fail every command run with it.
 pub fn set(scope: Scope, name: &str, value: Option<&str>) -> Command {
     let mut command = vec!["set-option".to_string(), "-q".to_string()];
     match scope {
@@ -208,10 +210,16 @@ pub fn set(scope: Scope, name: &str, value: Option<&str>) -> Command {
         Scope::PaneWindow(pane) => command.extend(["-w".into(), "-t".into(), pane.into()]),
     }
     match value {
-        Some(value) => command.extend([name.to_string(), value.to_string()]),
+        Some(value) => command.extend([name.to_string(), cap(value).to_string()]),
         None => command.extend(["-u".to_string(), name.to_string()]),
     }
     command
+}
+
+/// `value` as [`set`] writes it: its longest start within [`VALUE_LIMIT`]
+/// bytes that ends on a character.
+pub fn cap(value: &str) -> &str {
+    &value[..value.floor_char_boundary(VALUE_LIMIT)]
 }
 
 /// Open tree mode with sessions collapsed and sorted by name, each line in
@@ -268,6 +276,10 @@ pub fn run(server: Option<&str>, commands: &[Command]) -> Result<()> {
 /// long"): its 16384-byte message less a 16-byte header and the argument
 /// count. Half that leaves room for a tmux built with a smaller message.
 const CALL_BUDGET: usize = 8192;
+
+/// The most bytes of a value [`set`] writes: half of what [`run`] puts in
+/// one call, so the command carrying it, with its scope and name, fits one.
+pub const VALUE_LIMIT: usize = CALL_BUDGET / 2;
 
 /// `commands` as the argument lists of successive `tmux` calls, each within
 /// [`CALL_BUDGET`] unless one command alone exceeds it.
@@ -352,11 +364,7 @@ mod tests {
         let value = "v".repeat(1000);
         let commands: Vec<Command> = (0..40)
             .map(|i| set(Scope::Global, &format!("@pm_{i}"), Some(&value)))
-            .chain([set(
-                Scope::Global,
-                "@pm_huge",
-                Some(&"h".repeat(CALL_BUDGET)),
-            )])
+            .chain([vec!["display-message".into(), "h".repeat(CALL_BUDGET)]])
             .chain([set(Scope::Global, "@pm_last", Some("x;"))])
             .collect();
 
@@ -371,6 +379,40 @@ mod tests {
         assert!(calls.len() > 2);
         let rejoined: Vec<String> = calls.join(&";".to_string());
         assert_eq!(rejoined, joined(&commands));
+    }
+
+    #[test]
+    fn a_value_past_tmuxs_command_limit_is_cut_rather_than_blocking_the_rest() {
+        let server = TestServer::new();
+        let dir = tempdir().unwrap();
+        let session = server.scope("opts/oversized");
+        super::super::create_session(server.name(), &session, dir.path()).unwrap();
+        let huge = format!("x{}", "é".repeat(10_000));
+
+        run(
+            server.name(),
+            &[
+                set(Scope::Session(&session), "@pm_huge", Some(&huge)),
+                set(Scope::Session(&session), "@pm_after", Some("written")),
+            ],
+        )
+        .unwrap();
+
+        let options = read(server.name(), &["@pm_huge", "@pm_after"], &[], &[])
+            .unwrap()
+            .unwrap();
+        let held = options
+            .sessions
+            .iter()
+            .find(|s| s.target == session)
+            .unwrap();
+        assert_eq!(held.get("@pm_after"), "written");
+        assert_eq!(held.get("@pm_huge"), cap(&huge));
+        assert_eq!(
+            cap(&huge).len(),
+            VALUE_LIMIT - 1,
+            "the limit falls inside a character"
+        );
     }
 
     #[test]

@@ -324,3 +324,55 @@ fn a_reopened_session_shows_a_standing_progress_without_alerting_it() {
         "a dialog is up now"
     );
 }
+
+#[test]
+fn closed_features_past_tmuxs_command_limit_keep_their_record() {
+    let server = OwnServer::start("record-limit");
+    let mut closed = closed_ready("a-project-with-a-rather-long-name", 500);
+    assert!(
+        closed
+            .features
+            .iter()
+            .map(|f| f.session.len())
+            .sum::<usize>()
+            > 16364,
+        "the record passes what one tmux command takes"
+    );
+
+    publish(&server, &closed);
+    closed.features.drain(..10);
+    let published = publish(&server, &closed);
+    assert!(
+        commands(&closed, &published, jiff::Timestamp::now()).is_empty(),
+        "every remaining feature's record was read back"
+    );
+
+    let returning = closed.features.pop().unwrap();
+    closed.features.truncate(50);
+    let published = publish(&server, &closed);
+    closed.features.push(returning);
+    assert_eq!(
+        announced(&commands(&closed, &published, jiff::Timestamp::now())).len(),
+        1,
+        "a feature dropped from an emptied part alerts again on its return"
+    );
+}
+
+/// `count` closed features of `project`, each standing ready.
+fn closed_ready(project: &str, count: usize) -> Snapshot {
+    let ready = feature_scope(Progress::Ready, false, Vec::new())
+        .features
+        .remove(0);
+    Snapshot {
+        features: (0..count)
+            .map(|i| FeatureSnapshot {
+                project: project.into(),
+                name: format!("feature-{i}"),
+                session: tmux::session_name(project, &format!("feature-{i}")),
+                session_exists: false,
+                ..ready.clone()
+            })
+            .collect(),
+        ..ready_feature(false)
+    }
+}

@@ -83,7 +83,8 @@ and a session's activity `<gear> working`, `<spinner> background 1d` or
 
 `pm tmux refresh` publishes every project's attention view as user options
 for your own status line or formats. An option whose value goes away is
-unset, text is escaped for formats, and each name is set at one scope only:
+unset, text is escaped for formats and cut to 4 KiB (tmux refuses a longer
+command), and each name is set at one scope only:
 
 | Scope | Option | Value |
 |---|---|---|
@@ -107,7 +108,7 @@ unset, text is escaped for formats, and each name is set at one scope only:
 | | `@pm_announcement` | the latest announcement (`pm: app/login ready: …`), escaped for formats; unset `display-time` after it is made (tmux's 750 ms when `display-time` is 0). Show it with `#{@pm_announcement}`, never `#{E:…}`, so a `%` in it survives |
 | | `@pm_announcement_id` | pm's own bookkeeping: which announcement is up, so an older one's expiry leaves a newer one |
 | | `@pm_count` | sessions with `@pm_attention` set, so it matches what `@pm-attention-key` opens; a feature whose session is closed is not counted (`pm status` lists it) |
-| | `@pm_features_alerted` | pm's own bookkeeping: the kinds each feature has alerted on, kept for a closed feature |
+| | `@pm_features_alerted`, `@pm_features_alerted_1` to `_15` | pm's own bookkeeping: the kinds each feature has alerted on, kept for a closed feature |
 | | `@pm_tree_format` | pm's `choose-tree` line format, set by `pm tmux init` |
 
 ## Another tmux server
