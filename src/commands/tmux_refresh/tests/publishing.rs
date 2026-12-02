@@ -296,3 +296,27 @@ fn changes_are_written_in_one_tmux_call_and_a_repeat_writes_nothing() {
     assert!(first.iter().all(|c| *c == first[0]), "{first:?}");
     assert_eq!(writers(), first);
 }
+
+#[test]
+fn a_reason_past_tmuxs_command_limit_is_published_cut_and_left_alone_after() {
+    let dir = tempdir().unwrap();
+    let server = OwnServer::start("huge-reason");
+    published_session(&server, dir.path(), "app/login");
+    let mut snapshot = feature_scope(Progress::Blocked, false, Vec::new());
+    let reason = "why ".repeat(5_000);
+    let feature = &mut snapshot.features[0];
+    feature.blocked_reason = Some(reason.clone());
+    feature.attention = attention::attention(feature);
+
+    let published = publish(&server, &snapshot);
+
+    assert_eq!(
+        values(&published.sessions, "app/login", &[PROGRESS, REASON]),
+        ["blocked", options::cap(&format_text(&reason))]
+    );
+    assert_eq!(
+        commands(&snapshot, &published, jiff::Timestamp::now()),
+        Vec::<Command>::new(),
+        "the cut value is what a refresh compares against"
+    );
+}

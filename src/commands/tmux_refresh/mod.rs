@@ -23,6 +23,7 @@
 
 use std::collections::HashSet;
 use std::path::Path;
+use std::sync::LazyLock;
 
 use crate::error::{PmError, Result};
 use crate::state::scope;
@@ -100,11 +101,27 @@ const WINDOW_READ: &[&str] = &[
 const SUMMARY: &str = "@pm_summary";
 const COUNT: &str = "@pm_count";
 const FEATURES_ALERTED: &str = "@pm_features_alerted";
+/// How many global options the [`FEATURES_ALERTED`] record is spread over,
+/// each value within [`options::VALUE_LIMIT`]: about 1,300 entries.
+const RECORD_PARTS: usize = 16;
+static RECORD_NAMES: LazyLock<Vec<String>> = LazyLock::new(|| {
+    (0..RECORD_PARTS)
+        .map(|i| match i {
+            0 => FEATURES_ALERTED.to_string(),
+            i => format!("{FEATURES_ALERTED}_{i}"),
+        })
+        .collect()
+});
 const ANNOUNCEMENT: &str = "@pm_announcement";
 const ANNOUNCEMENT_ID: &str = "@pm_announcement_id";
 /// tmux's own option: how long a message shows, in milliseconds.
 const DISPLAY_TIME: &str = "display-time";
-const GLOBAL_READ: &[&str] = &[SUMMARY, COUNT, FEATURES_ALERTED, DISPLAY_TIME];
+static GLOBAL_READ: LazyLock<Vec<&str>> = LazyLock::new(|| {
+    [SUMMARY, COUNT, DISPLAY_TIME]
+        .into_iter()
+        .chain(RECORD_NAMES.iter().map(String::as_str))
+        .collect()
+});
 
 /// What separates [`FEATURES_ALERTED`] entries: a unit separator, which no
 /// session name holds, where a space may be in a project's name.
@@ -117,7 +134,7 @@ pub fn refresh(projects_dir: &Path, tmux_server: Option<&str>) -> Result<()> {
         return Ok(());
     };
     let _lock = tmux_lock::lock(&socket, "refresh")?;
-    let Some(published) = options::read(tmux_server, SESSION_OPTIONS, WINDOW_READ, GLOBAL_READ)?
+    let Some(published) = options::read(tmux_server, SESSION_OPTIONS, WINDOW_READ, &GLOBAL_READ)?
     else {
         return Ok(());
     };
@@ -147,7 +164,7 @@ fn commands(snapshot: &Snapshot, published: &Options, now: Timestamp) -> Vec<Com
     let mut sessions: HashSet<&str> = HashSet::new();
     let mut windows: HashSet<&str> = HashSet::new();
     let mut needing = Vec::new();
-    let recorded = features_alerted(published.global.get(FEATURES_ALERTED));
+    let recorded = features_alerted(&published.global);
     let recorded_for = |session: &str| {
         recorded
             .iter()
@@ -327,7 +344,7 @@ fn previous(held: &Holder) -> Option<Judged> {
 fn diff(writes: &mut Vec<Command>, scope: Scope, held: &Holder, values: &[(&str, Option<String>)]) {
     for (name, value) in values {
         let now = held.get(name);
-        let want = value.as_deref().unwrap_or_default();
+        let want = value.as_deref().map(options::cap).unwrap_or_default();
         if now != want {
             writes.push(options::set(scope, name, value.as_deref()));
         }

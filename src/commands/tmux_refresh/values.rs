@@ -3,7 +3,7 @@
 
 use jiff::Timestamp;
 
-use crate::tmux::options::format_text;
+use crate::tmux::options::{Holder, VALUE_LIMIT, format_text};
 
 use super::super::attention::{
     self, Activity, AgentSnapshot, AgentState, Attention, AttentionKind, FeatureSnapshot,
@@ -12,7 +12,7 @@ use super::super::attention::{
 use super::super::feat_status_view::{STALLED, span};
 use super::{
     ACTIVITY, ACTIVITY_LABEL, AGENT, AGENT_BADGE, AGENT_LABEL, AGENT_STATE, ALERTED, ATTENTION,
-    BADGE, COUNT, ENTRY_SEPARATOR, FEATURE, FEATURES_ALERTED, LABEL, PROGRESS, PROJECT, REASON,
+    BADGE, COUNT, ENTRY_SEPARATOR, FEATURE, LABEL, PROGRESS, PROJECT, REASON, RECORD_NAMES,
     SUMMARY, UNREAD, badge,
 };
 
@@ -163,14 +163,14 @@ pub(super) fn latest_value(agent: &AgentSnapshot) -> Option<String> {
     .filter(|t| !t.is_empty())
 }
 
-/// The totals of `kinds`, the attention of each session that publishes
-/// one, so the count matches what the attention tree lists.
-/// The `(session, alerted kinds)` entries of a [`FEATURES_ALERTED`] value,
-/// which keeps every feature's alerted kinds so a closed feature, which has
-/// no session to hold them, is judged against them too.
-pub(super) fn features_alerted(value: &str) -> Vec<(&str, &str)> {
-    value
-        .split(ENTRY_SEPARATOR)
+/// The `(session, alerted kinds)` entries of the [`FEATURES_ALERTED`](super::FEATURES_ALERTED)
+/// record `global` holds, which keeps every feature's alerted kinds so a
+/// closed feature, which has no session to hold them, is judged against
+/// them too.
+pub(super) fn features_alerted(global: &Holder) -> Vec<(&str, &str)> {
+    RECORD_NAMES
+        .iter()
+        .flat_map(|name| global.get(name).split(ENTRY_SEPARATOR))
         .filter_map(|entry| entry.rsplit_once('='))
         .collect()
 }
@@ -179,6 +179,8 @@ pub(super) fn feature_entry(session: &str, kinds: &str) -> String {
     format!("{session}={kinds}")
 }
 
+/// The totals of `kinds`, the attention of each session that publishes
+/// one, so the count matches what the attention tree lists.
 pub(super) fn global_values(
     mut kinds: Vec<AttentionKind>,
     record: &[String],
@@ -188,14 +190,41 @@ pub(super) fn global_values(
         .chunk_by(|a, b| a == b)
         .filter_map(|run| badge::attention_count(run[0], run.len()))
         .collect();
-    vec![
+    let mut values = vec![
         (SUMMARY, Some(summary.join(" · ")).filter(|s| !s.is_empty())),
         (COUNT, Some(kinds.len().to_string())),
-        (
-            FEATURES_ALERTED,
-            Some(record.join(ENTRY_SEPARATOR)).filter(|v| !v.is_empty()),
-        ),
-    ]
+    ];
+    values.extend(record_values(record));
+    values
+}
+
+/// `record`'s entries packed in order into the [`RECORD_NAMES`] options, each
+/// value within [`VALUE_LIMIT`], so [`crate::tmux::options::set`] never cuts
+/// an entry. What fits none of them is left out, and its feature is judged
+/// as never alerted.
+fn record_values(record: &[String]) -> Vec<(&'static str, Option<String>)> {
+    let mut parts: Vec<String> = vec![String::new()];
+    for entry in record.iter().filter(|e| e.len() <= VALUE_LIMIT) {
+        let last = parts.last_mut().expect("never empty");
+        if last.is_empty() {
+            last.push_str(entry);
+        } else if last.len() + ENTRY_SEPARATOR.len() + entry.len() <= VALUE_LIMIT {
+            last.push_str(ENTRY_SEPARATOR);
+            last.push_str(entry);
+        } else if parts.len() < RECORD_NAMES.len() {
+            parts.push(entry.clone());
+        } else {
+            break;
+        }
+    }
+    RECORD_NAMES
+        .iter()
+        .enumerate()
+        .map(|(i, name)| {
+            let value = parts.get(i).filter(|v| !v.is_empty()).cloned();
+            (name.as_str(), value)
+        })
+        .collect()
 }
 
 #[cfg(test)]

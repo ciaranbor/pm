@@ -142,7 +142,7 @@ pub(super) mod test_support {
         alerts: &[Alert],
     ) -> Options {
         let read = || {
-            options::read(server.name(), &[], WINDOW_READ, GLOBAL_READ)
+            options::read(server.name(), &[], WINDOW_READ, &GLOBAL_READ)
                 .unwrap()
                 .unwrap()
         };

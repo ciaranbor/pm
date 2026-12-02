@@ -34,7 +34,7 @@ fn serial() -> MutexGuard<'static, ()> {
 }
 
 fn published(server: &TestServer) -> Options {
-    options::read(server.name(), SESSION_OPTIONS, WINDOW_READ, GLOBAL_READ)
+    options::read(server.name(), SESSION_OPTIONS, WINDOW_READ, &GLOBAL_READ)
         .unwrap()
         .unwrap()
 }
@@ -164,7 +164,7 @@ fn ready_feature(busy: bool) -> Snapshot {
 /// published after.
 fn publish(server: &OwnServer, snapshot: &Snapshot) -> Options {
     let read = || {
-        options::read(server.name(), SESSION_OPTIONS, WINDOW_READ, GLOBAL_READ)
+        options::read(server.name(), SESSION_OPTIONS, WINDOW_READ, &GLOBAL_READ)
             .unwrap()
             .unwrap()
     };
