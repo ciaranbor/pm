@@ -4,14 +4,19 @@
 //! while one shows, and puts the waiter's marker back once one it saw has
 //! gone.
 //!
+//! On a harness whose turn end can report background work that has
+//! finished ([`Harness::shows_background`], agy's subagents), it also
+//! reads the screen while the waiter's background marker stands, and marks
+//! the agent idle once the screen shows the work gone.
+//!
 //! It reads the screen on every poll for the harness's window after the
 //! waiter starts, and after that only while a dialog marker held between
 //! turns waits to be seen closing. It replaces only a marker it read, so
 //! one a hook wrote meanwhile stands, and only idle or a dialog: a
-//! permission, question, plan or background marker is a hook's or the
-//! waiter's own. It clears a dialog marker only once the screen has shown
-//! a dialog, so one a notification reports that the screen reader does not
-//! recognise stays asking.
+//! permission, question or plan marker is a hook's, and a background one
+//! the waiter's own, ended only by the screen as above. It clears a dialog
+//! marker only once the screen has shown a dialog, so one a notification
+//! reports that the screen reader does not recognise stays asking.
 
 use std::time::Instant;
 
@@ -21,6 +26,8 @@ use crate::commands::attention::AgentState;
 use crate::commands::hooks_waiting;
 use crate::commands::running_agents::AgentAt;
 use crate::error::Result;
+#[cfg(doc)]
+use crate::harness::Harness;
 use crate::state::runtime::{self, Waiting, WaitingKind};
 
 /// A waiter's watch on its agent's screen.
@@ -73,10 +80,19 @@ impl<'a, C: FnMut() -> Option<String>> Watch<'a, C> {
             scope,
             name: agent,
         } = self.at;
-        let Some(until) = self.until else {
+        if self.until.is_none() && !harness.shows_background() {
+            return Ok(None);
+        }
+        let Some(held) = runtime::read_waiting(project_root, scope, agent) else {
             return Ok(None);
         };
-        let Some(held) = runtime::read_waiting(project_root, scope, agent) else {
+        if held.kind == WaitingKind::Background && held.between_turns {
+            if !harness.shows_background() {
+                return Ok(None);
+            }
+            return self.check_background(&held);
+        }
+        let Some(until) = self.until else {
             return Ok(None);
         };
         let holding =
@@ -106,6 +122,33 @@ impl<'a, C: FnMut() -> Option<String>> Watch<'a, C> {
         let state = hooks_waiting::state_of(&new);
         self.marked = (new.kind == WaitingKind::Dialog).then_some(new);
         Ok(Some(state))
+    }
+
+    /// Mark the agent idle, and its waiter waiting on its inbox alone, once
+    /// its screen no longer shows the background work `held` stands for,
+    /// on a harness that [shows it](crate::harness::Harness::shows_background).
+    fn check_background(&mut self, held: &Waiting) -> Result<Option<AgentState>> {
+        let AgentAt {
+            harness,
+            project_root,
+            scope,
+            name: agent,
+        } = self.at;
+        let Some(screen) = (self.capture)() else {
+            return Ok(None);
+        };
+        if harness.background_on_screen(&screen) {
+            return Ok(None);
+        }
+        let idle = Waiting {
+            between_turns: true,
+            ..Waiting::now(WaitingKind::Idle, None)
+        };
+        if !runtime::replace_waiting_if(project_root, scope, agent, held, &idle)? {
+            return Ok(None);
+        }
+        runtime::take_waiter(project_root, scope, agent, std::process::id(), None)?;
+        Ok(Some(AgentState::Idle))
     }
 }
 
@@ -220,6 +263,47 @@ mod tests {
             watch.check().unwrap(),
             Some(AgentState::Idle),
             "the proposal's scan aborted"
+        );
+    }
+
+    #[test]
+    fn an_agy_agent_waiting_on_subagents_is_idle_once_its_footer_drops_them() {
+        let dir = tempdir().unwrap();
+        let root = dir.path();
+        let agy = AgentAt {
+            harness: Harness::Antigravity,
+            ..at(root)
+        };
+        let since = Timestamp::now();
+        let background = Waiting {
+            between_turns: true,
+            ..Waiting::now(WaitingKind::Background, None)
+        };
+        runtime::write_waiting(root, "login", "implementer", &background).unwrap();
+        runtime::take_waiter(
+            root,
+            "login",
+            "implementer",
+            std::process::id(),
+            Some(since),
+        )
+        .unwrap();
+        let screen = RefCell::new("> \n? for shortcuts subagent(s)   auto · Gemini\n".to_string());
+        let mut watch = Watch::new(agy, None, since, None, || Some(screen.borrow().clone()));
+
+        assert_eq!(watch.check().unwrap(), None, "a subagent still runs");
+        assert_eq!(marker(root).unwrap().kind, WaitingKind::Background);
+
+        *screen.borrow_mut() = "> \n? for shortcuts   auto · Gemini\n".to_string();
+        assert_eq!(watch.check().unwrap(), Some(AgentState::Idle));
+        assert_eq!(marker(root).unwrap().kind, WaitingKind::Idle);
+        assert_eq!(
+            runtime::waiter_background(root, "login", "implementer"),
+            None
+        );
+        assert_eq!(
+            runtime::read_waiter(root, "login", "implementer"),
+            Some(std::process::id())
         );
     }
 }

@@ -836,7 +836,7 @@ such as a model row it drops or a missing one.
 reviewer = "gpt-5"
 qa = "local/qwen"
 
-[agents.harness]             # "claude-code" (the default), "codex" or "opencode"
+[agents.harness]             # "claude-code" (the default), "codex", "opencode" or "antigravity"
 reviewer = "codex"
 qa = "opencode"
 
@@ -864,8 +864,9 @@ global `"*"`; `""` masks the rows below it.
 
 **Models and permissions** are in the harness's terms: `--model` /
 `--permission-mode` values for Claude Code, `-m` / the `-s` sandbox mode for
-codex, `<provider>/<model>` / a permission rule list for opencode. Claude
-Code and codex get them as written, so a typo surfaces in the agent's
+codex, `<provider>/<model>` / a permission rule list for opencode, `--model` /
+`--mode` (or `bypass`) for Antigravity. Claude Code, codex and Antigravity get
+them as written, so a typo surfaces in the agent's
 window. Permissions are optional; with Claude Code's own auto mode most
 setups need none. A model or permission row applies only to the harness
 configured under the same key in its own file or below, so when you move
@@ -877,7 +878,7 @@ Spawned agent 'reviewer' in myapp/login:1 (global [agents.models] row for 'revie
 ```
 
 **Harness.** A team can mix harnesses, as above: a second model family as
-reviewer, a local model for qa. Any value besides the three is an error at
+reviewer, a local model for qa. Any value besides the four is an error at
 spawn; pm never falls back. A conversation is resumed only on the harness
 that produced it, so after a harness change the next respawn starts fresh
 (and says so) and `pm agent fork` refuses; `pm harness list` shows the

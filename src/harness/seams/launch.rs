@@ -6,7 +6,7 @@ use std::path::Path;
 use crate::bounded;
 use crate::error::Result;
 use crate::harness::{
-    Harness, LaunchContext, PreLaunch, Probe, SpawnSpec, claude_code, codex, opencode,
+    Harness, LaunchContext, PreLaunch, Probe, SpawnSpec, antigravity, claude_code, codex, opencode,
 };
 use crate::state::project::HarnessConfig;
 
@@ -29,6 +29,7 @@ impl Harness {
             Harness::ClaudeCode => claude_code::pre_launch(ctx, spec),
             Harness::Codex => Ok(PreLaunch::default()),
             Harness::OpenCode => opencode::pre_launch(ctx, spec, &config.opencode),
+            Harness::Antigravity => antigravity::pre_launch(ctx, spec),
         }
     }
 
@@ -45,6 +46,7 @@ impl Harness {
             Harness::ClaudeCode => claude_code::build_cmd(spec, pre),
             Harness::Codex => codex::build_cmd(spec, &config.codex),
             Harness::OpenCode => opencode::build_cmd(spec, &config.opencode, pre),
+            Harness::Antigravity => antigravity::build_cmd(spec, pre),
         }
     }
 
@@ -53,7 +55,7 @@ impl Harness {
     /// whether anything was written.
     pub fn trust_worktree(self, home: &Path, worktree: &Path) -> Result<bool> {
         match self {
-            Harness::ClaudeCode | Harness::OpenCode => Ok(false),
+            Harness::ClaudeCode | Harness::OpenCode | Harness::Antigravity => Ok(false),
             Harness::Codex => codex::trust_dir(&codex::home_dir(home), worktree),
         }
     }
@@ -62,7 +64,7 @@ impl Harness {
     /// without a directory-trust gate.
     pub fn worktree_trusted(self, home: &Path, worktree: &Path) -> bool {
         match self {
-            Harness::ClaudeCode | Harness::OpenCode => true,
+            Harness::ClaudeCode | Harness::OpenCode | Harness::Antigravity => true,
             Harness::Codex => codex::dir_trusted(&codex::home_dir(home), worktree),
         }
     }
@@ -76,6 +78,7 @@ impl Harness {
             Harness::ClaudeCode => claude_code::supports_append_file(probe),
             Harness::Codex => codex::version_supported(probe),
             Harness::OpenCode => opencode::version_supported(&config.opencode, probe),
+            Harness::Antigravity => antigravity::version_supported(probe),
         }
     }
 
@@ -86,6 +89,7 @@ impl Harness {
             Harness::ClaudeCode => claude_code::PROMPT_MECHANISM.to_string(),
             Harness::Codex => codex::prompt_mechanism(),
             Harness::OpenCode => opencode::prompt_mechanism(),
+            Harness::Antigravity => antigravity::prompt_mechanism(),
         }
     }
 
@@ -96,6 +100,7 @@ impl Harness {
             Harness::ClaudeCode => claude_code::installed_version(probe),
             Harness::Codex => codex::installed_version(probe),
             Harness::OpenCode => opencode::installed_version(&config.opencode, probe).ok(),
+            Harness::Antigravity => antigravity::installed_version(probe),
         }
     }
 
@@ -106,6 +111,7 @@ impl Harness {
             Harness::ClaudeCode => None,
             Harness::Codex => Some(codex::min_version_string()),
             Harness::OpenCode => Some(opencode::min_version_string()),
+            Harness::Antigravity => Some(antigravity::min_version_string()),
         }
     }
 
@@ -115,10 +121,11 @@ impl Harness {
     pub fn unusable_reason(self, config: &HarnessConfig, probe: Probe) -> Option<String> {
         match self {
             // Lib tests must not depend on what the machine has installed.
-            Harness::ClaudeCode | Harness::Codex if cfg!(test) => None,
+            Harness::ClaudeCode | Harness::Codex | Harness::Antigravity if cfg!(test) => None,
             Harness::ClaudeCode => claude_code::unusable_reason(probe),
             Harness::Codex => codex::unusable_reason(probe),
             Harness::OpenCode => opencode::unusable_reason(&config.opencode, probe),
+            Harness::Antigravity => antigravity::unusable_reason(probe),
         }
     }
 
@@ -129,17 +136,18 @@ impl Harness {
             Harness::ClaudeCode => claude_code::CREDENTIALS_STEP.to_string(),
             Harness::Codex => codex::CREDENTIALS_STEP.to_string(),
             Harness::OpenCode => opencode::credentials_step(&config.opencode),
+            Harness::Antigravity => antigravity::CREDENTIALS_STEP.to_string(),
         }
     }
 
     /// Whether the harness holds credentials to run an agent; `None` when
     /// it can't tell: it has no status command (opencode, whose keys pm
-    /// config names), or the command did not answer in time.
+    /// config names; agy), or the command did not answer in time.
     pub fn logged_in(self) -> Option<bool> {
         let (binary, args) = match self {
             Harness::ClaudeCode => (claude_code::BINARY, claude_code::LOGIN_STATUS),
             Harness::Codex => (codex::BINARY, codex::LOGIN_STATUS),
-            Harness::OpenCode => return None,
+            Harness::OpenCode | Harness::Antigravity => return None,
         };
         let mut command = std::process::Command::new(binary);
         command.args(args).stdin(std::process::Stdio::null());
@@ -155,6 +163,7 @@ impl Harness {
             Harness::ClaudeCode => claude_code::READS_KEYCHAIN,
             Harness::Codex => codex::READS_KEYCHAIN,
             Harness::OpenCode => opencode::READS_KEYCHAIN,
+            Harness::Antigravity => antigravity::READS_KEYCHAIN,
         }
     }
 
@@ -166,6 +175,7 @@ impl Harness {
             Harness::ClaudeCode => claude_code::BINARY,
             Harness::Codex => codex::BINARY,
             Harness::OpenCode => opencode::binary(&config.opencode),
+            Harness::Antigravity => antigravity::BINARY,
         };
         launched_as(command, binary)
     }

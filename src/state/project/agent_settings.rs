@@ -479,7 +479,7 @@ mod tests {
         );
         assert_eq!(
             err.to_string(),
-            "harness 'aider' is not supported yet; supported: claude-code, codex, opencode"
+            "harness 'aider' is not supported yet; supported: claude-code, codex, opencode, antigravity"
         );
         // Other agents are unaffected by a bad row they don't use.
         resolve_agent_settings(&AgentsConfig::default(), &global, "reviewer").unwrap();

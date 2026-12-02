@@ -133,8 +133,8 @@ fn install_with(home: &Path, dry_run: bool, recheck: bool) -> Result<Installed> 
 /// Upsert every pm entry of `harness` into its user-level file. Returns
 /// whether the file changed (or would).
 fn install_global(harness: Harness, user_file: &Path, dry_run: bool) -> Result<bool> {
-    let mut root =
-        load_settings(user_file)?.unwrap_or_else(|| Value::Object(serde_json::Map::new()));
+    let file = load_settings(user_file)?.unwrap_or_else(|| Value::Object(serde_json::Map::new()));
+    let mut root = harness.hooks_view(file.clone());
     let mut changed = false;
     for (event, markers, entry) in pm_entries(harness) {
         changed |= upsert_hook(&mut root, event, markers, entry)?;
@@ -143,7 +143,7 @@ fn install_global(harness: Harness, user_file: &Path, dry_run: bool) -> Result<b
         return Ok(false);
     }
     if !dry_run {
-        write_settings(user_file, &root)?;
+        write_settings(user_file, &harness.hooks_merge(file, root))?;
     }
     Ok(true)
 }

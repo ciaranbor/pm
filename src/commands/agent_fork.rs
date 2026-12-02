@@ -93,6 +93,13 @@ pub fn agent_fork(
         )));
     }
 
+    if !harness.forks() {
+        return Err(PmError::Unforkable(format!(
+            "agent '{source}' runs on {harness}, which forks a session only from inside its \
+             own TUI; spawn a new agent instead"
+        )));
+    }
+
     if harness.resume_needs_conversation()
         && source_entry
             .conversation(project_root, feature, source)?

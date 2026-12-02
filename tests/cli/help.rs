@@ -114,7 +114,7 @@ fn harness_list_marks_default() {
     pm().args(["harness", "list"])
         .assert()
         .success()
-        .stdout("claude-code (default)\ncodex\nopencode\n");
+        .stdout("claude-code (default)\ncodex\nopencode\nantigravity\n");
 }
 
 #[test]

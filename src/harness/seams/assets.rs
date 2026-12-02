@@ -4,7 +4,9 @@
 use std::path::{Path, PathBuf};
 
 use crate::error::Result;
-use crate::harness::{Harness, Projection, ProjectionScope, claude_code, codex, opencode};
+use crate::harness::{
+    Harness, Projection, ProjectionScope, antigravity, claude_code, codex, opencode,
+};
 
 impl Harness {
     /// The harness's own config directory, relative to a worktree or home
@@ -15,6 +17,7 @@ impl Harness {
             Harness::ClaudeCode => claude_code::CONFIG_DIR,
             Harness::Codex => codex::CONFIG_DIR,
             Harness::OpenCode => opencode::CONFIG_DIR,
+            Harness::Antigravity => antigravity::CONFIG_DIR,
         }
     }
 
@@ -30,6 +33,7 @@ impl Harness {
             Harness::ClaudeCode => Some(home.join(claude_code::CONFIG_DIR)),
             Harness::Codex => Some(codex::home_dir(home)),
             Harness::OpenCode => Some(opencode::global_dir(home)),
+            Harness::Antigravity => Some(antigravity::global_dir(home)),
         }
     }
 
@@ -39,7 +43,7 @@ impl Harness {
     pub fn seeded_files(self) -> &'static [&'static str] {
         match self {
             Harness::ClaudeCode => claude_code::SEEDED_FILES,
-            Harness::Codex | Harness::OpenCode => &[],
+            Harness::Codex | Harness::OpenCode | Harness::Antigravity => &[],
         }
     }
 
@@ -50,8 +54,19 @@ impl Harness {
     pub fn projected_dirs(self) -> &'static [&'static str] {
         match self {
             Harness::ClaudeCode => claude_code::PROJECTED_DIRS,
-            Harness::Codex => &[],
+            Harness::Codex | Harness::Antigravity => &[],
             Harness::OpenCode => opencode::PROJECTED_DIRS,
+        }
+    }
+
+    /// Subdirectories of the global canonical store this harness projects
+    /// into its [global dir](Self::global_config_dir): its
+    /// [`projected_dirs`](Self::projected_dirs), and for agy, which reads a
+    /// project's `.agents` in place but not `~/.agents`, its skills.
+    pub fn global_projected_dirs(self) -> &'static [&'static str] {
+        match self {
+            Harness::Antigravity => antigravity::GLOBAL_PROJECTED_DIRS,
+            Harness::ClaudeCode | Harness::Codex | Harness::OpenCode => self.projected_dirs(),
         }
     }
 
@@ -98,6 +113,9 @@ impl Harness {
             Harness::OpenCode => {
                 opencode::project_assets(canonical_root, target_root, scope, dry_run)
             }
+            Harness::Antigravity => {
+                antigravity::project_assets(canonical_root, target_root, scope, dry_run)
+            }
         }
     }
 
@@ -107,7 +125,7 @@ impl Harness {
     pub fn project_skill_shadowed_by_global(self, home: &Path, name: &str) -> bool {
         match self {
             Harness::ClaudeCode => claude_code::personal_skill_exists(home, name),
-            Harness::Codex | Harness::OpenCode => false,
+            Harness::Codex | Harness::OpenCode | Harness::Antigravity => false,
         }
     }
 }

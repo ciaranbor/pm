@@ -317,6 +317,7 @@ pub(super) fn pre_launch(
         env_remove: vec![CONFIG_CONTENT_ENV.to_string()],
         notes,
         settings_file: None,
+        launch_script: None,
     })
 }
 

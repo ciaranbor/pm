@@ -23,6 +23,14 @@
 //! the waiter of the last turn still holds the agent: clearing its idle
 //! marker would leave an armed agent reading busy.
 //!
+//! On a harness whose start hook fires before every model call
+//! ([`Harness::start_hook_repeats`], agy's PreInvocation), it records the
+//! start only at the first call since the agent's launch; every later
+//! call, a subagent's included, records nothing. A later call that opens
+//! a turn the user typed ([`Harness::typed_prompt`]) in the agent's own
+//! conversation does what UserPromptSubmit does on other harnesses
+//! ([`hooks_user_prompt`]), which agy lacks.
+//!
 //! Non-agent sessions (no `PM_AGENT_NAME` env var) are silently ignored.
 
 use std::io::Read;
@@ -30,6 +38,7 @@ use std::path::{Path, PathBuf};
 
 #[cfg(doc)]
 use crate::commands::hooks_stop;
+use crate::commands::hooks_user_prompt;
 use crate::error::Result;
 use crate::harness::Harness;
 use crate::state::agent::AgentRegistry;
@@ -41,6 +50,13 @@ use crate::state::workflow;
 pub enum Started {
     /// Exit 0.
     Done,
+    /// Exit 0: a [repeating](Harness::start_hook_repeats) start hook found
+    /// the start already recorded, and did nothing.
+    Repeated,
+    /// Exit 0: a repeating start hook found the user typing a turn, and did
+    /// for it what UserPromptSubmit does; the agent, with this many
+    /// messages unread, is busy.
+    Prompted(u32),
     /// Run `harness`'s waiter ([`hooks_stop::wait_from`]) on the hook's
     /// payload.
     Wait { harness: Harness, payload: String },
@@ -57,37 +73,84 @@ pub fn session_start() -> Started {
     }
     // A failure — not a pm project, or malformed input — stays silent:
     // hooks should be invisible to non-pm sessions.
-    session_start_inner().unwrap_or(Started::Done)
+    let started = session_start_inner().and_then(|(project_root, feature, agent, input)| {
+        start(&project_root, &feature, &agent, input)
+    });
+    match started {
+        Ok((started, output)) => {
+            if let Some(output) = output {
+                print!("{output}");
+            }
+            started
+        }
+        Err(_) => Started::Done,
+    }
 }
 
-fn session_start_inner() -> Result<Started> {
+fn session_start_inner() -> Result<(PathBuf, String, String, String)> {
     let agent_name = std::env::var("PM_AGENT_NAME")
         .map_err(|_| crate::error::PmError::Messaging("no PM_AGENT_NAME".into()))?;
-
     let mut input = String::new();
     std::io::stdin().read_to_string(&mut input)?;
-    let payload = parse_payload(&input)?;
-
     let (project_root, feature) = paths::agent_scope()?;
+    Ok((project_root, feature, agent_name, input))
+}
 
-    let Some((harness, definition)) = record_start(&project_root, &feature, &agent_name, &payload)?
-    else {
-        return Ok(Started::Done);
+/// The hook for `agent_name` of `feature` on payload `input`: what is left
+/// to do, and what to print.
+fn start(
+    project_root: &Path,
+    feature: &str,
+    agent_name: &str,
+    input: String,
+) -> Result<(Started, Option<String>)> {
+    let registry = AgentRegistry::load(&paths::agents_dir(project_root), feature)?;
+    let Some(entry) = registry.get(agent_name) else {
+        return Ok((Started::Done, None));
     };
-    if let Some(output) = hook_output(&project_root, harness, &definition)? {
-        print!("{output}");
+    let harness = entry.harness;
+    let raw: serde_json::Value = serde_json::from_str(&input)
+        .map_err(|e| crate::error::PmError::Messaging(format!("invalid JSON from stdin: {e}")))?;
+    let normalized = harness.hook_payload(raw);
+    let payload = parse_payload(&normalized.to_string())?;
+    if repeated(project_root, feature, agent_name, harness) {
+        let Some(prompt) = harness
+            .typed_prompt(&normalized)
+            .filter(|_| payload.session_id == entry.session_id)
+        else {
+            return Ok((Started::Repeated, None));
+        };
+        hooks_user_prompt::on_prompt(project_root, feature, agent_name, &prompt)?;
+        let unread =
+            crate::messages::unread_count(&paths::messages_dir(project_root), feature, agent_name);
+        return Ok((Started::Prompted(unread), None));
     }
+
+    let Some((harness, definition)) = record_start(project_root, feature, agent_name, &payload)?
+    else {
+        return Ok((Started::Done, None));
+    };
+    let output = hook_output(project_root, harness, &definition)?;
     let waits = harness.waits_at_session_start()
         && !compacted(&payload)
-        && !runtime::take_launch_prompt(&project_root, &feature, &agent_name);
-    Ok(if waits {
+        && !runtime::take_launch_prompt(project_root, feature, agent_name);
+    let started = if waits {
         Started::Wait {
             harness,
             payload: input,
         }
     } else {
         Started::Done
-    })
+    };
+    Ok((started, output))
+}
+
+/// Whether this run of a [repeating](Harness::start_hook_repeats) start
+/// hook comes after the agent's start was recorded since its launch: a
+/// later model call of its conversation, or any of a subagent's, whose
+/// hooks run with the agent's environment.
+fn repeated(project_root: &Path, feature: &str, agent: &str, harness: Harness) -> bool {
+    harness.start_hook_repeats() && runtime::started_at(project_root, feature, agent).is_some()
 }
 
 fn compacted(payload: &Payload) -> bool {
@@ -497,5 +560,73 @@ mod tests {
         let agents_dir = root.join(".pm/agents");
         let registry = AgentRegistry::load(&agents_dir, "login").unwrap();
         assert_eq!(registry.get("reviewer").unwrap().session_id, "");
+    }
+
+    #[test]
+    fn agy_s_start_hook_records_once_and_treats_a_typed_turn_as_a_prompt() {
+        use crate::state::runtime::{Waiting, WaitingKind};
+        let dir = tempdir().unwrap();
+        let root =
+            setup_project_with_agent_on(dir.path(), "main", "reviewer", None, Harness::Antigravity);
+        write_project_def(&root, "reviewer", "# Reviewer\n\nReview.");
+        let transcript = dir.path().join("transcript_full.jsonl");
+        let call = |conversation: &str, invocation: u32, last_step: &str| {
+            std::fs::write(&transcript, format!("{{\"type\": \"{last_step}\"}}\n")).unwrap();
+            let payload = serde_json::json!({
+                "conversationId": conversation,
+                "hookEventName": "PreInvocation",
+                "transcriptPath": transcript,
+                "invocationNum": invocation,
+                "lastUserInput": "look at this",
+            });
+            start(&root, "main", "reviewer", payload.to_string()).unwrap()
+        };
+        let recorded = || {
+            AgentRegistry::load(&paths::agents_dir(&root), "main")
+                .unwrap()
+                .get("reviewer")
+                .unwrap()
+                .session_id
+                .clone()
+        };
+        let idle = || {
+            let marker = Waiting {
+                between_turns: true,
+                ..Waiting::now(WaitingKind::Idle, None)
+            };
+            runtime::write_waiting(&root, "main", "reviewer", &marker).unwrap();
+        };
+
+        // The first model call records the start and injects the role.
+        let (started, output) = call("c1", 0, "USER_INPUT");
+        assert!(matches!(started, Started::Done));
+        let out: serde_json::Value = serde_json::from_str(&output.unwrap()).unwrap();
+        let injected = out["injectSteps"][0]["systemMessage"]["systemMessage"]
+            .as_str()
+            .unwrap();
+        assert!(injected.starts_with("# Reviewer\n\nReview."), "{injected}");
+        assert_eq!(recorded(), "c1");
+
+        // Later calls, and a subagent's, record and print nothing.
+        idle();
+        for (conversation, invocation, last) in [
+            ("c1", 1, "GENERIC"),
+            ("sub", 0, "USER_INPUT"),
+            // A turn pm's post opened: its step is not written yet.
+            ("c1", 0, "PLANNER_RESPONSE"),
+        ] {
+            let (started, output) = call(conversation, invocation, last);
+            assert!(matches!(started, Started::Repeated), "{conversation}");
+            assert_eq!(output, None);
+        }
+        assert_eq!(recorded(), "c1");
+        assert!(runtime::read_waiting(&root, "main", "reviewer").is_some());
+
+        // A turn the user typed is a prompt, as UserPromptSubmit reports
+        // one elsewhere: the agent is busy again.
+        let (started, output) = call("c1", 0, "USER_INPUT");
+        assert!(matches!(started, Started::Prompted(0)));
+        assert_eq!(output, None);
+        assert_eq!(runtime::read_waiting(&root, "main", "reviewer"), None);
     }
 }

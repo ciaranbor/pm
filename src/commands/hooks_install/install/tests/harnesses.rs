@@ -62,7 +62,7 @@ fn install_appends_after_a_codex_users_own_hooks() {
     );
 
     let lines = install_in(&home, false).unwrap();
-    assert_eq!(lines.len(), 3, "{lines:?}");
+    assert_eq!(lines.len(), 4, "{lines:?}");
     assert!(
         lines[1].ends_with(&codex_hooks.display().to_string()),
         "{lines:?}"
@@ -103,4 +103,36 @@ fn install_appends_after_a_codex_users_own_hooks() {
 
     // Idempotent across both files.
     assert!(install_in(&home, true).unwrap().is_empty());
+}
+
+#[test]
+fn install_writes_pm_s_named_agy_hook_beside_the_user_s_own() {
+    let (_dir, home) = setup();
+    let file = home.join(".gemini/config/hooks.json");
+    let mine = json!({"Stop": [{"type": "command", "command": "echo mine"}]});
+    write_json(&file, &json!({ "mine": mine.clone() }));
+    assert!(!is_installed_in(Harness::Antigravity, &home).unwrap());
+
+    install_in(&home, false).unwrap();
+    let written = read_json(&file);
+    assert_eq!(written["mine"], mine);
+    // Flat lists under pm's own name; the start hook on PreInvocation, as
+    // SessionStart never fires on a resume.
+    assert_eq!(
+        written["pm"]["Stop"][0]["command"],
+        stop_hook_command(Harness::Antigravity)
+    );
+    assert_eq!(
+        written["pm"]["PreInvocation"][0]["command"],
+        session_start_hook_command()
+    );
+    assert!(written["pm"].get("SessionStart").is_none());
+    assert!(is_installed_in(Harness::Antigravity, &home).unwrap());
+    assert!(
+        !install_in(&home, false)
+            .unwrap()
+            .iter()
+            .any(|l| l.contains(".gemini")),
+        "a second install changes nothing"
+    );
 }

@@ -37,6 +37,9 @@ pub enum Endpoint {
     /// A file naming an HTTP server's base URL and password, read at each
     /// post.
     ServerFile(PathBuf),
+    /// A `host:port` the session's server listens on, which `token`
+    /// authorises a post to.
+    Address(String),
 }
 
 impl Inbound {
@@ -44,7 +47,7 @@ impl Inbound {
     pub fn socket(&self) -> Option<&Path> {
         match &self.endpoint {
             Endpoint::Socket(path) => Some(path),
-            Endpoint::ServerFile(_) => None,
+            Endpoint::ServerFile(_) | Endpoint::Address(_) => None,
         }
     }
 
@@ -53,7 +56,7 @@ impl Inbound {
     pub fn server_file(&self) -> Option<&Path> {
         match &self.endpoint {
             Endpoint::ServerFile(path) => Some(path),
-            Endpoint::Socket(_) => None,
+            Endpoint::Socket(_) | Endpoint::Address(_) => None,
         }
     }
 }

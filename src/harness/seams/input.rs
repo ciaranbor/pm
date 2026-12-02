@@ -3,7 +3,7 @@
 
 use std::path::Path;
 
-use crate::harness::{Harness, claude_code, codex, opencode};
+use crate::harness::{Harness, antigravity, claude_code, codex, opencode};
 use crate::state::runtime::{Answer, Dialog, DialogRecord};
 
 impl Harness {
@@ -23,6 +23,7 @@ impl Harness {
             Harness::ClaudeCode => claude_code::input::is_empty(screen, home, config_dir),
             Harness::Codex => codex::input::is_empty(screen),
             Harness::OpenCode => opencode::input::is_empty(screen),
+            Harness::Antigravity => antigravity::input::is_empty(screen, home),
         }
     }
 
@@ -40,6 +41,7 @@ impl Harness {
         match self {
             Harness::ClaudeCode => claude_code::input::text_mode_key(screen, home, config_dir),
             Harness::Codex => codex::input::text_mode_key(screen),
+            Harness::Antigravity => antigravity::input::text_mode_key(screen, home),
             Harness::OpenCode => None,
         }
     }
@@ -51,6 +53,7 @@ impl Harness {
             Harness::ClaudeCode => claude_code::input::interrupt_keys(screen),
             Harness::Codex => codex::input::INTERRUPT_KEYS,
             Harness::OpenCode => opencode::input::INTERRUPT_KEYS,
+            Harness::Antigravity => antigravity::input::INTERRUPT_KEYS,
         }
     }
 
@@ -60,7 +63,7 @@ impl Harness {
     pub fn config_dir_env(self) -> Option<&'static str> {
         match self {
             Harness::ClaudeCode => Some(claude_code::input::CONFIG_DIR_ENV),
-            Harness::Codex | Harness::OpenCode => None,
+            Harness::Codex | Harness::OpenCode | Harness::Antigravity => None,
         }
     }
 
@@ -73,7 +76,7 @@ impl Harness {
     pub fn dialog_events(self) -> &'static [&'static str] {
         match self {
             Harness::ClaudeCode => claude_code::dialog::EVENTS,
-            Harness::Codex | Harness::OpenCode => &[],
+            Harness::Codex | Harness::OpenCode | Harness::Antigravity => &[],
         }
     }
 
@@ -85,6 +88,7 @@ impl Harness {
             Harness::ClaudeCode => claude_code::dialog::dialog(payload),
             Harness::Codex => None,
             Harness::OpenCode => opencode::dialog::dialog(payload),
+            Harness::Antigravity => None,
         }
     }
 
@@ -95,7 +99,7 @@ impl Harness {
     pub fn dialog_resolved(self, record: &DialogRecord, payload: &serde_json::Value) -> bool {
         match self {
             Harness::ClaudeCode => claude_code::dialog::resolved(record, payload),
-            Harness::Codex | Harness::OpenCode => false,
+            Harness::Codex | Harness::OpenCode | Harness::Antigravity => false,
         }
     }
 
@@ -107,7 +111,7 @@ impl Harness {
     pub fn typed_dialog(self, payload: &serde_json::Value) -> Option<(Dialog, serde_json::Value)> {
         match self {
             Harness::Codex => codex::dialog::dialog(payload),
-            Harness::ClaudeCode | Harness::OpenCode => None,
+            Harness::ClaudeCode | Harness::OpenCode | Harness::Antigravity => None,
         }
     }
 
@@ -117,7 +121,7 @@ impl Harness {
         match self {
             Harness::Codex => codex::dialog::reply(record, answer),
             // Never opens one.
-            Harness::ClaudeCode | Harness::OpenCode => String::new(),
+            Harness::ClaudeCode | Harness::OpenCode | Harness::Antigravity => String::new(),
         }
     }
 
@@ -126,7 +130,7 @@ impl Harness {
     pub fn typed_reply_answers(self, record: &DialogRecord, prompt: &str) -> bool {
         match self {
             Harness::Codex => codex::dialog::answered_by(record, prompt),
-            Harness::ClaudeCode | Harness::OpenCode => false,
+            Harness::ClaudeCode | Harness::OpenCode | Harness::Antigravity => false,
         }
     }
 
@@ -136,7 +140,7 @@ impl Harness {
         match self {
             Harness::ClaudeCode => claude_code::dialog::decision(record, answer),
             // Never opens one.
-            Harness::Codex => serde_json::Value::Null,
+            Harness::Codex | Harness::Antigravity => serde_json::Value::Null,
             Harness::OpenCode => opencode::dialog::decision(answer),
         }
     }

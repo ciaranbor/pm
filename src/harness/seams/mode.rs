@@ -23,7 +23,7 @@ impl Harness {
         match self {
             Harness::ClaudeCode => claude_code::mode::MODES,
             Harness::Codex => codex::mode::MODES,
-            Harness::OpenCode => &[],
+            Harness::OpenCode | Harness::Antigravity => &[],
         }
     }
 
@@ -32,7 +32,7 @@ impl Harness {
         match self {
             Harness::ClaudeCode => Some(ModeSwitch::Cycle(claude_code::mode::CYCLE_KEY)),
             Harness::Codex => Some(ModeSwitch::Server),
-            Harness::OpenCode => None,
+            Harness::OpenCode | Harness::Antigravity => None,
         }
     }
 
@@ -41,7 +41,7 @@ impl Harness {
     pub fn mode_on_screen(self, screen: &str) -> Option<&'static str> {
         match self {
             Harness::ClaudeCode => claude_code::mode::on_screen(screen),
-            Harness::Codex | Harness::OpenCode => None,
+            Harness::Codex | Harness::OpenCode | Harness::Antigravity => None,
         }
     }
 
@@ -50,7 +50,7 @@ impl Harness {
     pub fn server_mode(self, inbound: &Inbound) -> Result<Option<String>> {
         match self {
             Harness::Codex => codex::mode::current(inbound),
-            Harness::ClaudeCode | Harness::OpenCode => Ok(None),
+            Harness::ClaudeCode | Harness::OpenCode | Harness::Antigravity => Ok(None),
         }
     }
 
@@ -59,7 +59,7 @@ impl Harness {
     pub fn set_mode(self, inbound: &Inbound, mode: &str) -> Result<Option<String>> {
         match self {
             Harness::Codex => codex::mode::set(inbound, mode),
-            Harness::ClaudeCode | Harness::OpenCode => Ok(None),
+            Harness::ClaudeCode | Harness::OpenCode | Harness::Antigravity => Ok(None),
         }
     }
 }

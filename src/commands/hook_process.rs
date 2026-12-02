@@ -21,6 +21,9 @@ pub(crate) use signals::{Caught, Signals};
 /// The harness process that ran this hook, as it was when the hook started.
 pub(crate) struct Caller {
     parent: libc::pid_t,
+    /// This process is not the hook but a waiter it started detached, which
+    /// outlives it: the harness is no parent of ours, only a pid.
+    detached: bool,
 }
 
 impl Caller {
@@ -28,7 +31,17 @@ impl Caller {
         // SAFETY: getppid() takes no arguments and cannot fail.
         Self {
             parent: unsafe { libc::getppid() },
+            detached: false,
         }
+    }
+
+    /// The harness `pid`, for a waiter its hook started detached; `None`
+    /// for no process's pid.
+    pub(crate) fn detached(pid: libc::pid_t) -> Option<Self> {
+        (pid > 0).then_some(Self {
+            parent: pid,
+            detached: true,
+        })
     }
 
     /// The harness process's pid.
@@ -48,6 +61,9 @@ impl Caller {
 
     /// See the module docs for why both checks are needed.
     pub(crate) fn alive(&self) -> bool {
+        if self.detached {
+            return pid_alive(self.pid());
+        }
         // SAFETY: as above.
         let parent = unsafe { libc::getppid() };
         parent == self.parent && !peer_closed(libc::STDOUT_FILENO)

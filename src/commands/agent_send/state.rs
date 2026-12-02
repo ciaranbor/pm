@@ -6,6 +6,7 @@
 use std::path::Path;
 
 use crate::commands::attention::{self, AgentSnapshot, AgentState};
+use crate::state::runtime::WaitingKind;
 
 /// The recipient's state in the scope's snapshot; `None` when it can't be
 /// read, which only costs the sender this line.
@@ -34,10 +35,15 @@ pub(super) fn describe(agent: &str, found: &AgentSnapshot) -> String {
     match found.state {
         AgentState::Idle => format!("'{agent}' is idle: pm wakes it to read this now"),
         AgentState::Busy => format!("'{agent}' is busy: it reads this when its turn ends"),
-        AgentState::Background => format!(
-            "'{agent}' is waiting on background work{}: pm wakes it to read this now",
-            detail()
-        ),
+        AgentState::Background => {
+            let detail = detail();
+            let shown = if detail == format!(" ({})", WaitingKind::Background.label()) {
+                ""
+            } else {
+                &detail
+            };
+            format!("'{agent}' is waiting on background work{shown}: pm wakes it to read this now")
+        }
         AgentState::Asking => format!(
             "'{agent}' is asking the user{}: it reads this once that is answered",
             detail()

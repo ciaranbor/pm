@@ -45,8 +45,11 @@ impl Process {
 }
 
 /// Every process on the machine, read once so that several panes can be
-/// walked against one `ps` run.
-pub struct ProcessTable(Vec<(Process, u32)>);
+/// walked against one `ps` run: each with its parent's pid and its
+/// terminal's foreground process group, which every process on one
+/// terminal shares (0 for none). Asking `ps` for the terminal's name
+/// instead makes it several times slower.
+pub struct ProcessTable(Vec<(Process, u32, i64)>);
 
 impl ProcessTable {
     pub fn read() -> Result<Self> {
@@ -76,30 +79,66 @@ impl ProcessTable {
                         foreground: pgid == tpgid,
                         asleep,
                     };
-                    Some((process, ppid))
+                    Some((process, ppid, tpgid))
                 })
                 .collect(),
         ))
     }
 
-    /// The process `root` and its descendants.
+    /// The process `root` and its descendants, then every other process
+    /// on `root`'s terminal: one its process tree let go, such as a waiter
+    /// a harness's hook started detached ([`crate::harness::Harness::detaches_waiter`]).
     pub fn tree(&self, root: u32) -> Vec<Process> {
         let mut found: Vec<Process> = self
             .0
             .iter()
-            .filter(|(process, _)| process.pid == root)
-            .map(|(process, _)| process.clone())
+            .filter(|(process, _, _)| process.pid == root)
+            .map(|(process, _, _)| process.clone())
             .collect();
         let mut at = 0;
         while at < found.len() {
             let parent = found[at].pid;
-            for (process, ppid) in &self.0 {
+            for (process, ppid, _) in &self.0 {
                 if *ppid == parent && !found.contains(process) {
                     found.push(process.clone());
                 }
             }
             at += 1;
         }
+        let terminal = self
+            .0
+            .iter()
+            .find(|(process, _, _)| process.pid == root)
+            .map(|(_, _, tpgid)| *tpgid)
+            .filter(|tpgid| *tpgid > 0);
+        if let Some(terminal) = terminal {
+            for (process, _, on) in &self.0 {
+                if *on == terminal && !found.contains(process) {
+                    found.push(process.clone());
+                }
+            }
+        }
         found
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_pane_s_processes_include_what_its_terminal_still_runs() {
+        let process = |pid, ppid, tpgid| (Process::new_for_test(pid, "x"), ppid, tpgid);
+        let table = ProcessTable(vec![
+            process(10, 1, 500),
+            process(11, 10, 500),
+            // A waiter its hook started detached: reparented, same terminal.
+            process(20, 1, 500),
+            process(30, 1, 600),
+            process(40, 1, 0),
+        ]);
+        let pids = |root| table.tree(root).iter().map(|p| p.pid).collect::<Vec<_>>();
+        assert_eq!(pids(10), [10, 11, 20]);
+        assert_eq!(pids(40), [40], "no terminal, no terminal-mates");
     }
 }

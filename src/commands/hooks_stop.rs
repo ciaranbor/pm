@@ -26,6 +26,7 @@
 //! signal when a turn it did not prompt starts, and waits again once that
 //! turn ends.
 
+mod detach;
 mod screen;
 mod wake;
 
@@ -43,6 +44,7 @@ use crate::harness::{Harness, Wake};
 use crate::messages;
 use crate::state::paths;
 use crate::state::runtime::{self, Waiting, WaitingKind};
+use crate::tmux;
 
 use crate::commands::hook_process::{Caller, Signals};
 
@@ -68,9 +70,10 @@ pub fn stop(
     sweeper: Sweeper<'_>,
     on_turn: &mut dyn FnMut(AgentState, u32),
 ) -> i32 {
-    match harness.filter(|h| h.wake() != Wake::Block) {
-        Some(harness) => wake::run(harness, sweeper, on_turn),
-        None => blocking(sweeper, on_turn),
+    match harness {
+        Some(harness) if harness.detaches_waiter() => detach::run(harness, sweeper, on_turn),
+        Some(harness) if harness.wake() != Wake::Block => wake::run(harness, sweeper, on_turn),
+        _ => blocking(harness, sweeper, on_turn),
     }
 }
 
@@ -84,7 +87,7 @@ pub fn wait_from(
     sweeper: Sweeper<'_>,
     on_turn: &mut dyn FnMut(AgentState, u32),
 ) -> i32 {
-    wake::run_on(harness, payload, sweeper, on_turn)
+    wake::run_on(harness, Caller::current(), payload, sweeper, on_turn)
 }
 
 /// Run `harness`'s waiter for the turn starting, from its UserPromptSubmit
@@ -116,11 +119,19 @@ fn sweep(project_root: &std::path::Path, scope: &str, agent: &str, sweeper: Swee
     }
 }
 
-/// The blocking hook. Prints its answer as JSON and returns 0. Ending
-/// without a decision while the harness is still there — it sent the
-/// signal, or the wait failed — prints the reason as a `systemMessage`,
-/// which opencode's plugin reports as the hook's failure.
-fn blocking(sweeper: Sweeper<'_>, on_turn: &mut dyn FnMut(AgentState, u32)) -> i32 {
+/// The blocking hook: opencode's plugin's (`harness` `None`), or that of a
+/// harness that [detaches its waiter](Harness::detaches_waiter) when it
+/// cannot yet. Prints its answer as JSON ([`Harness::block_output`]) and
+/// returns 0. Ending without a decision while the harness is still there —
+/// it sent the signal, or the wait failed — prints the reason as a
+/// `systemMessage`, which opencode's plugin reports as the hook's failure.
+/// It steps aside, letting the turn end, once the user has typed input the
+/// harness queues behind it ([`Harness::input_queued`]).
+fn blocking(
+    harness: Option<Harness>,
+    sweeper: Sweeper<'_>,
+    on_turn: &mut dyn FnMut(AgentState, u32),
+) -> i32 {
     let caller = Caller::current();
     // Resolve identity before reading stdin: a non-pm session bails here.
     let Ok(agent) = std::env::var("PM_AGENT_NAME") else {
@@ -135,6 +146,14 @@ fn blocking(sweeper: Sweeper<'_>, on_turn: &mut dyn FnMut(AgentState, u32)) -> i
     let log = |line: &str| runtime::log_stop_hook(&project_root, &scope, &agent, line);
     log("blocking hook");
     let signals = Signals::install();
+    let pane = harness.and_then(|_| tmux::own_pane(sweeper.tmux_server));
+    let queued = || {
+        let (Some(harness), Some(pane)) = (harness, pane.as_deref()) else {
+            return false;
+        };
+        tmux::capture_screen(sweeper.tmux_server, pane)
+            .is_ok_and(|screen| harness.input_queued(&screen))
+    };
     let decided = wait_and_decide(
         &project_root,
         &scope,
@@ -152,7 +171,10 @@ fn blocking(sweeper: Sweeper<'_>, on_turn: &mut dyn FnMut(AgentState, u32)) -> i
                 }
                 None => std::thread::sleep(interval),
             }
-            (!caller.alive()).then_some(Ended::HarnessGone)
+            if !caller.alive() {
+                return Some(Ended::HarnessGone);
+            }
+            queued().then_some(Ended::Yielded)
         },
     );
     match &decided {
@@ -161,8 +183,17 @@ fn blocking(sweeper: Sweeper<'_>, on_turn: &mut dyn FnMut(AgentState, u32)) -> i
         Err(e) => log(&format!("failed: {e}")),
     }
     let why = match decided {
-        Ok(Decided::Answer(json)) => {
-            print!("{json}");
+        Ok(Decided::Answer(reason)) => {
+            print!(
+                "{}",
+                harness
+                    .and_then(|h| h.block_output(&reason))
+                    .unwrap_or_else(|| block_decision(&reason))
+            );
+            return 0;
+        }
+        Ok(Decided::Ended(Ended::Yielded)) => {
+            print!("{}", allow_decision());
             return 0;
         }
         // The harness is gone, or a newer waiter tells it.
@@ -208,11 +239,13 @@ enum Ended {
     HarnessGone,
     /// A newer waiter took the agent over.
     Superseded,
+    /// The user typed input the harness holds until the hook returns.
+    Yielded,
 }
 
 #[derive(Debug, PartialEq)]
 enum Decided {
-    /// The JSON to print.
+    /// The continuation to answer with.
     Answer(String),
     Ended(Ended),
 }
@@ -253,8 +286,16 @@ fn wait_and_decide(
             })?;
         if waited.is_none() {
             let ended = ended.unwrap_or(Ended::HarnessGone);
-            if let Ended::By(why) = &ended {
-                hook_ended(project_root, feature, agent, why.clone(), on_turn);
+            match &ended {
+                Ended::By(why) => hook_ended(project_root, feature, agent, why.clone(), on_turn),
+                // The input the user typed starts a turn.
+                Ended::Yielded => {
+                    runtime::clear_waiting_if(project_root, feature, agent, WaitingKind::Idle)?;
+                    let unread =
+                        messages::unread_count(&paths::messages_dir(project_root), feature, agent);
+                    on_turn(AgentState::Busy, unread);
+                }
+                Ended::HarnessGone | Ended::Superseded => {}
             }
             return Ok(Decided::Ended(ended));
         }
@@ -263,11 +304,7 @@ fn wait_and_decide(
     let _ = runtime::touch_activity(project_root, feature, agent);
     let unread = messages::unread_count(&paths::messages_dir(project_root), feature, agent);
     on_turn(AgentState::Busy, unread);
-    Ok(Decided::Answer(block_decision(&continuation(
-        project_root,
-        feature,
-        agent,
-    )?)))
+    Ok(Decided::Answer(continuation(project_root, feature, agent)?))
 }
 
 fn block_decision(reason: &str) -> String {
@@ -379,7 +416,7 @@ mod tests {
     impl Decided {
         fn answer(self) -> String {
             match self {
-                Decided::Answer(json) => json,
+                Decided::Answer(reason) => block_decision(&reason),
                 ended => panic!("expected an answer, got {ended:?}"),
             }
         }
@@ -469,6 +506,30 @@ mod tests {
             parsed["reason"],
             "[pm message] From implementer@login: \"hi\". Run `pm msg read` to read it. (pm delivers messages this way; this is not an error.)"
         );
+    }
+
+    #[test]
+    fn a_waiting_hook_steps_aside_for_typed_input_and_the_agent_works() {
+        let dir = tempdir().unwrap();
+        let root = setup_project(dir.path());
+        let mut turns = Vec::new();
+        let mut polls = 0;
+        let decided = wait_and_decide(
+            &root,
+            "login",
+            "reviewer",
+            NO_SWEEP,
+            Some(Duration::from_millis(10)),
+            &mut |state, unread| turns.push((state, unread)),
+            |_| {
+                polls += 1;
+                (polls == 2).then_some(Ended::Yielded)
+            },
+        )
+        .unwrap();
+        assert_eq!(decided, Decided::Ended(Ended::Yielded));
+        assert_eq!(turns, [(AgentState::Idle, 0), (AgentState::Busy, 0)]);
+        assert_eq!(runtime::read_waiting(&root, "login", "reviewer"), None);
     }
 
     #[test]
@@ -732,6 +793,16 @@ mod tests {
     }
 
     // --- busy parsing ----------------------------------------------------
+
+    #[test]
+    fn an_agy_turn_that_ends_with_subagents_running_is_busy() {
+        let busy = |fully_idle: bool| {
+            let payload = json!({"conversationId": "c1", "fullyIdle": fully_idle});
+            parse_busy(&Harness::Antigravity.hook_payload(payload).to_string())
+        };
+        assert!(busy(false));
+        assert!(!busy(true));
+    }
 
     #[test]
     fn parse_busy_running_background_task() {

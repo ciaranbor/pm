@@ -18,7 +18,7 @@ fn install_rewrites_older_user_level_spellings_in_place() {
         assert!(claude_installed_in(&home).unwrap(), "{old}");
 
         let lines = install_in(&home, false).unwrap();
-        assert_eq!(lines.len(), 3, "{old}: {lines:?}");
+        assert_eq!(lines.len(), 4, "{old}: {lines:?}");
         assert!(lines[0].ends_with(&user_file(&home).display().to_string()));
 
         let parsed = read_json(&user_file(&home));

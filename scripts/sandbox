@@ -14,7 +14,8 @@ usage() {
 Usage: scripts/sandbox [COMMAND] [OPTIONS] [-- CMD...]
 
   (none)                        up if needed, shell, then down on exit
-  up [--real] [--pm P] [--shell S]  create the sandbox (builds pm unless --pm);
+  up [--real [--keychain]] [--pm P] [--shell S]  create the sandbox (builds pm
+                                unless --pm);
                                 replaces one an interrupted up/down left
   run [-C DIR] -- CMD...        run CMD with the sandbox's environment
                                 (cwd DIR, relative to the sandbox HOME)
@@ -53,7 +54,17 @@ Usage: scripts/sandbox [COMMAND] [OPTIONS] [-- CMD...]
              ([harness.opencode.providers.<id>]) and nothing else: an opencode
              agent still needs a model row (pm config set --global
              agents.models.<agent> <provider>/<model>), and a provider's key
-             env var must be set in the caller
+             env var must be set in the caller. agy (Antigravity) is never
+             shimmed: it runs from PATH, signed out, since it keeps its
+             sign-in in the login keychain, which macOS finds under $HOME:
+             add --keychain for it
+  --keychain (with --real) link the caller's login keychain into the sandbox
+             HOME (a link, nothing copied), so a harness that signs in through
+             it (agy) finds its sign-in. Every process in the sandbox then
+             reads that keychain, Claude Code's and codex's included. agy's
+             record of its first-run setup is copied in too, so it opens past
+             its terms screen, and pm is a copy of the build, not a link: agy
+             runs no program from outside $HOME
   --shell S  shell tmux windows run (default: $SHELL, non-login, no rc files
              since HOME is the sandbox)
 
@@ -82,12 +93,13 @@ die() { echo "sandbox: $*" >&2; exit 1; }
 
 here=$(cd "$(dirname "$0")/.." && pwd -P)
 name=${PM_SANDBOX:-default}
-real=0 all=0 force=0 pm_bin="" shell_bin="" cdir="" cmd="" session=""
+real=0 keychain=0 all=0 force=0 pm_bin="" shell_bin="" cdir="" cmd="" session=""
 dirs=()
 while [ $# -gt 0 ]; do
   case $1 in
     -n) name=$2; shift 2 ;;
     --real) real=1; shift ;;
+    --keychain) keychain=1; shift ;;
     --all) all=1; shift ;;
     --force) force=1; shift ;;
     --pm) pm_bin=$2; shift 2 ;;
@@ -104,6 +116,7 @@ while [ $# -gt 0 ]; do
        shift ;;
   esac
 done
+[ "$keychain" = 0 ] || [ "$real" = 1 ] || die "--keychain needs --real"
 case $name in
   *[!A-Za-z0-9_-]*|"") die "invalid sandbox name '$name' (use [A-Za-z0-9_-])" ;;
 esac
@@ -191,7 +204,13 @@ up() {
     > "$home/.sandbox"
   printf '[user]\n\tname = Sandbox\n\temail = sandbox@example.com\n[init]\n\tdefaultBranch = main\n' \
     > "$home/.gitconfig"
-  ln -s "$pm_bin" "$home/bin/pm"
+  if [ "$keychain" = 1 ]; then
+    # agy's command sandbox runs no program outside $HOME (bar system
+    # dirs), so a link to a build in the caller's home would be refused.
+    cp "$pm_bin" "$home/bin/pm"
+  else
+    ln -s "$pm_bin" "$home/bin/pm"
+  fi
   if [ "$real" = 1 ]; then
     echo "real=1" >> "$home/.sandbox"
     load_claude_token
@@ -204,6 +223,22 @@ up() {
       j.autoModeEnvSetup = { ...(j.autoModeEnvSetup || {}), dismissed: true };
       fs.writeFileSync(file, JSON.stringify(j, null, 2));
     ' "$home/.claude.json"
+    if [ "$keychain" = 1 ]; then
+      local login="$HOME/Library/Keychains/login.keychain-db"
+      [ -f "$login" ] || die "--keychain: no login keychain at $login"
+      mkdir -p "$home/Library/Keychains"
+      ln -s "$login" "$home/Library/Keychains/login.keychain-db"
+      # agy's record of its first-run setup (onboarding done, tips
+      # dismissed; no credential), else every sandbox stops at its terms
+      # screen.
+      local f
+      for f in onboarding.json nux_state.json; do
+        if [ -f "$HOME/.gemini/antigravity-cli/cache/$f" ]; then
+          mkdir -p "$home/.gemini/antigravity-cli/cache"
+          cp "$HOME/.gemini/antigravity-cli/cache/$f" "$home/.gemini/antigravity-cli/cache/"
+        fi
+      done
+    fi
     if [ -f "$HOME/.codex/auth.json" ]; then
       mkdir -p "$home/.codex" && cp "$HOME/.codex/auth.json" "$home/.codex/auth.json"
     fi
