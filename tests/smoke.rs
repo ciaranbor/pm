@@ -1203,6 +1203,119 @@ fn serve_install_loads_its_agent_through_launchctl() {
     assert!(plist.exists());
 }
 
+/// Catches: `--https-port` not reaching `tailscale` on the PATH (the
+/// sandbox's fake tailnet): pm's entry must move to the new port, the old
+/// one go, an entry pm didn't make stay, and the pairing name the port pm
+/// is on.
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore]
+fn serve_install_moves_pms_tailscale_entry_to_another_https_port() {
+    let s = Smoke::new();
+    let out = s.run_cmd(s.home(), "tailscale").arg("connect").output();
+    assert!(out.unwrap().status.success());
+    let serve_json = s.home().join("tailscale/serve.json");
+    let serve = || -> serde_json::Value {
+        serde_json::from_str(&std::fs::read_to_string(&serve_json).unwrap()).unwrap()
+    };
+    let proxy = |config: &serde_json::Value, port: &str| {
+        config["Web"][format!("mac.tailnet.ts.net:{port}")]["Handlers"]["/"]["Proxy"].clone()
+    };
+
+    s.pm(s.home())
+        .args(["serve", "install"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains(
+            "tailscale serves pm at https://mac.tailnet.ts.net\n",
+        ));
+    s.pm(s.home())
+        .args(["serve", "pair", "--name", "phone"])
+        .assert()
+        .success();
+
+    s.pm(s.home())
+        .args(["serve", "install", "--https-port", "8443"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains(
+            "Turned off pm's `tailscale serve` entry on port 443.",
+        ))
+        .stdout(predicate::str::contains(
+            "A device paired at port 443 no longer reaches pm",
+        ))
+        .stdout(predicate::str::contains("Paired: phone."))
+        .stdout(predicate::str::contains(
+            "tailscale serves pm at https://mac.tailnet.ts.net:8443",
+        ));
+    let config = serve();
+    assert_eq!(proxy(&config, "8443"), "http://127.0.0.1:7764");
+    assert!(config["TCP"].get("443").is_none(), "{config}");
+    s.pm(s.home())
+        .args(["serve", "status"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains(
+            "tailscale: tailscale serves pm at https://mac.tailnet.ts.net:8443",
+        ));
+
+    s.pm(s.home())
+        .args(["serve", "pair", "--name", "tablet"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains(
+            "url:    https://mac.tailnet.ts.net:8443",
+        ));
+
+    // Something else takes 443: moving back leaves both entries alone.
+    let mut config = serve();
+    config["TCP"]["443"] = serde_json::json!({ "HTTPS": true });
+    config["Web"]["mac.tailnet.ts.net:443"] =
+        serde_json::json!({ "Handlers": { "/": { "Proxy": "http://127.0.0.1:3000" } } });
+    std::fs::write(&serve_json, config.to_string()).unwrap();
+    s.pm(s.home())
+        .args(["serve", "install", "--https-port", "443"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains(
+            "tailscale already serves port 443 here (a proxy to http://127.0.0.1:3000)",
+        ))
+        .stdout(predicate::str::contains("Turned off").not());
+    assert_eq!(serve(), config);
+    s.pm(s.home())
+        .args(["serve", "pair", "--name", "laptop"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains(
+            "url:    https://mac.tailnet.ts.net:8443",
+        ));
+
+    // 443 is free again: pm moves back, and its URL loses the port.
+    config["TCP"].as_object_mut().unwrap().remove("443");
+    config["Web"]
+        .as_object_mut()
+        .unwrap()
+        .remove("mac.tailnet.ts.net:443");
+    std::fs::write(&serve_json, config.to_string()).unwrap();
+    s.pm(s.home())
+        .args(["serve", "install", "--https-port", "443"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains(
+            "Turned off pm's `tailscale serve` entry on port 8443.",
+        ));
+    let config = serve();
+    assert_eq!(proxy(&config, "443"), "http://127.0.0.1:7764");
+    assert!(config["TCP"].get("8443").is_none(), "{config}");
+    s.pm(s.home())
+        .args(["serve", "pair", "--name", "desktop"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains(
+            "url:    https://mac.tailnet.ts.net\n",
+        ));
+}
+
 /// Catches: the background push a pm command starts waking `pm serve`
 /// through the wake FIFO in the real runtime dir, which the command finds
 /// only from its own environment. What the server does when woken is a

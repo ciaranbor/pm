@@ -40,10 +40,13 @@ pub(super) fn serve_warnings(depth: Depth) -> Vec<String> {
         return Vec::new();
     };
     let port = crate::commands::serve::configured_port(&config_dir);
-    crate::commands::serve_status::Facts::read(&home, &files, port).warnings(
+    let https_port = crate::commands::serve::configured_https_port(&config_dir);
+    crate::commands::serve_status::Facts::read(&home, &files, port, https_port).warnings(
         &exe,
         crate::version::VERSION,
-        |port| (depth == Depth::Full).then(|| crate::tailscale::check(port)),
+        |port, https_port| {
+            (depth == Depth::Full).then(|| crate::tailscale::check(port, https_port))
+        },
     )
 }
 

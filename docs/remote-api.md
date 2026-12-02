@@ -10,12 +10,19 @@ app and your own tools can rely on. The README's
 otherwise); `tailscale serve` puts it on your tailnet. `pm serve install`
 runs it as a LaunchAgent, which starts it at login, restarts it, and follows
 upgrades: `pm update` rewrites an outdated plist, keeping what install
-chose. Install runs `tailscale serve --bg <port>` itself (`--no-tailscale`
-not to) when the tailnet has MagicDNS and HTTPS certificates on and nothing
-serves its port 443 here; otherwise it changes nothing and says what to do,
-as `pm doctor` does while a device is paired. Running it again repairs an
-install; `pm serve uninstall` removes it and leaves `tailscale serve` as it
-is.
+chose. Install runs `tailscale serve --bg --https=<https port> <port>` itself
+(`--no-tailscale` not to) when the tailnet has MagicDNS and HTTPS
+certificates on and nothing serves that HTTPS port here; otherwise it
+changes nothing and says what to do, as `pm doctor` does while a device is
+paired. The HTTPS port is 443 unless `--https-port` saved another as
+`[serve] https_port` — saved unless that port is taken or `tailscale serve`
+fails on it, so the setting names where pm is; the pairing URL carries it
+(`https://<name>:8443`).
+Once pm is served on it, install turns off pm's own entry — a lone proxy at
+`/` to pm's port — on any other HTTPS port, and names the paired devices,
+which still use the old address until paired again; an entry pm didn't
+make is never touched. Running it again repairs an install;
+`pm serve uninstall` removes it and leaves `tailscale serve` as it is.
 
 Nothing on the phone is urgent, so the server reads pm's state once a
 minute, and every few seconds only while the app is open. A change pm

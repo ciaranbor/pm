@@ -427,8 +427,9 @@ and typed text — edit a project's
 [notes](#project-notes) and read its
 [information store](#information-store-and-summaries). On a Mac, the `pm serve install --pair <device>` that pairs the
 [Android app](#android-app) also runs `pm serve` as a LaunchAgent and puts
-it behind `tailscale serve`; `pm serve status` says whether it runs and
-what reaches it.
+it behind `tailscale serve`, on the tailnet's port 443, or the port
+`--https-port` names; `pm serve status` says whether it runs and what
+reaches it.
 
 It listens only on loopback and reaches the phone through
 [Tailscale](https://tailscale.com): the phone must be on your tailnet, so

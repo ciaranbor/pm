@@ -164,6 +164,10 @@ pub struct ServeConfig {
     /// when unset).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub port: Option<u16>,
+    /// The tailnet HTTPS port `pm serve install` has `tailscale serve` put
+    /// the server on (`commands::serve::DEFAULT_HTTPS_PORT` when unset).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub https_port: Option<std::num::NonZeroU16>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

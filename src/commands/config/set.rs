@@ -32,7 +32,7 @@ pub fn set(files: &Files, tier: Tier, key: &str, raw: &str) -> Result<Vec<String
 
     let mut out = vec![format!("{label}: {} = {shown}", key.text)];
     out.extend(warnings(files, &key)?);
-    out.extend(pickup_note(key.path[0]).map(str::to_string));
+    out.extend(pickup_note(&key.path).map(str::to_string));
     Ok(out)
 }
 
@@ -58,7 +58,7 @@ pub fn unset(files: &Files, tier: Tier, key: &str) -> Result<Vec<String>> {
 
     let mut out = vec![format!("{label}: unset {}", key.text)];
     out.extend(warnings(files, &key)?);
-    out.extend(pickup_note(key.path[0]).map(str::to_string));
+    out.extend(pickup_note(&key.path).map(str::to_string));
     Ok(out)
 }
 

@@ -206,10 +206,13 @@ fn keys_under(prefix: &[&str], project: &Shape, global: &Shape) -> Vec<String> {
     keys
 }
 
-/// What a change to settings under `section` reaches, for the line after a
+/// What a change to the setting at `path` reaches, for the line after a
 /// write.
-fn pickup_note(section: &str) -> Option<&'static str> {
-    match section {
+fn pickup_note(path: &[&str]) -> Option<&'static str> {
+    if path == ["serve", "https_port"] {
+        return Some("`pm serve install` moves pm's `tailscale serve` entry to it.");
+    }
+    match path[0] {
         "agents" | "harness" => Some(
             "Running agents pick this up when restarted (`pm agent restart`); `pm update` \
              restarts the idle ones it leaves stale.",

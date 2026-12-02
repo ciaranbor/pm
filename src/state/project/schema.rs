@@ -99,7 +99,8 @@ impl<'de> de::Deserializer<'de> for Tracer<'_> {
 
     fn deserialize_i64<V: de::Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
         *self.out = Shape::Integer;
-        visitor.visit_u64(0)
+        // 1, not 0: a `NonZero` integer refuses 0.
+        visitor.visit_u64(1)
     }
 
     fn deserialize_u64<V: de::Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {

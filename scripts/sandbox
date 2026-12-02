@@ -71,8 +71,10 @@ Usage: scripts/sandbox [COMMAND] [OPTIONS] [-- CMD...]
 Inside the sandbox, `pm` is the built binary and `claude`/`codex`/`opencode`
 are shims that record their invocation under $HOME/log and hold the window
 open; so are `launchctl` (always: launchd's domain is the user's),
-`tailscale` (not connected), and `gh` (always: a fake GitHub kept as files
-under $HOME/gh; scripts/gh-shim.py says how to drive it). `run` and `shell`
+`tailscale` (always: a fake tailnet kept as files under $HOME/tailscale, not
+connected until `tailscale connect`; scripts/tailscale-shim.py says how to
+drive it), and `gh` (always: a fake GitHub kept as files under $HOME/gh;
+scripts/gh-shim.py says how to drive it). `run` and `shell`
 unset TMUX (the caller's names the real server); windows on the sandbox
 server get their own TMUX from tmux, as in production. Nor does the sandbox
 inherit what a harness session sets for its processes (CLAUDECODE,
@@ -263,8 +265,8 @@ up() {
   fi
   # launchd's gui/<uid> domain is the user's, not the sandbox's: a real
   # `launchctl` would boot out the user's own `pm serve`. The shim records each
-  # call and keeps which labels are loaded; `tailscale` reads as installed
-  # but not connected, so nothing changes the user's tailnet.
+  # call and keeps which labels are loaded; `tailscale` is a fake tailnet, so
+  # nothing changes the user's.
   cat > "$home/bin/launchctl" <<'SHIM'
 #!/bin/sh
 echo "$*" >> "$HOME/log/launchctl.argv"
@@ -276,12 +278,7 @@ case $1 in
   bootout) grep -vxF "${2##*/}" "$loaded" > "$loaded.tmp"; mv "$loaded.tmp" "$loaded" ;;
 esac
 SHIM
-  cat > "$home/bin/tailscale" <<'SHIM'
-#!/bin/sh
-echo "$*" >> "$HOME/log/tailscale.argv"
-echo "tailscale (sandbox shim): not connected" >&2
-exit 1
-SHIM
+  cp "$here/scripts/tailscale-shim.py" "$home/bin/tailscale"
   chmod +x "$home/bin/launchctl" "$home/bin/tailscale"
   # Even with --real: a real `gh` would reach the user's GitHub.
   cp "$here/scripts/gh-shim.py" "$home/bin/gh"
