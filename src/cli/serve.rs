@@ -8,7 +8,8 @@ pub enum ServeCommands {
         #[arg(long, default_value = "phone")]
         name: String,
         /// The URL the device reaches the server at (default: this machine's
-        /// tailnet name over HTTPS, as `tailscale serve` serves it)
+        /// tailnet name over HTTPS on `[serve] https_port`, as `tailscale
+        /// serve` serves it)
         #[arg(long)]
         url: Option<String>,
     },
@@ -26,6 +27,11 @@ pub enum ServeCommands {
         /// Loopback port to listen on, saved as `[serve] port`
         #[arg(long)]
         port: Option<u16>,
+        /// Tailnet HTTPS port `tailscale serve` puts the server on, saved as
+        /// `[serve] https_port` (default 443); pm's entry on the port it was
+        /// on is turned off
+        #[arg(long, value_name = "PORT")]
+        https_port: Option<std::num::NonZeroU16>,
         /// Leave `tailscale serve` as it is
         #[arg(long)]
         no_tailscale: bool,

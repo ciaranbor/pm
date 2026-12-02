@@ -34,14 +34,19 @@ impl Pairing {
     }
 }
 
-/// Pair `device` among the devices of `files`. `url`
-/// defaults to this machine's tailnet name over HTTPS, as `tailscale serve`
+/// Pair `device` among the devices of `files`. `url` defaults to this
+/// machine's tailnet name over HTTPS on `https_port`, as `tailscale serve`
 /// serves it.
-pub fn pair(files: &ServeFiles, device: &str, url: Option<&str>) -> Result<Pairing> {
+pub fn pair(
+    files: &ServeFiles,
+    device: &str,
+    url: Option<&str>,
+    https_port: u16,
+) -> Result<Pairing> {
     let url = match url {
         Some(url) => url.trim_end_matches('/').to_string(),
         None => tailscale::dns_name()
-            .map(|name| format!("https://{name}"))
+            .map(|name| tailscale::url(&name, https_port))
             .ok_or_else(|| {
                 PmError::Serve(
                     "tailscale reports no name for this machine; pass --url with the address the phone reaches pm serve at".into(),

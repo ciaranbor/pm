@@ -67,6 +67,7 @@ fn refused_writes_leave_the_file_untouched() {
     assert!(unknown.contains("serve.port (global only)"), "{unknown}");
     assert!(unknown.contains("serve.push_hosts"), "{unknown}");
     err(set(&files, Tier::Global, "serve.port", "70000"));
+    err(set(&files, Tier::Global, "serve.https_port", "0"));
     err(set(&files, Tier::Global, "upgrade.restart_agents", "maybe"));
     err(set(&files, Tier::Project, "serve.port", "7001"));
     err(set(&files, Tier::Project, "project.name", "other"));

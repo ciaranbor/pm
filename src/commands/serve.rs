@@ -89,6 +89,8 @@ const MAX_BODY: u64 = {
 
 pub const DEFAULT_PORT: u16 = 7764;
 
+pub const DEFAULT_HTTPS_PORT: u16 = 443;
+
 /// The longest a re-exec waits for the requests being answered.
 const REEXEC_WAIT: Duration = Duration::from_secs(600);
 
@@ -99,6 +101,15 @@ pub fn configured_port(config_dir: &std::path::Path) -> u16 {
         .ok()
         .and_then(|c| c.serve.port)
         .unwrap_or(DEFAULT_PORT)
+}
+
+/// The tailnet HTTPS port: `[serve] https_port` in the global config at
+/// `config_dir`, else [`DEFAULT_HTTPS_PORT`].
+pub fn configured_https_port(config_dir: &std::path::Path) -> u16 {
+    crate::state::project::GlobalConfig::load(config_dir)
+        .ok()
+        .and_then(|c| c.serve.https_port)
+        .map_or(DEFAULT_HTTPS_PORT, std::num::NonZeroU16::get)
 }
 
 /// What a server serves, and how often it looks.

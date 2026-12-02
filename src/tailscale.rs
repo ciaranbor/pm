@@ -1,7 +1,11 @@
 //! The `tailscale` CLI: this machine's tailnet name, which `pm serve pair`
 //! puts in a pairing, and whether `tailscale serve` forwards the tailnet's
-//! HTTPS to `pm serve`'s port ([`Serving`]), which `pm serve install` sets
-//! up when it can.
+//! HTTPS port `[serve] https_port` to `pm serve`'s port ([`Serving`]), which
+//! `pm serve install` sets up when it can.
+//!
+//! pm's entry is an HTTPS port whose only handler, at `/`, proxies to
+//! `pm serve`'s port ([`pm_elsewhere`]); install turns such an entry off on
+//! any other HTTPS port, and touches no other entry.
 //!
 //! `tailscale serve` needs MagicDNS and HTTPS certificates enabled for the
 //! tailnet; without them it prints a consent URL and blocks, so it is run
@@ -38,8 +42,8 @@ struct Tailnet {
     magic_dns: bool,
 }
 
-/// `tailscale serve status --json`, as much of it as says what port 443
-/// does.
+/// `tailscale serve status --json`, as much of it as says what each HTTPS
+/// port does.
 #[derive(Deserialize, Default)]
 struct ServeConfig {
     #[serde(rename = "TCP", default)]
@@ -52,6 +56,8 @@ struct ServeConfig {
 struct TcpHandler {
     #[serde(rename = "HTTPS", default)]
     https: bool,
+    #[serde(rename = "HTTP", default)]
+    http: bool,
     #[serde(rename = "TCPForward", default)]
     tcp_forward: String,
 }
@@ -80,17 +86,18 @@ pub enum Serving {
     NotRunning,
     /// The tailnet has MagicDNS or HTTPS certificates off.
     HttpsDisabled,
-    /// The tailnet's port 443 here goes somewhere else, described.
+    /// The tailnet's HTTPS port here goes somewhere else, described.
     PortTaken(String),
-    /// Nothing serves port 443, so `tailscale serve` can.
+    /// Nothing serves the HTTPS port, so `tailscale serve` can.
     NotServing,
     /// The tailnet's HTTPS reaches `pm serve` at this URL.
     Serving(String),
 }
 
 impl Serving {
-    /// One line for the user: what this means, and what to do if anything.
-    pub fn advice(&self, port: u16) -> String {
+    /// One line for the user: what this means for `pm serve`'s `port` on
+    /// the tailnet's `https_port`, and what to do if anything.
+    pub fn advice(&self, port: u16, https_port: u16) -> String {
         match self {
             Self::NotInstalled => format!(
                 "tailscale is not installed; install it (https://tailscale.com/download), or forward your own transport to 127.0.0.1:{port}"
@@ -98,10 +105,10 @@ impl Serving {
             Self::NotRunning => "tailscale is not connected; run `tailscale up`".into(),
             Self::HttpsDisabled => "the tailnet has MagicDNS or HTTPS certificates off; enable both at https://login.tailscale.com/admin/dns, then run `pm serve install` again".into(),
             Self::PortTaken(what) => format!(
-                "tailscale already serves port 443 here ({what}); pm left it alone — to serve pm there, `tailscale serve --https=443 off`, then run `pm serve install` again"
+                "tailscale already serves port {https_port} here ({what}); pm left it alone — to serve pm there, `tailscale serve --https={https_port} off`, then run `pm serve install --https-port {https_port}`, or put pm on another port with `pm serve install --https-port <port>`"
             ),
             Self::NotServing => format!(
-                "tailscale does not serve pm; run `pm serve install`, or `tailscale serve --bg {port}`"
+                "tailscale does not serve pm; run `pm serve install`, or `tailscale serve --bg --https={https_port} {port}`"
             ),
             Self::Serving(url) => format!("tailscale serves pm at {url}"),
         }
@@ -132,25 +139,79 @@ fn name(status: &Status) -> Option<String> {
     Some(name.to_string()).filter(|n| !n.is_empty())
 }
 
-/// What `tailscale serve` does for `port` now.
-pub fn check(port: u16) -> Serving {
+/// The URL the tailnet reaches `name`'s HTTPS port `https_port` at.
+pub fn url(name: &str, https_port: u16) -> String {
+    if https_port == 443 {
+        format!("https://{name}")
+    } else {
+        format!("https://{name}:{https_port}")
+    }
+}
+
+/// What `tailscale serve` does for `port` on the HTTPS port `https_port`
+/// now.
+pub fn check(port: u16, https_port: u16) -> Serving {
     let status = match json::<Status>(&["status", "--json"]) {
         Ok(status) => status,
         Err(true) => return Serving::NotInstalled,
         Err(false) => return Serving::NotRunning,
     };
     let serve = json::<ServeConfig>(&["serve", "status", "--json"]).unwrap_or_default();
-    classify(&status, &serve, port)
+    classify(&status, &serve, port, https_port)
 }
 
-fn classify(status: &Status, serve: &ServeConfig, port: u16) -> Serving {
+/// The HTTPS ports other than `https_port` where pm's entry for `port`
+/// is, in order.
+pub fn pm_elsewhere(port: u16, https_port: u16) -> Vec<u16> {
+    let (Ok(status), Ok(serve)) = (
+        json::<Status>(&["status", "--json"]),
+        json::<ServeConfig>(&["serve", "status", "--json"]),
+    ) else {
+        return Vec::new();
+    };
+    name(&status)
+        .map(|name| pm_entries(&serve, &name, port, https_port))
+        .unwrap_or_default()
+}
+
+fn pm_entries(serve: &ServeConfig, name: &str, port: u16, https_port: u16) -> Vec<u16> {
+    let mut ports: Vec<u16> = serve
+        .tcp
+        .iter()
+        .filter(|(_, tcp)| tcp.https && tcp.tcp_forward.is_empty())
+        .filter_map(|(p, _)| p.parse::<u16>().ok())
+        .filter(|&p| p != https_port)
+        .filter(|p| {
+            serve.web.get(&format!("{name}:{p}")).is_some_and(|web| {
+                web.handlers.len() == 1
+                    && web
+                        .handlers
+                        .get("/")
+                        .is_some_and(|h| proxies_to(&h.proxy, port))
+            })
+        })
+        .collect();
+    ports.sort_unstable();
+    ports
+}
+
+fn classify(status: &Status, serve: &ServeConfig, port: u16, https_port: u16) -> Serving {
     let Some(name) = name(status).filter(|_| status.backend_state == "Running") else {
         return Serving::NotRunning;
     };
-    if let Some(taken) = serve.tcp.get("443") {
+    if let Some(taken) = serve.tcp.get(&https_port.to_string()) {
+        if !taken.https {
+            return Serving::PortTaken(if !taken.tcp_forward.is_empty() {
+                format!("TCP forwarded to {}", taken.tcp_forward)
+            } else if taken.http {
+                "plain HTTP".into()
+            } else {
+                "TCP".into()
+            });
+        }
         let root = serve
             .web
-            .get(&format!("{name}:443"))
+            .get(&format!("{name}:{https_port}"))
             .and_then(|web| web.handlers.get("/"));
         return match root {
             Some(h) if h.proxy.is_empty() => {
@@ -160,13 +221,9 @@ fn classify(status: &Status, serve: &ServeConfig, port: u16) -> Serving {
                     format!("files at {}", h.path)
                 })
             }
-            Some(h) if proxies_to(&h.proxy, port) => Serving::Serving(format!("https://{name}")),
+            Some(h) if proxies_to(&h.proxy, port) => Serving::Serving(url(&name, https_port)),
             Some(h) => Serving::PortTaken(format!("a proxy to {}", h.proxy)),
-            None if !taken.tcp_forward.is_empty() => {
-                Serving::PortTaken(format!("TCP forwarded to {}", taken.tcp_forward))
-            }
-            None if taken.https => Serving::PortTaken("HTTPS without a handler at /".into()),
-            None => Serving::PortTaken("TCP".into()),
+            None => Serving::PortTaken("HTTPS without a handler at /".into()),
         };
     }
     let certs = status.cert_domains.as_ref().is_some_and(|d| !d.is_empty());
@@ -186,11 +243,29 @@ fn proxies_to(proxy: &str, port: u16) -> bool {
         || target == port.to_string()
 }
 
-/// Run `tailscale serve --bg <port>`, giving up after `timeout`. The error
-/// is what it printed.
-pub fn serve(port: u16, timeout: Duration) -> Result<(), String> {
+/// Run `tailscale serve --bg --https=<https_port> <port>`, giving up after
+/// `timeout`. The error is what it printed.
+pub fn serve(port: u16, https_port: u16, timeout: Duration) -> Result<(), String> {
+    run(
+        &[
+            "serve",
+            "--bg",
+            &format!("--https={https_port}"),
+            &port.to_string(),
+        ],
+        timeout,
+    )
+}
+
+/// Run `tailscale serve --https=<https_port> off`, giving up after
+/// `timeout`. The error is what it printed.
+pub fn off(https_port: u16, timeout: Duration) -> Result<(), String> {
+    run(&["serve", &format!("--https={https_port}"), "off"], timeout)
+}
+
+fn run(args: &[&str], timeout: Duration) -> Result<(), String> {
     let mut child = Command::new("tailscale")
-        .args(["serve", "--bg", &port.to_string()])
+        .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -220,7 +295,8 @@ pub fn serve(port: u16, timeout: Duration) -> Result<(), String> {
                 let _ = child.kill();
                 let _ = child.wait();
                 return Err(format!(
-                    "`tailscale serve --bg {port}` did not finish in {}s",
+                    "`tailscale {}` did not finish in {}s",
+                    args.join(" "),
                     timeout.as_secs()
                 ));
             }
@@ -257,34 +333,96 @@ mod tests {
     }
 
     #[test]
+    fn pm_on_another_https_port_is_served_there_with_the_port_in_its_url() {
+        let certs: &[&str] = &[NAME];
+        let running = status("Running", Some(certs));
+        let on_8443 = serve(serde_json::json!({
+            "TCP": { "443": { "HTTPS": true }, "8443": { "HTTPS": true } },
+            "Web": {
+                format!("{NAME}:443"): { "Handlers": { "/": { "Proxy": "http://127.0.0.1:3000" } } },
+                format!("{NAME}:8443"): { "Handlers": { "/": { "Proxy": "http://127.0.0.1:7764" } } },
+            },
+        }));
+        assert_eq!(
+            classify(&running, &on_8443, 7764, 8443),
+            Serving::Serving(format!("https://{NAME}:8443"))
+        );
+        assert_eq!(
+            classify(&running, &on_8443, 7764, 443),
+            Serving::PortTaken("a proxy to http://127.0.0.1:3000".into())
+        );
+        assert_eq!(
+            classify(&running, &on_8443, 7764, 9443),
+            Serving::NotServing
+        );
+        let plain_http = serve(serde_json::json!({
+            "TCP": { "8080": { "HTTP": true } },
+            "Web": {
+                format!("{NAME}:8080"): { "Handlers": { "/": { "Proxy": "http://127.0.0.1:7764" } } },
+            },
+        }));
+        assert_eq!(
+            classify(&running, &plain_http, 7764, 8080),
+            Serving::PortTaken("plain HTTP".into()),
+            "pm over plain HTTP is not pm over HTTPS"
+        );
+    }
+
+    #[test]
+    fn pms_entry_elsewhere_is_only_a_lone_proxy_to_its_port_on_another_https_port() {
+        let config = serve(serde_json::json!({
+            "TCP": {
+                "443": { "HTTPS": true },
+                "8443": { "HTTPS": true },
+                "9443": { "HTTPS": true },
+                "10443": { "HTTPS": true },
+                "22": { "TCPForward": "127.0.0.1:22" },
+            },
+            "Web": {
+                format!("{NAME}:443"): { "Handlers": { "/": { "Proxy": "http://127.0.0.1:7764" } } },
+                format!("{NAME}:8443"): { "Handlers": { "/": { "Proxy": "http://127.0.0.1:7764" } } },
+                format!("{NAME}:9443"): { "Handlers": {
+                    "/": { "Proxy": "http://127.0.0.1:7764" },
+                    "/other": { "Proxy": "http://127.0.0.1:3000" },
+                } },
+                format!("{NAME}:10443"): { "Handlers": { "/": { "Proxy": "http://127.0.0.1:3000" } } },
+            },
+        }));
+        assert_eq!(pm_entries(&config, NAME, 7764, 8443), vec![443]);
+        assert_eq!(pm_entries(&config, NAME, 7764, 443), vec![8443]);
+        assert_eq!(pm_entries(&config, NAME, 7764, 10443), vec![443, 8443]);
+        assert!(pm_entries(&config, NAME, 3000, 10443).is_empty());
+    }
+
+    #[test]
     fn what_tailscale_serve_does_for_pm_serves_port_is_read_from_its_status() {
         let certs: &[&str] = &[NAME];
         let running = status("Running", Some(certs));
         let empty = serve(serde_json::json!({}));
 
         assert_eq!(
-            classify(&status("Stopped", Some(certs)), &empty, 7764),
+            classify(&status("Stopped", Some(certs)), &empty, 7764, 443),
             Serving::NotRunning
         );
         assert_eq!(
-            classify(&status("Running", None), &empty, 7764),
+            classify(&status("Running", None), &empty, 7764, 443),
             Serving::HttpsDisabled,
             "CertDomains null is HTTPS off"
         );
-        assert_eq!(classify(&running, &empty, 7764), Serving::NotServing);
+        assert_eq!(classify(&running, &empty, 7764, 443), Serving::NotServing);
         assert_eq!(
-            classify(&running, &proxied("http://127.0.0.1:7764"), 7764),
+            classify(&running, &proxied("http://127.0.0.1:7764"), 7764, 443),
             Serving::Serving(format!("https://{NAME}"))
         );
         assert_eq!(
-            classify(&running, &proxied("http://127.0.0.1:3000"), 7764),
+            classify(&running, &proxied("http://127.0.0.1:3000"), 7764, 443),
             Serving::PortTaken("a proxy to http://127.0.0.1:3000".into())
         );
         let forwarded = serve(serde_json::json!({
             "TCP": { "443": { "TCPForward": "127.0.0.1:22" } },
         }));
         assert_eq!(
-            classify(&running, &forwarded, 7764),
+            classify(&running, &forwarded, 7764, 443),
             Serving::PortTaken("TCP forwarded to 127.0.0.1:22".into())
         );
     }

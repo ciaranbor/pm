@@ -28,10 +28,11 @@ pub struct Facts {
     pub dirs: Option<(Dirs, Dirs)>,
     pub devices: usize,
     pub port: u16,
+    pub https_port: u16,
 }
 
 impl Facts {
-    pub fn read(home: &Path, files: &ServeFiles, port: u16) -> Self {
+    pub fn read(home: &Path, files: &ServeFiles, port: u16, https_port: u16) -> Self {
         let running = state::held(files)
             .unwrap_or(false)
             .then(|| State::load(files))
@@ -47,17 +48,18 @@ impl Facts {
                 .map(|d| d.devices.len())
                 .unwrap_or(0),
             port,
+            https_port,
         }
     }
 
     /// Doctor's warnings for this pm, at `exe` and of `version`.
-    /// `tailscale` says what `tailscale serve` does for the port, asked only
-    /// while a device is paired.
+    /// `tailscale` says what `tailscale serve` does for the port and the
+    /// HTTPS port, asked only while a device is paired.
     pub fn warnings(
         &self,
         exe: &Path,
         version: &str,
-        tailscale: impl FnOnce(u16) -> Option<Serving>,
+        tailscale: impl FnOnce(u16, u16) -> Option<Serving>,
     ) -> Vec<String> {
         let mut warnings = Vec::new();
         let mut warn = |line: String| warnings.push(format!("serve — {line}"));
@@ -106,9 +108,9 @@ impl Facts {
                     devices(self.devices)
                 ));
             }
-            match tailscale(self.port) {
+            match tailscale(self.port, self.https_port) {
                 None | Some(Serving::NotInstalled | Serving::Serving(_)) => {}
-                Some(serving) => warn(serving.advice(self.port)),
+                Some(serving) => warn(serving.advice(self.port, self.https_port)),
             }
         }
         warnings
@@ -117,8 +119,14 @@ impl Facts {
 
 /// `pm serve status`: one line per aspect, then doctor's warnings but
 /// Tailscale's, which has a line of its own.
-pub fn status(home: &Path, files: &ServeFiles, port: u16, exe: &Path) -> Vec<String> {
-    let facts = Facts::read(home, files, port);
+pub fn status(
+    home: &Path,
+    files: &ServeFiles,
+    port: u16,
+    https_port: u16,
+    exe: &Path,
+) -> Vec<String> {
+    let facts = Facts::read(home, files, port, https_port);
     let mut lines = Vec::new();
     lines.push(match &facts.running {
         Some(s) => format!(
@@ -149,12 +157,12 @@ pub fn status(home: &Path, files: &ServeFiles, port: u16, exe: &Path) -> Vec<Str
     lines.push(format!("devices:   {}", devices(facts.devices)));
     lines.push(format!(
         "tailscale: {}",
-        crate::tailscale::check(port).advice(port)
+        crate::tailscale::check(port, https_port).advice(port, https_port)
     ));
     lines.push(format!("log:       {}", files.log().display()));
     lines.extend(
         facts
-            .warnings(exe, crate::version::VERSION, |_| None)
+            .warnings(exe, crate::version::VERSION, |_, _| None)
             .into_iter()
             .map(|w| format!("warning:   {}", w.trim_start_matches("serve — "))),
     );
@@ -170,6 +178,29 @@ mod tests {
     use super::*;
 
     #[test]
+    fn doctor_asks_tailscale_about_the_configured_https_port_while_a_device_is_paired() {
+        let facts = Facts {
+            running: None,
+            installed: None,
+            dirs: None,
+            devices: 1,
+            port: 7764,
+            https_port: 8443,
+        };
+        let found = facts.warnings(Path::new("/pm"), "1.0.0", |port, https_port| {
+            assert_eq!((port, https_port), (7764, 8443));
+            Some(Serving::PortTaken(
+                "a proxy to http://127.0.0.1:3000".into(),
+            ))
+        });
+        assert!(
+            found.iter().any(|w| w.contains("serves port 8443 here")
+                && w.contains("`pm serve install --https-port 8443`")),
+            "{found:?}"
+        );
+    }
+
+    #[test]
     fn doctor_warns_of_an_installed_server_not_running_or_running_another_pm_or_version() {
         let dir = tempfile::tempdir().unwrap();
         let home = dir.path().join("home");
@@ -178,12 +209,12 @@ mod tests {
         std::fs::create_dir_all(home.join("Library/LaunchAgents")).unwrap();
         let version = crate::version::VERSION;
         let warnings =
-            |facts: &Facts| facts.warnings(exe, version, |_| panic!("no device is paired"));
+            |facts: &Facts| facts.warnings(exe, version, |_, _| panic!("no device is paired"));
         // A probe of the lock takes it for a moment, and a process another
         // test forks then holds it until it execs: each probe that expects
         // the lock free gets files of its own, and taking it waits.
         let unprobed = ServeFiles::new(dir.path().join("unprobed"), dir.path().join("unprobed"));
-        assert!(warnings(&Facts::read(&home, &unprobed, 7764)).is_empty());
+        assert!(warnings(&Facts::read(&home, &unprobed, 7764, 443)).is_empty());
 
         let plist = format!(
             "<key>ProgramArguments</key><array><string>{}</string></array>",
@@ -196,7 +227,7 @@ mod tests {
         }
         .save(&config)
         .unwrap();
-        let found = warnings(&Facts::read(&home, &config, 7764));
+        let found = warnings(&Facts::read(&home, &config, 7764, 443));
         assert_eq!(found.len(), 1, "{found:?}");
         assert!(
             found[0].contains("isn't running"),
@@ -205,7 +236,7 @@ mod tests {
 
         let _running = state::wait(&config).unwrap();
         std::fs::write(plist_path(&home), plist.replace("/usr/local", "/opt/old")).unwrap();
-        let found = warnings(&Facts::read(&home, &config, 7764));
+        let found = warnings(&Facts::read(&home, &config, 7764, 443));
         assert_eq!(found.len(), 1, "{found:?}");
         assert!(found[0].contains("/opt/old/bin/pm"), "{found:?}");
 
@@ -215,7 +246,7 @@ mod tests {
              <string>/elsewhere</string></dict>",
         );
         std::fs::write(plist_path(&home), elsewhere).unwrap();
-        let found = warnings(&Facts::read(&home, &config, 7764));
+        let found = warnings(&Facts::read(&home, &config, 7764, 443));
         assert_eq!(found.len(), 1, "{found:?}");
         assert!(found[0].contains("/elsewhere/pm"), "{found:?}");
 
@@ -226,7 +257,7 @@ mod tests {
         }
         .save(&config)
         .unwrap();
-        let found = warnings(&Facts::read(&home, &config, 7764));
+        let found = warnings(&Facts::read(&home, &config, 7764, 443));
         assert_eq!(found.len(), 1, "{found:?}");
         assert!(found[0].contains("pm 0.0.1, not this pm"), "{found:?}");
     }
