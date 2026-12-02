@@ -6,7 +6,7 @@ use std::path::Path;
 use jiff::Timestamp;
 
 use crate::error::Result;
-use crate::harness::{Harness, claude_code, codex, opencode};
+use crate::harness::{Harness, antigravity, claude_code, codex, opencode};
 use crate::state::runtime::{self, Inbound, Waiting, WaitingClass, WaitingKind};
 
 impl Harness {
@@ -17,6 +17,7 @@ impl Harness {
             Harness::ClaudeCode => claude_code::WAKE,
             Harness::Codex => codex::WAKE,
             Harness::OpenCode => opencode::WAKE,
+            Harness::Antigravity => antigravity::WAKE,
         }
     }
 
@@ -25,6 +26,7 @@ impl Harness {
     pub fn needs_launch_prompt(self) -> bool {
         match self {
             Harness::Codex => codex::NEEDS_LAUNCH_PROMPT,
+            Harness::Antigravity => antigravity::NEEDS_LAUNCH_PROMPT,
             Harness::ClaudeCode | Harness::OpenCode => false,
         }
     }
@@ -70,6 +72,63 @@ impl Harness {
             Harness::ClaudeCode => claude_code::inbound::from_env(),
             Harness::Codex => codex::inbound(project_root, scope, agent, session_id),
             Harness::OpenCode => opencode::inbound(session_id),
+            // Recorded from a tool's environment instead
+            // ([`inbound_from_tool_env`](Self::inbound_from_tool_env)).
+            Harness::Antigravity => None,
+        }
+    }
+
+    /// The inbound channel the environment of a process the agent's own
+    /// tool runs names, read through `var`, for a harness that gives its
+    /// channel only there; `None` for the others, and outside such a
+    /// process.
+    pub fn inbound_from_tool_env(self, var: impl Fn(&str) -> Option<String>) -> Option<Inbound> {
+        match self {
+            Harness::Antigravity => antigravity::agentapi::from_tool_env(var),
+            Harness::ClaudeCode | Harness::Codex | Harness::OpenCode => None,
+        }
+    }
+
+    /// Whether pm's Stop hook, which the harness runs inside the turn,
+    /// starts the waiter as a process of its own and returns at once, once
+    /// the session has an inbound channel to post to; until then it blocks.
+    pub fn detaches_waiter(self) -> bool {
+        matches!(self, Harness::Antigravity)
+    }
+
+    /// What a Stop hook that blocks inside the turn prints to run another
+    /// turn with `reason`, for a harness that does not take the `block`
+    /// decision; `None` for one that does.
+    pub fn block_output(self, reason: &str) -> Option<String> {
+        match self {
+            Harness::Antigravity => Some(antigravity::continue_output(reason)),
+            Harness::ClaudeCode | Harness::Codex | Harness::OpenCode => None,
+        }
+    }
+
+    /// Whether this harness's screen shows its background work, which its
+    /// turn-end report can say runs after it ended (agy's subagents): the
+    /// waiter then reads it with [`background_on_screen`](Self::background_on_screen).
+    pub fn shows_background(self) -> bool {
+        matches!(self, Harness::Antigravity)
+    }
+
+    /// Whether background work still runs, or a turn it started, as
+    /// `screen` shows it, for a harness that [shows it](Self::shows_background).
+    pub fn background_on_screen(self, screen: &str) -> bool {
+        match self {
+            Harness::Antigravity => antigravity::input::subagents_or_turn_running(screen),
+            Harness::ClaudeCode | Harness::Codex | Harness::OpenCode => false,
+        }
+    }
+
+    /// Whether `screen` shows input the user typed queued behind a turn,
+    /// for a harness that holds typed input while a Stop hook blocks: the
+    /// hook then steps aside so it runs.
+    pub fn input_queued(self, screen: &str) -> bool {
+        match self {
+            Harness::Antigravity => antigravity::input::queued(screen),
+            Harness::ClaudeCode | Harness::Codex | Harness::OpenCode => false,
         }
     }
 
@@ -81,6 +140,7 @@ impl Harness {
             Harness::ClaudeCode => claude_code::inbound::post(inbound, text),
             Harness::Codex => codex::post(inbound, text),
             Harness::OpenCode => opencode::post(inbound, text),
+            Harness::Antigravity => antigravity::agentapi::post(inbound, text),
         }
     }
 
@@ -107,6 +167,8 @@ impl Harness {
                 worktrees,
                 claude_code::installed_version(probe).as_deref(),
             ),
+            Harness::Antigravity if cfg!(test) => Vec::new(),
+            Harness::Antigravity => antigravity::wake_problems(probe),
             Harness::Codex | Harness::OpenCode => Vec::new(),
         }
     }
@@ -116,7 +178,7 @@ impl Harness {
     pub fn prompt_said(self, prompt: &str) -> &str {
         match self {
             Harness::ClaudeCode => claude_code::rewake_reason(prompt).unwrap_or(prompt),
-            Harness::Codex | Harness::OpenCode => prompt,
+            Harness::Codex | Harness::OpenCode | Harness::Antigravity => prompt,
         }
     }
 
@@ -125,7 +187,7 @@ impl Harness {
     pub fn synthesized_prompt(self, prompt: &str) -> bool {
         match self {
             Harness::ClaudeCode => claude_code::chat::is_synthesized(prompt),
-            Harness::Codex | Harness::OpenCode => false,
+            Harness::Codex | Harness::OpenCode | Harness::Antigravity => false,
         }
     }
 
@@ -138,7 +200,7 @@ impl Harness {
         match self {
             Harness::ClaudeCode => claude_code::waiting::EVENTS,
             Harness::Codex => codex::waiting::EVENTS,
-            Harness::OpenCode => &[],
+            Harness::OpenCode | Harness::Antigravity => &[],
         }
     }
 
@@ -149,6 +211,7 @@ impl Harness {
             Harness::ClaudeCode => claude_code::waiting::event(payload),
             Harness::Codex => codex::waiting::event(payload),
             Harness::OpenCode => opencode::waiting::event(payload),
+            Harness::Antigravity => None,
         }
     }
 
@@ -158,7 +221,7 @@ impl Harness {
     pub fn denial(self, payload: &serde_json::Value) -> Option<runtime::Denial> {
         match self {
             Harness::ClaudeCode => claude_code::waiting::denial(payload),
-            Harness::Codex | Harness::OpenCode => None,
+            Harness::Codex | Harness::OpenCode | Harness::Antigravity => None,
         }
     }
 
@@ -170,7 +233,7 @@ impl Harness {
         match self {
             Harness::ClaudeCode => claude_code::transcript::turn_ended(transcript),
             Harness::Codex => codex::transcript::turn_ended(transcript),
-            Harness::OpenCode => None,
+            Harness::OpenCode | Harness::Antigravity => None,
         }
     }
 
@@ -180,7 +243,7 @@ impl Harness {
     pub fn dialog_closed(self, transcript: &Path, since: Timestamp) -> bool {
         match self {
             Harness::ClaudeCode => claude_code::transcript::dialog_closed(transcript, since),
-            Harness::Codex | Harness::OpenCode => false,
+            Harness::Codex | Harness::OpenCode | Harness::Antigravity => false,
         }
     }
 
@@ -192,7 +255,7 @@ impl Harness {
     pub fn unhooked_dialog_window(self) -> Option<std::time::Duration> {
         match self {
             Harness::ClaudeCode => Some(claude_code::screen::OPENS_WITHIN),
-            Harness::Codex | Harness::OpenCode => None,
+            Harness::Codex | Harness::OpenCode | Harness::Antigravity => None,
         }
     }
 
@@ -202,7 +265,7 @@ impl Harness {
     pub fn screen_dialog(self, screen: &str) -> Option<Waiting> {
         let shown = match self {
             Harness::ClaudeCode => claude_code::screen::dialog(screen)?,
-            Harness::Codex | Harness::OpenCode => return None,
+            Harness::Codex | Harness::OpenCode | Harness::Antigravity => return None,
         };
         Some(Waiting {
             between_turns: true,
@@ -214,7 +277,7 @@ impl Harness {
     /// waiter records it, opencode's plugin in a file of its own.
     pub fn loop_stopped(self, project_root: &Path, scope: &str, agent: &str) -> Option<String> {
         match self {
-            Harness::ClaudeCode | Harness::Codex => {
+            Harness::ClaudeCode | Harness::Codex | Harness::Antigravity => {
                 runtime::loop_tripped(project_root, scope, agent)
             }
             Harness::OpenCode => {
@@ -230,7 +293,7 @@ impl Harness {
     /// session cannot have failed to load.
     pub fn loop_loaded(self, project_root: &Path, scope: &str, agent: &str) -> Option<bool> {
         match self {
-            Harness::ClaudeCode | Harness::Codex => None,
+            Harness::ClaudeCode | Harness::Codex | Harness::Antigravity => None,
             Harness::OpenCode => Some(
                 opencode::loaded_file(project_root, scope, agent).is_ok_and(|file| file.exists()),
             ),
@@ -241,7 +304,7 @@ impl Harness {
     /// succeeded since. Only a harness whose loop pm emulates reports one.
     pub fn last_turn_error(self, project_root: &Path, scope: &str, agent: &str) -> Option<String> {
         match self {
-            Harness::ClaudeCode | Harness::Codex => None,
+            Harness::ClaudeCode | Harness::Codex | Harness::Antigravity => None,
             Harness::OpenCode => {
                 let file = opencode::turn_error_file(project_root, scope, agent).ok()?;
                 let error = std::fs::read_to_string(file).ok()?;

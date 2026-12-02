@@ -50,7 +50,7 @@ use crate::state::scope::TeamStatus;
 
 /// What became of a prompt.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Prompted {
+pub(crate) enum Prompted {
     /// The agent works on it.
     Taken,
     /// A continuation with nothing unread, blocked.
@@ -108,7 +108,12 @@ pub(crate) fn is_duplicate(
 /// Any prompt to `agent`: drop a continuation with nothing unread, else
 /// unblock its scope if the prompt is the user's, then clear its marker,
 /// end stamp and denial and claim its transcript's turn end.
-fn on_prompt(project_root: &Path, scope: &str, agent: &str, prompt: &str) -> Result<Prompted> {
+pub(crate) fn on_prompt(
+    project_root: &Path,
+    scope: &str,
+    agent: &str,
+    prompt: &str,
+) -> Result<Prompted> {
     let registry = AgentRegistry::load(&paths::agents_dir(project_root), scope)?;
     let harness = registry.get(agent).map(|e| e.harness);
     if is_duplicate(harness, project_root, scope, agent, prompt) {

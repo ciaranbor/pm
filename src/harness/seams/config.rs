@@ -11,7 +11,7 @@ impl Harness {
     /// `[agents.models]` row.
     pub fn requires_model(self) -> bool {
         match self {
-            Harness::ClaudeCode | Harness::Codex => false,
+            Harness::ClaudeCode | Harness::Codex | Harness::Antigravity => false,
             Harness::OpenCode => true,
         }
     }
@@ -21,7 +21,7 @@ impl Harness {
     /// cannot take instead of passing it through.
     pub fn row_issues(self, model: Option<&str>, permission_mode: Option<&str>) -> Vec<String> {
         match self {
-            Harness::ClaudeCode | Harness::Codex => Vec::new(),
+            Harness::ClaudeCode | Harness::Codex | Harness::Antigravity => Vec::new(),
             Harness::OpenCode => opencode::row_issues(model, permission_mode),
         }
     }
@@ -30,7 +30,7 @@ impl Harness {
     /// without refusing it.
     pub fn row_notes(self, config: &HarnessConfig, model: Option<&str>) -> Vec<String> {
         match self {
-            Harness::ClaudeCode | Harness::Codex => Vec::new(),
+            Harness::ClaudeCode | Harness::Codex | Harness::Antigravity => Vec::new(),
             Harness::OpenCode => opencode::row_notes(&config.opencode, model),
         }
     }
@@ -45,7 +45,7 @@ impl Harness {
         rows: &[String],
     ) -> Vec<ConfigIssue> {
         match self {
-            Harness::ClaudeCode | Harness::Codex => Vec::new(),
+            Harness::ClaudeCode | Harness::Codex | Harness::Antigravity => Vec::new(),
             Harness::OpenCode => opencode::config_issues(&config.opencode, worktree, rows),
         }
     }
@@ -55,7 +55,7 @@ impl Harness {
     /// them silently, so only `pm doctor` tells.
     pub fn retired_config_keys(self) -> &'static [(&'static str, &'static str)] {
         match self {
-            Harness::ClaudeCode | Harness::OpenCode => &[],
+            Harness::ClaudeCode | Harness::OpenCode | Harness::Antigravity => &[],
             Harness::Codex => codex::RETIRED_CONFIG_KEYS,
         }
     }
@@ -63,7 +63,7 @@ impl Harness {
     /// This harness's own `[harness.<name>]` section of `config`.
     pub fn config_section(self, config: &HarnessConfig) -> serde_json::Value {
         match self {
-            Harness::ClaudeCode => serde_json::Value::Null,
+            Harness::ClaudeCode | Harness::Antigravity => serde_json::Value::Null,
             Harness::Codex => serde_json::to_value(&config.codex).unwrap_or_default(),
             Harness::OpenCode => serde_json::to_value(&config.opencode).unwrap_or_default(),
         }

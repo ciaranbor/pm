@@ -15,7 +15,8 @@
 //! messages, then wakes it with the continuation (see
 //! [`crate::commands::hooks_stop`]).
 //!
-//! The SessionStart hook is `pm harness hooks session-start`, which captures
+//! The SessionStart hook is `pm harness hooks session-start`, installed
+//! under the harness's [start event](Harness::start_event), which captures
 //! the session ID from the harness's JSON input and writes it to the agent
 //! registry so dead agents can be resumed, and on codex also prints the
 //! agent's composed prompt as `additionalContext`. On a harness whose
@@ -114,20 +115,22 @@ const DIALOG_MARKERS: &[&str] = &[PM_DIALOG_MARKER];
 pub const PM_GUARD_MARKER: &str = "pm harness hooks guard";
 const GUARD_MARKERS: &[&str] = &[PM_GUARD_MARKER];
 
-/// The hook events every harness gets, with the command markers that
-/// identify pm's entry under each.
-pub(super) const LOOP_EVENTS: &[(&str, &[&str])] = &[
-    ("Stop", STOP_MARKERS),
-    ("SessionStart", SESSION_START_MARKERS),
-    (USER_PROMPT_EVENT, USER_PROMPT_MARKERS),
-];
+/// The hook events of the never-idle loop every harness gets, with the
+/// command markers that identify pm's entry under each. The start hook's
+/// event is the harness's own ([`Harness::start_event`]).
+pub(super) fn loop_events(harness: Harness) -> [(&'static str, &'static [&'static str]); 3] {
+    [
+        ("Stop", STOP_MARKERS),
+        (harness.start_event(), SESSION_START_MARKERS),
+        (USER_PROMPT_EVENT, USER_PROMPT_MARKERS),
+    ]
+}
 
 /// The hook events pm installs for `harness`, with the command markers
 /// that identify pm's entry under each.
 pub fn pm_events(harness: Harness) -> Vec<(&'static str, &'static [&'static str])> {
-    LOOP_EVENTS
-        .iter()
-        .copied()
+    loop_events(harness)
+        .into_iter()
         .chain(turn_waiter_events(harness))
         .chain(waiting_events(harness))
         .chain(session_end_events(harness))
@@ -277,7 +280,7 @@ pub(super) fn pm_entries(harness: Harness) -> Vec<(&'static str, &'static [&'sta
     let mut entries = vec![
         ("Stop", STOP_MARKERS, stop_hook_entry(harness)),
         (
-            "SessionStart",
+            harness.start_event(),
             SESSION_START_MARKERS,
             session_start_hook_entry(harness),
         ),

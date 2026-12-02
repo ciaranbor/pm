@@ -103,8 +103,9 @@ fn command_matches(hook: &Value, markers: &[&str]) -> bool {
         .is_some_and(|cmd| markers.iter().any(|m| cmd.contains(m)))
 }
 
-/// The parsed user-level hooks file of `harness`; `None` when it has none,
-/// or the file is missing or not JSON.
+/// The parsed user-level hooks file of `harness`, in its nested
+/// [view](Harness::hooks_view); `None` when it has none, or the file is
+/// missing or not JSON.
 pub fn user_hooks_root(harness: Harness, home: &Path) -> Result<Option<Value>> {
     let Some(path) = harness.user_settings_file(home) else {
         return Ok(None);
@@ -113,7 +114,9 @@ pub fn user_hooks_root(harness: Harness, home: &Path) -> Result<Option<Value>> {
         return Ok(None);
     }
     let content = std::fs::read_to_string(&path)?;
-    Ok(serde_json::from_str::<Value>(&content).ok())
+    Ok(serde_json::from_str::<Value>(&content)
+        .ok()
+        .map(|file| harness.hooks_view(file)))
 }
 
 /// Where each of `harness`'s pm hooks sits in `root`, as (event, entry,

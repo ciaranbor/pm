@@ -242,7 +242,7 @@ pub fn classify(
         return (Liveness::Dead, None);
     }
     let at = waiting(project_root, scope, name, harness);
-    let waiter = waiter_runs(project_root, scope, name, processes.unwrap_or_default());
+    let waiter = waiter_runs(agent, processes.unwrap_or_default());
     if waiter && at.as_ref().is_some_and(|w| harness.waiter_wakes(w.kind)) {
         return match runtime::waiter_background(project_root, scope, name) {
             Some(since) => {
@@ -300,8 +300,8 @@ fn never_armed(project_root: &Path, scope: &str, agent: &str, now: Timestamp) ->
 }
 
 /// Whether `agent`'s waiter is one of `processes`.
-fn waiter_runs(project_root: &Path, scope: &str, agent: &str, processes: &[Process]) -> bool {
-    runtime::read_waiter(project_root, scope, agent)
+fn waiter_runs(agent: AgentAt<'_>, processes: &[Process]) -> bool {
+    runtime::read_waiter(agent.project_root, agent.scope, agent.name)
         .is_some_and(|pid| processes.iter().any(|p| p.pid == pid))
 }
 

@@ -11,7 +11,7 @@ use crate::error::Result;
 use crate::harness::session_store::Location;
 use crate::harness::{
     AgentSession, Conversation, ExportJob, Harness, ImportOutcome, InUse, SessionStore,
-    claude_code, codex, opencode,
+    antigravity, claude_code, codex, opencode,
 };
 use crate::state::paths;
 use crate::state::project::HarnessConfig;
@@ -58,6 +58,11 @@ impl Harness {
                 })?,
                 codex::chat::parse,
             ),
+            Harness::Antigravity => jsonl(
+                Some(antigravity::transcript_path(agent.home, agent.session_id))
+                    .filter(|path| !agent.session_id.is_empty() && path.is_file())?,
+                antigravity::chat::parse,
+            ),
             Harness::OpenCode => {
                 let db = opencode::chat::db_path(&paths::dirs_under(agent.home).data_home);
                 if agent.session_id.is_empty() || !db.is_file() {
@@ -82,9 +87,15 @@ impl Harness {
     /// [`pre_launch`](Self::pre_launch).
     pub fn resume_needs_conversation(self) -> bool {
         match self {
-            Harness::ClaudeCode | Harness::Codex => true,
+            Harness::ClaudeCode | Harness::Codex | Harness::Antigravity => true,
             Harness::OpenCode => false,
         }
+    }
+
+    /// Whether pm can fork a session of this harness (`pm agent fork`):
+    /// agy forks only from inside its TUI.
+    pub fn forks(self) -> bool {
+        !matches!(self, Harness::Antigravity)
     }
 
     /// The harness's name in an export's file and root directory names.
@@ -93,6 +104,7 @@ impl Harness {
             Harness::ClaudeCode => claude_code::EXPORT_TAG,
             Harness::Codex => codex::EXPORT_TAG,
             Harness::OpenCode => opencode::EXPORT_TAG,
+            Harness::Antigravity => antigravity::EXPORT_TAG,
         }
     }
 
@@ -102,7 +114,7 @@ impl Harness {
     /// store pm reads as files.
     pub fn sessions_unreachable(self, config: &HarnessConfig) -> Option<String> {
         match self {
-            Harness::ClaudeCode | Harness::Codex => None,
+            Harness::ClaudeCode | Harness::Codex | Harness::Antigravity => None,
             Harness::OpenCode => opencode::sessions::unreachable(&config.opencode),
         }
     }
@@ -115,7 +127,7 @@ impl Harness {
                 &store.claude_base(),
                 dir,
             )),
-            Harness::Codex => Ok(false),
+            Harness::Codex | Harness::Antigravity => Ok(false),
             Harness::OpenCode => opencode::sessions::has_sessions(&store.config.opencode, dir),
         }
     }
@@ -135,6 +147,7 @@ impl Harness {
                 claude_code::sessions::migrate_sessions(&store.claude_base(), from, to, in_use)
             }
             Harness::Codex => Ok(vec![codex::sessions::MIGRATE_NOTE.to_string()]),
+            Harness::Antigravity => Ok(vec![antigravity::MIGRATE_NOTE.to_string()]),
             Harness::OpenCode => {
                 opencode::sessions::migrate(&store.config.opencode, from, to, in_use)
             }
@@ -175,6 +188,8 @@ impl Harness {
                 .iter()
                 .map(|job| opencode::sessions::export(&job.config.opencode, job.dir, &job.staging))
                 .collect(),
+            // A conversation keeps the directory it started in.
+            Harness::Antigravity => Ok(jobs.iter().map(|_| None).collect()),
         }
     }
 
@@ -194,6 +209,9 @@ impl Harness {
             }
             Harness::Codex => codex::sessions::import(&codex::home_dir(store.home), staging),
             Harness::OpenCode => opencode::sessions::import(&store.config.opencode, staging, to),
+            Harness::Antigravity => Ok(ImportOutcome::Skipped(
+                antigravity::MIGRATE_NOTE.to_string(),
+            )),
         }
     }
 }

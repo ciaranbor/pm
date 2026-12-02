@@ -86,23 +86,27 @@ pub(super) fn run(
     if std::env::var_os("PM_AGENT_NAME").is_none() {
         return 0;
     }
-    run_on(harness, &read_stdin(), sweeper, on_turn)
+    run_on(harness, Caller::current(), &read_stdin(), sweeper, on_turn)
 }
 
-/// [`run`] on the hook payload `payload`, already read.
+/// [`run`] on the hook payload `payload`, already read, for the harness
+/// `caller`.
 pub(super) fn run_on(
     harness: Harness,
+    caller: Caller,
     payload: &str,
     sweeper: Sweeper<'_>,
     on_turn: &mut dyn FnMut(AgentState, u32),
 ) -> i32 {
-    let caller = Caller::current();
     let Ok(agent) = std::env::var("PM_AGENT_NAME") else {
         return 0;
     };
     let Ok((project_root, scope)) = paths::agent_scope() else {
         return 0;
     };
+    let payload = &serde_json::from_str(payload)
+        .map(|raw| harness.hook_payload(raw).to_string())
+        .unwrap_or_default();
     let busy = parse_busy(payload);
     runtime::log_stop_hook(
         &project_root,
@@ -306,11 +310,6 @@ fn wait(
     // After `immediate`: a send this delivers arrives during the wait, so a
     // wake for it is never counted wasted.
     sweep(project_root, scope, agent, sweeper);
-    let marker = if busy {
-        WaitingKind::Background
-    } else {
-        WaitingKind::Idle
-    };
     let mut marked = None;
     if !immediate {
         let waiting = hooks_waiting::between_turns(project_root, scope, agent, harness, started);
@@ -361,6 +360,12 @@ fn wait(
     } else {
         "a message arrived: wakes the agent"
     });
+    // The screen may have turned the waiter's background marker idle.
+    let marker = if runtime::waiter_background(project_root, scope, agent).is_some() {
+        WaitingKind::Background
+    } else {
+        WaitingKind::Idle
+    };
     // The turn the wake starts ends what the waiter marked: its own marker,
     // or a dialog's it kept, which then stands for an agent mid-turn. A
     // dialog's detail its screen doesn't show is kept for the next waiter.
@@ -584,6 +589,32 @@ mod tests {
             turns,
             [AgentState::Idle, AgentState::Asking, AgentState::Idle]
         );
+    }
+
+    #[test]
+    fn a_wake_after_the_screen_ends_background_work_leaves_no_marker() {
+        let dir = tempdir().unwrap();
+        let root = dir.path();
+        let messages = paths::messages_dir(root);
+        let agy = AgentAt {
+            harness: Harness::Antigravity,
+            ..at(root)
+        };
+        let waited = wait(
+            agy,
+            true,
+            NO_SWEEP,
+            &mut |_, _| {},
+            || Some("> \n? for shortcuts   auto\n".into()),
+            |_| {
+                messages::send(&messages, "login", "implementer", "qa", "hi").unwrap();
+                false
+            },
+        )
+        .unwrap();
+
+        assert!(matches!(waited, Waited::Wake(_)));
+        assert_eq!(runtime::read_waiting(root, "login", "implementer"), None);
     }
 
     /// Runs a waiter that a message wakes once `open` has marked a dialog

@@ -94,6 +94,10 @@ pub struct PreLaunch {
     pub notes: Vec<String>,
     /// A settings file written for this spawn, which the command line names.
     pub settings_file: Option<PathBuf>,
+    /// A script holding the harness's command line, which the window runs
+    /// instead: a line longer than a terminal takes typed (macOS cuts one
+    /// at 1024 bytes) never reaches the shell whole.
+    pub launch_script: Option<PathBuf>,
 }
 
 /// A session id is bound to the harness that produced it. Returns the id

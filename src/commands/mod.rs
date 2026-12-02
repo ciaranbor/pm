@@ -86,6 +86,7 @@ pub mod tmux_lock;
 pub mod tmux_push;
 pub mod tmux_refresh;
 pub mod tmux_watch;
+pub mod tool_inbound;
 pub mod update;
 pub mod upgrade;
 pub mod upgrade_restart;

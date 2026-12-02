@@ -23,6 +23,7 @@ mod window;
 mod workflow;
 
 pub fn run(cli: Cli) -> pm::error::Result<()> {
+    commands::tool_inbound::record();
     let server = window::tmux_server_from_env();
     let server = server.as_deref();
     match cli.command {

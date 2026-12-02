@@ -668,7 +668,7 @@ mod tests {
         assert_eq!(
             lines[1],
             "reviewer: harness 'aider' is not supported yet; supported: claude-code, codex, \
-             opencode"
+             opencode, antigravity"
         );
     }
 

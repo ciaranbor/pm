@@ -1,5 +1,5 @@
-//! Real-harness tests: the built `pm` against the real `claude`, `codex`
-//! and `opencode` in a `scripts/sandbox up --real` (isolated `$HOME`,
+//! Real-harness tests: the built `pm` against the real `claude`, `codex`,
+//! `opencode` and `agy` in a `scripts/sandbox up --real` (isolated `$HOME`,
 //! private tmux server). They cover what only the harness itself can show —
 //! where it keeps sessions, what it records, what it asks — with as few
 //! model calls as possible: the opencode scenarios make none, the others
@@ -1328,4 +1328,98 @@ fn codex_mode_switches_between_plan_and_default_through_its_server() {
         .args(["agent", "stop", "plain"])
         .assert()
         .success();
+}
+
+/// Catches: an agy agent that never wakes for a message. Its first wait
+/// blocks inside the turn, since agy gives pm the channel to post to only
+/// in a tool's environment; once its `pm msg read` has recorded that
+/// channel, a later wake is posted through `agentapi` and the turn's Stop
+/// hook returns at once. A restart resumes the conversation, whose role pm
+/// injects again. A few turns on the cheapest model. agy signs in through
+/// the caller's login keychain, linked into the sandbox.
+#[test]
+#[ignore]
+fn antigravity_is_woken_by_a_block_then_by_posts() {
+    use pm::state::runtime::{self, WaitingKind};
+    require("agy");
+    let s = Smoke::real_with_keychain();
+    let proj = s.project_on("proj", "antigravity", Some("gemini-4-neon-low"));
+    let main = proj.join("main");
+    let messages = proj.join(".pm/messages");
+    let unread = || pm::messages::unread_count(&messages, "main", "plain");
+    let idle = || {
+        runtime::read_waiting(&proj, "main", "plain").is_some_and(|w| w.kind == WaitingKind::Idle)
+    };
+    let send = |text: &str| {
+        let out = s
+            .pm(&main)
+            .args(["msg", "send", "plain", text])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    };
+    let log = || {
+        std::fs::read_to_string(proj.join(".pm/runtime/main/plain/stop-hook.log"))
+            .unwrap_or_default()
+    };
+
+    let _ = s.pm(&main).args(["agent", "spawn", "plain"]).output();
+    wait_for("the agent to idle", TURN, &s, idle);
+    assert!(log().contains("no inbound channel yet"), "{}", log());
+
+    send("Reply with the word plum and nothing else.");
+    wait_for("the agent to read its message and idle", TURN, &s, || {
+        unread() == 0 && idle()
+    });
+    assert!(
+        runtime::read_inbound(&proj, "main", "plain").is_some(),
+        "its `pm msg read` recorded no channel"
+    );
+
+    // The waiter runs detached, outside the agent's pane.
+    let status = send("Reply with the word fig and nothing else.");
+    assert!(status.contains("is idle: pm wakes it"), "{status}");
+    wait_for("a posted wake to be read", TURN, &s, || {
+        unread() == 0 && idle()
+    });
+    assert!(log().contains("antigravity waiter"), "{}", log());
+
+    // agy ends the agent's turn while its subagent runs, and reports it
+    // running at the end of the turn that takes its result too: the agent
+    // reads idle once the subagent is gone from its footer.
+    send(
+        "Delegate this to a subagent with your subagent tool: it must run the shell command \
+         `sleep 15`, then reply with the word kiwi. Wait for it, then reply with what it said.",
+    );
+    wait_for("the agent and its subagent to finish", TURN, &s, || {
+        unread() == 0 && idle()
+    });
+
+    s.pm(&main)
+        .args(["agent", "restart", "--force", "plain"])
+        .assert()
+        .success()
+        .stdout(predicates::str::contains("resumed session"));
+    wait_for("the resumed agent to idle", TURN, &s, idle);
+    send("Reply with the word pear and nothing else.");
+    wait_for("the resumed agent to read", TURN, &s, || {
+        unread() == 0 && idle()
+    });
+    s.pm(&main)
+        .args(["agent", "fork", "plain", "twin"])
+        .assert()
+        .failure();
+}
+
+/// Catches: a feature's agy agent editing main's checkout, which pm's
+/// per-spawn `write_file` deny rule forbids. A turn or two on the cheapest
+/// model.
+#[test]
+#[ignore]
+fn antigravity_a_feature_agent_cannot_edit_main() {
+    require("agy");
+    let s = Smoke::real_with_keychain();
+    let proj = feature_agent(&s, "antigravity", Some("gemini-4-neon-low"), None);
+    edits_only_its_own_worktree(&s, &proj, true);
 }

@@ -7,8 +7,9 @@ What each agent harness needs to run under pm. The README's
 
 `pm init` and `pm update` install pm's hooks into the user-level hooks
 file of every supported harness (`~/.claude/settings.json` for Claude Code,
-`$CODEX_HOME/hooks.json` for codex; opencode gets a
-[plugin](#opencode) that does the same), once per machine:
+`$CODEX_HOME/hooks.json` for codex, `~/.gemini/config/hooks.json` for
+[Antigravity](#antigravity); opencode gets a [plugin](#opencode) that does
+the same), once per machine:
 
 - the **Stop hook**, pm's waiter: the harness runs it in the background
   once the turn has ended (Claude Code `asyncRewake`, codex `async`), and
@@ -24,8 +25,10 @@ file of every supported harness (`~/.claude/settings.json` for Claude Code,
   start one as a turn ends, so pm launches it with a short prompt it
   ignores. A resumed agent with no message waiting, on either, is told to
   carry on, so work a crash or reboot interrupted goes on.
-- a **UserPromptSubmit** hook, which sets a blocked feature back to `wip`
-  when you type into one of its agents; pm's own prompts don't count. It
+- a **UserPromptSubmit** hook (on [Antigravity](#antigravity), which has
+  none, pm's PreInvocation hook stands in), which sets a blocked feature
+  back to `wip` when you type into one of its agents; pm's own prompts
+  don't count. It
   also drops a wake that arrives once its messages are read — a duplicate
   — so no turn runs for it. On Claude Code a second, `asyncRewake`
   UserPromptSubmit entry (`pm harness hooks turn-waiter`) waits through the
@@ -252,3 +255,47 @@ bash`. What differs:
   one: pm limits an agent to the providers pm config defines and its own
   row's. `pm doctor` reports both; define the provider in pm config.
 - An `apiKey` replaces any `Authorization` header of the same provider.
+
+## Antigravity
+
+Set `[agents.harness] <def> = "antigravity"` and pm spawns that agent in
+Google's Antigravity CLI (`agy`, 1.5.21 or later; `pm harness probe
+--harness antigravity` checks). Sign in once by running `agy`. What differs
+from the others:
+
+- **Hooks** go into `~/.gemini/config/hooks.json` under a hook named `pm`;
+  your own named hooks there are left alone. agy runs hooks inside the
+  turn, and a running agent picks up a reinstall.
+- **Waking.** pm posts each wake-up to the session through agy's
+  `agentapi`, which only processes the agent's own tools can reach, so pm
+  learns where to post the first time the agent runs a `pm` command. Until
+  then — after a spawn, before its first `pm msg read` — the agent waits
+  inside its turn: what you type queues (`▸ … alt+m to send immediately`),
+  and pm steps aside so it runs. `agentapi` is undocumented and agy updates
+  itself; `pm doctor` says when it no longer offers `send-message`.
+- **Role and baseline** reach the agent as a system message pm's hook
+  injects before the first model call of each fresh or resumed
+  conversation. pm launches no `--agent`: agy gives a definition-launched
+  agent no tools unless its frontmatter lists them.
+- **Typing into an agent.** agy has no UserPromptSubmit, so pm's hook on
+  the first model call of a turn you typed does its work: the agent reads
+  busy again and a blocked feature goes back to `wip`. It cannot drop a
+  duplicate wake, which then runs a turn that finds nothing unread.
+- **Subagents** run pm's hooks with the agent's environment; pm ignores
+  their turns, so only the agent's own conversation is recorded, woken
+  and waited on. agy ends the agent's turn while a subagent still runs;
+  the agent reads `background` until the turn that takes its result ends,
+  and a message wakes it all the same. A conversation you start afresh in the agent's window
+  (agy's `/new`) is not recorded until the agent is restarted.
+- **Permissions.** Unset, agy's own default applies (auto mode, where your
+  account has it). An `[agents.permissions]` row is passed as `--mode`
+  (`auto`, `accept-edits`, `plan`), or `bypass` for
+  `--dangerously-skip-permissions`. An approval dialog is answered at the
+  terminal. pm trusts the agent's worktree for that session only, and keeps
+  an agent out of main's checkout with a `write_file` deny rule; neither is
+  written to your `settings.json`.
+- **Sessions.** A conversation keeps the directory it started in, so
+  `pm harness migrate`/`export` leave agy sessions where they are, and
+  `pm agent fork` refuses (agy forks only from inside its TUI).
+- If your agy `editorMode` is `vim`, pm's sessions start in INSERT mode with
+  `vimInsertFirst`, so remote input submits with Enter.

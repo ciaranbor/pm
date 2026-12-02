@@ -9,6 +9,7 @@
 //! Each seam is a method on [`Harness`] in a `seams/` file, grouped by
 //! concern and matching exhaustively.
 
+mod antigravity;
 mod claude_code;
 mod codex;
 mod hook_trust;
@@ -69,6 +70,7 @@ pub enum Harness {
     Codex,
     #[serde(rename = "opencode")]
     OpenCode,
+    Antigravity,
 }
 
 impl Harness {
@@ -78,11 +80,17 @@ impl Harness {
             Harness::ClaudeCode => "claude-code",
             Harness::Codex => "codex",
             Harness::OpenCode => "opencode",
+            Harness::Antigravity => "antigravity",
         }
     }
 
     /// Every harness pm can spawn, in the order shown in error messages.
-    pub const SUPPORTED: &[Harness] = &[Harness::ClaudeCode, Harness::Codex, Harness::OpenCode];
+    pub const SUPPORTED: &[Harness] = &[
+        Harness::ClaudeCode,
+        Harness::Codex,
+        Harness::OpenCode,
+        Harness::Antigravity,
+    ];
 }
 
 /// The longest pm waits on one call to a harness binary that answers from
@@ -151,7 +159,7 @@ mod tests {
         let err = "aider".parse::<Harness>().unwrap_err().to_string();
         assert_eq!(
             err,
-            "harness 'aider' is not supported yet; supported: claude-code, codex, opencode"
+            "harness 'aider' is not supported yet; supported: claude-code, codex, opencode, antigravity"
         );
         assert_eq!("codex".parse::<Harness>().unwrap(), Harness::Codex);
         assert_eq!(Harness::Codex.to_string(), "codex");

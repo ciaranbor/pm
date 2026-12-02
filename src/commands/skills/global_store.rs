@@ -371,7 +371,7 @@ mod tests {
             .iter()
             .filter_map(|l| l.strip_prefix("Would project"))
             .collect();
-        assert_eq!(would_project.len(), 2, "{dry:?}");
+        assert_eq!(would_project.len(), 3, "{dry:?}");
         assert!(!home.path().join(".agents").exists());
         assert!(!home.path().join(".claude").exists());
         assert!(!home.path().join(".config/opencode").exists());
@@ -412,14 +412,17 @@ mod tests {
         assert!(!h.join(".config/pm/workflows").exists());
         for harness in Harness::SUPPORTED {
             let dir = harness.global_config_dir(h).unwrap();
-            if harness.projects_definitions() {
-                assert!(dir.join("agents/reviewer.md").exists(), "{harness}");
-                assert_eq!(
-                    dir.join("skills/messaging/SKILL.md").exists(),
-                    harness.projected_dirs().contains(&"skills"),
-                    "{harness}"
-                );
-            } else {
+            assert_eq!(
+                dir.join("agents/reviewer.md").exists(),
+                harness.global_projected_dirs().contains(&"agents"),
+                "{harness}"
+            );
+            assert_eq!(
+                dir.join("skills/messaging/SKILL.md").exists(),
+                harness.global_projected_dirs().contains(&"skills"),
+                "{harness}"
+            );
+            if harness.global_projected_dirs().is_empty() {
                 // codex reads the canonical store itself; nothing lands here.
                 assert!(!dir.exists(), "{harness}");
             }

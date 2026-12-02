@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 
 use super::entries::{
-    LOOP_EVENTS, dialog_events, guard_events, pm_entries, session_end_events, waiting_events,
+    dialog_events, guard_events, loop_events, pm_entries, session_end_events, waiting_events,
 };
 use super::settings::pm_hook_position;
 use crate::harness::Harness;
@@ -43,7 +43,7 @@ pub fn stale_plugin_files(harness: Harness, home: &Path) -> Vec<PathBuf> {
 pub fn stale_loop_entries(harness: Harness, root: &Value) -> Vec<&'static str> {
     pm_entries(harness)
         .into_iter()
-        .filter(|(event, _, _)| LOOP_EVENTS.iter().any(|(e, _)| e == event))
+        .filter(|(event, _, _)| loop_events(harness).iter().any(|(e, _)| e == event))
         .filter(|(event, markers, entry)| {
             pm_hook_position(root, event, markers).is_none_or(|(i, j)| {
                 root.pointer(&format!("/hooks/{event}/{i}/hooks/{j}")) != Some(entry)
@@ -80,7 +80,7 @@ pub fn hooks_registered(harness: Harness, home: &Path, root: Option<&Value>) -> 
         return true;
     }
     root.is_some_and(|root| {
-        LOOP_EVENTS
+        loop_events(harness)
             .iter()
             .all(|(event, markers)| pm_hook_position(root, event, markers).is_some())
     })

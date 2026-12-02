@@ -3,21 +3,82 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::harness::{Harness, HookTrust, Probe, claude_code, codex, opencode};
+use crate::harness::{Harness, HookTrust, Probe, antigravity, claude_code, codex, opencode};
 use crate::state::project::HarnessConfig;
 
 impl Harness {
     /// The harness's user-level file that pm installs its hooks into, once
-    /// per machine (`~/.claude/settings.json`, `$CODEX_HOME/hooks.json`).
-    /// Both take the same nested `hooks` shape. `None` for a harness
-    /// whose loop is not a hooks entry; see
-    /// [`plugin_files`](Self::plugin_files).
+    /// per machine (`~/.claude/settings.json`, `$CODEX_HOME/hooks.json`,
+    /// `~/.gemini/config/hooks.json`), read and edited through its nested
+    /// `hooks` [view](Self::hooks_view). `None` for a harness whose loop is
+    /// not a hooks entry; see [`plugin_files`](Self::plugin_files).
     pub fn user_settings_file(self, home: &Path) -> Option<PathBuf> {
         let dir = self.global_config_dir(home)?;
         match self {
             Harness::ClaudeCode => Some(dir.join(claude_code::USER_SETTINGS_FILE)),
             Harness::Codex => Some(dir.join(codex::HOOKS_FILE)),
+            Harness::Antigravity => Some(dir.join(antigravity::HOOKS_FILE)),
             Harness::OpenCode => None,
+        }
+    }
+
+    /// The [user settings file](Self::user_settings_file)'s parsed content
+    /// in the nested `{"hooks": {event: [{"hooks": [...]}]}}` shape pm
+    /// reads and edits: the file itself, or for agy, whose file holds named
+    /// hooks, pm's own one.
+    pub fn hooks_view(self, file: serde_json::Value) -> serde_json::Value {
+        match self {
+            Harness::Antigravity => antigravity::hooks_file::view(&file),
+            Harness::ClaudeCode | Harness::Codex | Harness::OpenCode => file,
+        }
+    }
+
+    /// `file`, the user settings file's content, with `view`, its
+    /// [view](Self::hooks_view) as pm edited it, written back.
+    pub fn hooks_merge(
+        self,
+        file: serde_json::Value,
+        view: serde_json::Value,
+    ) -> serde_json::Value {
+        match self {
+            Harness::Antigravity => antigravity::hooks_file::merge(file, &view),
+            Harness::ClaudeCode | Harness::Codex | Harness::OpenCode => view,
+        }
+    }
+
+    /// The event pm's start hook (`pm harness hooks session-start`) runs on.
+    /// agy's SessionStart never fires on a resume, so its hook runs before
+    /// every model call and acts once per conversation.
+    pub fn start_event(self) -> &'static str {
+        match self {
+            Harness::Antigravity => antigravity::START_EVENT,
+            Harness::ClaudeCode | Harness::Codex | Harness::OpenCode => "SessionStart",
+        }
+    }
+
+    /// Whether pm's start hook fires again within a session, so it acts
+    /// only on a conversation it has not recorded since the launch.
+    pub fn start_hook_repeats(self) -> bool {
+        self.start_event() != "SessionStart"
+    }
+
+    /// The prompt the user typed, when `payload`, a [repeating](Self::start_hook_repeats)
+    /// start hook's with pm's keys, opens a turn they typed: what
+    /// UserPromptSubmit reports on a harness with that event, which agy
+    /// lacks. `None` for a turn pm opened, or not opening one.
+    pub fn typed_prompt(self, payload: &serde_json::Value) -> Option<String> {
+        match self {
+            Harness::Antigravity => antigravity::typed_prompt(payload),
+            Harness::ClaudeCode | Harness::Codex | Harness::OpenCode => None,
+        }
+    }
+
+    /// A hook payload with pm's own keys (`session_id`, `transcript_path`,
+    /// `hook_event_name`), which a harness may spell otherwise.
+    pub fn hook_payload(self, payload: serde_json::Value) -> serde_json::Value {
+        match self {
+            Harness::Antigravity => antigravity::hook_payload(payload),
+            Harness::ClaudeCode | Harness::Codex | Harness::OpenCode => payload,
         }
     }
 
@@ -27,7 +88,7 @@ impl Harness {
     /// harness whose never-idle loop is a plugin. Empty for the others.
     pub fn plugin_files(self, home: &Path) -> Vec<(PathBuf, &'static str)> {
         match self {
-            Harness::ClaudeCode | Harness::Codex => Vec::new(),
+            Harness::ClaudeCode | Harness::Codex | Harness::Antigravity => Vec::new(),
             Harness::OpenCode => opencode::plugin_files(home),
         }
     }
@@ -36,7 +97,7 @@ impl Harness {
     /// — its hook entries or plugin files — without a restart.
     pub fn hooks_reload_live(self) -> bool {
         match self {
-            Harness::ClaudeCode => true,
+            Harness::ClaudeCode | Harness::Antigravity => true,
             Harness::Codex | Harness::OpenCode => false,
         }
     }
@@ -47,7 +108,7 @@ impl Harness {
         hook_options(match self {
             Harness::ClaudeCode => claude_code::STOP_HOOK_OPTIONS,
             Harness::Codex => codex::STOP_HOOK_OPTIONS,
-            Harness::OpenCode => &[],
+            Harness::OpenCode | Harness::Antigravity => &[],
         })
     }
 
@@ -58,7 +119,7 @@ impl Harness {
     pub fn session_start_hook_options(self) -> Option<serde_json::Map<String, serde_json::Value>> {
         match self {
             Harness::ClaudeCode => Some(hook_options(claude_code::SESSION_START_HOOK_OPTIONS)),
-            Harness::Codex | Harness::OpenCode => None,
+            Harness::Codex | Harness::OpenCode | Harness::Antigravity => None,
         }
     }
 
@@ -69,7 +130,7 @@ impl Harness {
     pub fn turn_waiter_hook_options(self) -> Option<serde_json::Map<String, serde_json::Value>> {
         match self {
             Harness::ClaudeCode => Some(hook_options(claude_code::STOP_HOOK_OPTIONS)),
-            Harness::Codex | Harness::OpenCode => None,
+            Harness::Codex | Harness::OpenCode | Harness::Antigravity => None,
         }
     }
 
@@ -78,7 +139,7 @@ impl Harness {
     pub fn session_end_event(self) -> Option<&'static str> {
         match self {
             Harness::ClaudeCode => Some(claude_code::SESSION_END_EVENT),
-            Harness::Codex | Harness::OpenCode => None,
+            Harness::Codex | Harness::OpenCode | Harness::Antigravity => None,
         }
     }
 
@@ -88,7 +149,7 @@ impl Harness {
     pub fn session_exited(self, payload: &serde_json::Value) -> bool {
         match self {
             Harness::ClaudeCode => claude_code::session_exited(payload),
-            Harness::Codex | Harness::OpenCode => false,
+            Harness::Codex | Harness::OpenCode | Harness::Antigravity => false,
         }
     }
 
@@ -98,7 +159,7 @@ impl Harness {
     /// harness itself, which can tell a trust outdated by a changed hook.
     pub fn hook_trust(self, home: &Path, probe: Probe) -> HookTrust {
         match self {
-            Harness::ClaudeCode | Harness::OpenCode => HookTrust(None),
+            Harness::ClaudeCode | Harness::OpenCode | Harness::Antigravity => HookTrust(None),
             Harness::Codex => HookTrust(Some(codex::hook_trust::HookTrust::read(
                 &codex::home_dir(home),
                 probe == Probe::Fresh,
@@ -110,7 +171,7 @@ impl Harness {
     /// silently register nothing for.
     pub fn malformed_hook_events(self, hooks_root: &serde_json::Value) -> Vec<String> {
         match self {
-            Harness::ClaudeCode | Harness::OpenCode => Vec::new(),
+            Harness::ClaudeCode | Harness::OpenCode | Harness::Antigravity => Vec::new(),
             Harness::Codex => codex::flat_hook_events(hooks_root),
         }
     }
@@ -119,7 +180,7 @@ impl Harness {
     /// by whether `config` holds their consent to pm granting it.
     pub fn hook_trust_remedy(self, config: &HarnessConfig) -> String {
         match self {
-            Harness::ClaudeCode | Harness::OpenCode => String::new(),
+            Harness::ClaudeCode | Harness::OpenCode | Harness::Antigravity => String::new(),
             Harness::Codex => codex::hook_trust_remedy(self.may_trust_pm_hooks(config)),
         }
     }
@@ -129,7 +190,7 @@ impl Harness {
     /// hook trust.
     pub fn hook_trust_consent_key(self) -> Option<&'static str> {
         match self {
-            Harness::ClaudeCode | Harness::OpenCode => None,
+            Harness::ClaudeCode | Harness::OpenCode | Harness::Antigravity => None,
             Harness::Codex => Some(codex::TRUST_CONSENT_KEY),
         }
     }
@@ -138,7 +199,7 @@ impl Harness {
     /// in `config`; `None` while they have given none.
     pub fn hook_trust_consent(self, config: &HarnessConfig) -> Option<bool> {
         match self {
-            Harness::ClaudeCode | Harness::OpenCode => None,
+            Harness::ClaudeCode | Harness::OpenCode | Harness::Antigravity => None,
             Harness::Codex => config.codex.trust_pm_hooks,
         }
     }
@@ -164,7 +225,7 @@ impl Harness {
     ) -> crate::error::Result<Option<String>> {
         match self {
             _ if !self.may_trust_pm_hooks(config) => Ok(None),
-            Harness::ClaudeCode | Harness::OpenCode => Ok(None),
+            Harness::ClaudeCode | Harness::OpenCode | Harness::Antigravity => Ok(None),
             Harness::Codex => {
                 codex::hook_trust::trust_pm_hooks(&codex::home_dir(home), positions, recheck)
             }
@@ -177,7 +238,7 @@ impl Harness {
     pub fn guard_events(self) -> &'static [&'static str] {
         match self {
             Harness::Codex => codex::guard::EVENTS,
-            Harness::ClaudeCode | Harness::OpenCode => &[],
+            Harness::ClaudeCode | Harness::OpenCode | Harness::Antigravity => &[],
         }
     }
 
@@ -185,7 +246,7 @@ impl Harness {
     pub fn edit_targets(self, payload: &serde_json::Value) -> Vec<PathBuf> {
         match self {
             Harness::Codex => codex::guard::edit_targets(payload),
-            Harness::ClaudeCode | Harness::OpenCode => Vec::new(),
+            Harness::ClaudeCode | Harness::OpenCode | Harness::Antigravity => Vec::new(),
         }
     }
 
@@ -193,7 +254,7 @@ impl Harness {
     pub fn guard_deny_output(self, reason: &str) -> Option<String> {
         match self {
             Harness::Codex => Some(codex::guard::deny_output(reason)),
-            Harness::ClaudeCode | Harness::OpenCode => None,
+            Harness::ClaudeCode | Harness::OpenCode | Harness::Antigravity => None,
         }
     }
 
@@ -202,7 +263,7 @@ impl Harness {
     pub fn injects_prompt_at_session_start(self) -> bool {
         match self {
             Harness::ClaudeCode | Harness::OpenCode => false,
-            Harness::Codex => true,
+            Harness::Codex | Harness::Antigravity => true,
         }
     }
 
@@ -213,6 +274,7 @@ impl Harness {
         match self {
             Harness::ClaudeCode | Harness::OpenCode => None,
             Harness::Codex => Some(codex::session_start_output(context)),
+            Harness::Antigravity => Some(antigravity::session_start_output(context)),
         }
     }
 }

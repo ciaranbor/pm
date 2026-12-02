@@ -60,16 +60,23 @@ pub struct Smoke {
 impl Smoke {
     /// A sandbox with the harness shims.
     pub fn new() -> Self {
-        Self::up(false)
+        Self::up(&[])
     }
 
     /// A sandbox running the real harness binaries (`scripts/sandbox up
     /// --real`).
     pub fn real() -> Self {
-        Self::up(true)
+        Self::up(&["--real"])
     }
 
-    fn up(real: bool) -> Self {
+    /// [`real`](Self::real) with the caller's login keychain linked in
+    /// (`--keychain`), for a harness that signs in through it.
+    #[allow(dead_code)]
+    pub fn real_with_keychain() -> Self {
+        Self::up(&["--real", "--keychain"])
+    }
+
+    fn up(flags: &[&str]) -> Self {
         let guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
         if let Err(msg) = system_ptys::enforce_system_pty_cap() {
             panic!("{msg}");
@@ -80,9 +87,7 @@ impl Smoke {
         // A previous scenario's sandbox, or a dead run's under a reused pid.
         sandbox_ok(&name, &["down", "--force"]);
         let mut up = vec!["up", "--pm", env!("CARGO_BIN_EXE_pm"), "--shell", "/bin/sh"];
-        if real {
-            up.push("--real");
-        }
+        up.extend(flags);
         sandbox_ok(&name, &up);
         let home = PathBuf::from(sandbox_ok(&name, &["path"]));
         SANDBOX_HOME.set(home.clone()).ok();

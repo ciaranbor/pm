@@ -19,7 +19,7 @@ fn install_creates_user_file_on_fresh_machine() {
     assert!(!home.exists());
 
     let lines = install_in(&home, false).unwrap();
-    assert_eq!(lines.len(), 3, "{lines:?}");
+    assert_eq!(lines.len(), 4, "{lines:?}");
     assert!(lines[0].starts_with("Installed pm hooks in "), "{lines:?}");
     assert!(
         lines[1].ends_with(&codex_file(&home).display().to_string()),
