@@ -634,9 +634,11 @@ project's agent. A recipient gone by the due time leaves the send listed as
 failed until it is cancelled.
 
 Identity resolves as `PM_AGENT_NAME` (set at spawn) > `$USER` > `"user"`;
-there is no flag to act as another agent. An agent's scope resolves from the
-worktree it was spawned in (`PM_AGENT_WORKTREE`), not where its shell has
-`cd`'d, for `pm msg` and pm's hooks alike.
+there is no flag to act as another agent. An agent's project and scope
+resolve from the worktree it was spawned in (`PM_AGENT_WORKTREE`), not where
+its shell has `cd`'d, for every command that defaults them (`pm msg`,
+`pm workflow show`, `pm feat status`, …) and pm's hooks alike; `--project`
+and a named scope or feature still win.
 
 ### Information store and summaries
 

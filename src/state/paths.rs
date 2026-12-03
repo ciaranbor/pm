@@ -217,9 +217,10 @@ pub fn detect_feature_from_cwd(project_root: &Path, cwd: &Path) -> Option<String
 }
 
 /// The environment variable naming the worktree an agent was spawned in.
-/// Its hooks and `pm msg` calls resolve its scope from it rather than the
-/// current directory: a harness runs them wherever the agent's shell last
-/// `cd`'d to, which may be outside any worktree (an `--add-dir` root).
+/// The agent's commands and hooks resolve its project and scope from it
+/// rather than the current directory: a harness runs them wherever the
+/// agent's shell last `cd`'d to, which may be another worktree or outside
+/// any (an `--add-dir` root).
 pub const AGENT_WORKTREE_ENV: &str = "PM_AGENT_WORKTREE";
 
 /// The worktree of the agent this process runs for, from
@@ -238,19 +239,22 @@ pub fn agent_dir() -> Result<PathBuf> {
     }
 }
 
-/// The scope a command run from `cwd` acts on: the one `cwd` is in, else,
-/// from outside every worktree, that of `agent_worktree` — an agent whose
-/// shell left its worktree (main's works in `.pm/docs`). When neither is
-/// inside the project at all (one named by `--project`), the error is
-/// [`PmError::OutsideProject`].
+/// The scope a command acts on: that of `agent_worktree` when it is a
+/// worktree of `project_root`, so an agent whose shell left its worktree
+/// still acts on its own scope, else the one `cwd` (`None` when unreadable)
+/// is in. When neither is inside the project at all (one named by
+/// `--project`), the error is [`PmError::OutsideProject`].
 pub fn command_scope(
     project_root: &Path,
-    cwd: &Path,
+    cwd: Option<&Path>,
     agent_worktree: Option<&Path>,
 ) -> Result<String> {
-    let resolved = match (resolve_scope_from(project_root, cwd), agent_worktree) {
-        (Err(PmError::NotInWorktree), Some(dir)) => resolve_scope_from(project_root, dir),
-        (resolved, _) => resolved,
+    if let Some(Ok(scope)) = agent_worktree.map(|dir| resolve_scope_from(project_root, dir)) {
+        return Ok(scope);
+    }
+    let resolved = match cwd {
+        Some(cwd) => resolve_scope_from(project_root, cwd),
+        None => Err(PmError::NotInWorktree),
     };
     let root = project_root.canonicalize().ok();
     let inside = |dir: &Path| {
@@ -260,7 +264,9 @@ pub fn command_scope(
             .is_some_and(|(dir, root)| dir.starts_with(root))
     };
     match resolved {
-        Err(PmError::NotInWorktree) if !inside(cwd) && !agent_worktree.is_some_and(inside) => {
+        Err(PmError::NotInWorktree)
+            if !cwd.is_some_and(inside) && !agent_worktree.is_some_and(inside) =>
+        {
             Err(PmError::OutsideProject(project_name(project_root)))
         }
         resolved => resolved,
@@ -378,7 +384,7 @@ mod tests {
     }
 
     #[test]
-    fn a_command_acts_on_the_cwds_scope_and_on_the_agents_only_from_outside_any() {
+    fn a_command_acts_on_the_agents_scope_wherever_it_runs_else_the_cwds() {
         let dir = tempdir().unwrap();
         let root = dir.path();
         create_feature_state(root, "login");
@@ -389,10 +395,22 @@ mod tests {
             std::fs::create_dir_all(d).unwrap();
         }
 
-        assert_eq!(command_scope(root, &login, Some(&main)).unwrap(), "login");
-        assert_eq!(command_scope(root, &docs, Some(&main)).unwrap(), "main");
+        assert_eq!(
+            command_scope(root, Some(&login), Some(&main)).unwrap(),
+            "main"
+        );
+        assert_eq!(
+            command_scope(root, Some(&docs), Some(&main)).unwrap(),
+            "main"
+        );
+        assert_eq!(command_scope(root, None, Some(&login)).unwrap(), "login");
+        assert_eq!(command_scope(root, Some(&login), None).unwrap(), "login");
+        assert_eq!(
+            command_scope(root, Some(&login), Some(&docs)).unwrap(),
+            "login"
+        );
         assert!(matches!(
-            command_scope(root, &docs, None).unwrap_err(),
+            command_scope(root, Some(&docs), None).unwrap_err(),
             PmError::NotInWorktree
         ));
     }
@@ -410,17 +428,17 @@ mod tests {
         }
 
         assert_eq!(
-            command_scope(&root, &elsewhere, Some(&main)).unwrap(),
+            command_scope(&root, Some(&elsewhere), Some(&main)).unwrap(),
             "main"
         );
         for agent_worktree in [None, Some(elsewhere.as_path())] {
-            match command_scope(&root, &elsewhere, agent_worktree).unwrap_err() {
+            match command_scope(&root, Some(&elsewhere), agent_worktree).unwrap_err() {
                 PmError::OutsideProject(name) => assert_eq!(name, "proj"),
                 e => panic!("expected OutsideProject, got {e}"),
             }
         }
         assert!(matches!(
-            command_scope(&root, &root, None).unwrap_err(),
+            command_scope(&root, Some(&root), None).unwrap_err(),
             PmError::NotInWorktree
         ));
     }

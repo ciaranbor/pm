@@ -102,11 +102,11 @@ pub fn feat_adopt(params: &FeatAdoptParams<'_>) -> Result<String> {
         .map(super::feat_new::resolve_context)
         .transpose()?;
 
-    // Resolve base branch (detected from CWD, or the main branch). Even though
+    // Resolve base branch (detected from the agent's worktree or the CWD, or the main branch). Even though
     // feat_adopt takes an existing branch, recording a base tells feat_merge
     // what to merge into.
     let main_branch = ProjectEntry::load(params.projects_dir, project_name)?.main_branch;
-    let cwd = std::env::current_dir()?;
+    let cwd = paths::agent_dir()?;
     let resolved_base =
         super::feat_new::resolve_base(params.project_root, &main_branch, None, &cwd)?;
 

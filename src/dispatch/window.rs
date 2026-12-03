@@ -99,7 +99,8 @@ pub(super) fn pr_poll(project_root: &std::path::Path) {
 }
 
 /// Run `pm <args>` from `project_root` as an orphan in a session of its own
-/// ([`pm::orphan`]), outside any agent (no `PM_AGENT_NAME`), with no stdio;
+/// ([`pm::orphan`]), outside any agent (no `PM_AGENT_NAME` or
+/// `PM_AGENT_WORKTREE`, so `project_root` is the project it acts on), with no stdio;
 /// neither waited for nor failed on.
 fn spawn_detached(project_root: &std::path::Path, args: &[&str]) {
     let Ok(pm) = std::env::current_exe() else {
@@ -110,6 +111,7 @@ fn spawn_detached(project_root: &std::path::Path, args: &[&str]) {
             .args(args)
             .current_dir(project_root)
             .env_remove("PM_AGENT_NAME")
+            .env_remove(pm::state::paths::AGENT_WORKTREE_ENV)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null()),
