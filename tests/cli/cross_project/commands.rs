@@ -189,3 +189,42 @@ fn a_status_set_in_a_named_project_records_only_that_projects_agent() {
     let status = block_alpha_as(&alpha.join("main"));
     assert_eq!(status.agent(), Some("implementer"));
 }
+
+#[test]
+fn an_agent_acts_on_its_own_scope_wherever_its_shell_stands() {
+    let home = tempdir().unwrap();
+    let home = home.path();
+    let alpha = registered_project(home, "alpha");
+    let beta = registered_project(home, "beta");
+    let flow = alpha.join(".pm/workflows/flow");
+    std::fs::create_dir_all(&flow).unwrap();
+    std::fs::write(flow.join("config.toml"), "description = \"d\"\n").unwrap();
+    std::fs::write(flow.join("workflow.md"), "# login's flow\n").unwrap();
+    std::fs::write(
+        alpha.join(".pm/features/login.toml"),
+        "status = \"wip\"\nbranch = \"login\"\nworktree = \"login\"\nworkflow = \"flow\"\n\
+         created = \"2026-01-01T00:00:00Z\"\nlast_active = \"2026-01-01T00:00:00Z\"\n",
+    )
+    .unwrap();
+    std::fs::create_dir_all(alpha.join("login")).unwrap();
+    let outside = tempdir().unwrap();
+
+    for cwd in [alpha.join("main"), beta.join("main"), outside.path().into()] {
+        let agent = || {
+            let mut pm = Command::from_std(std_pm(home));
+            pm.current_dir(&cwd)
+                .env(pm::state::paths::AGENT_WORKTREE_ENV, alpha.join("login"));
+            pm
+        };
+        agent()
+            .args(["workflow", "show"])
+            .assert()
+            .success()
+            .stdout(predicate::str::starts_with("# login's flow\n"));
+        agent()
+            .args(["feat", "summary", "path"])
+            .assert()
+            .success()
+            .stdout(predicate::str::ends_with("login.md\n"));
+    }
+}

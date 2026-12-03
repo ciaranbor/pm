@@ -1,7 +1,6 @@
 //! The tmux side of a command: its server, its agent's window, and the
 //! background refresh of pm's tmux options.
 
-use std::os::unix::process::CommandExt;
 use std::process::Stdio;
 
 use pm::commands::attention::AgentState;
@@ -44,18 +43,19 @@ pub(super) fn finish_in_own_session(
 }
 
 /// Bring pm's tmux options up to date with a change this command made, in
-/// a background `pm tmux push` the command neither waits for nor fails on.
+/// a background `pm tmux push` the command neither waits for nor fails on,
+/// orphaned ([`pm::orphan`]) so a harness's exit can't end it mid-refresh.
 pub(super) fn push() {
     let Ok(pm) = std::env::current_exe() else {
         return;
     };
-    let _ = std::process::Command::new(pm)
-        .args(["tmux", "push"])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .process_group(0)
-        .spawn();
+    let _ = pm::orphan::spawn(
+        std::process::Command::new(pm)
+            .args(["tmux", "push"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null()),
+    );
 }
 
 /// Start `pm harness hooks restart-at-idle` for `agent` of `scope`, in a
@@ -99,7 +99,8 @@ pub(super) fn pr_poll(project_root: &std::path::Path) {
 }
 
 /// Run `pm <args>` from `project_root` as an orphan in a session of its own
-/// ([`pm::orphan`]), outside any agent (no `PM_AGENT_NAME`), with no stdio;
+/// ([`pm::orphan`]), outside any agent (no `PM_AGENT_NAME` or
+/// `PM_AGENT_WORKTREE`, so `project_root` is the project it acts on), with no stdio;
 /// neither waited for nor failed on.
 fn spawn_detached(project_root: &std::path::Path, args: &[&str]) {
     let Ok(pm) = std::env::current_exe() else {
@@ -110,6 +111,7 @@ fn spawn_detached(project_root: &std::path::Path, args: &[&str]) {
             .args(args)
             .current_dir(project_root)
             .env_remove("PM_AGENT_NAME")
+            .env_remove(pm::state::paths::AGENT_WORKTREE_ENV)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null()),

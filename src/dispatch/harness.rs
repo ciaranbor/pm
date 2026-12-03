@@ -9,8 +9,9 @@ use pm::harness::Harness;
 use pm::state::paths;
 use pm::state::project::GlobalConfig;
 
+use super::print_text;
 use super::scope::{
-    cwd_project_root, optional_project_root, resolve_feature_name, resolve_scope_with_flag,
+    caller_project_root, optional_project_root, resolve_feature_name, resolve_scope_with_flag,
 };
 use super::window::{
     agent_window, pr_poll, publish, push, restart_at_idle, running_agent, tmux_server_from_env,
@@ -21,17 +22,15 @@ pub(super) fn run(cmd: HarnessCommands) -> Result<()> {
     match cmd {
         HarnessCommands::Settings { harness, command } => {
             commands::harness_settings::settings_files(harness)?;
-            let project_root = cwd_project_root()?;
+            let project_root = caller_project_root()?;
             match command {
                 HarnessSettingsCommands::List { name } => {
                     let scope = resolve_scope_with_flag(&project_root, name)?;
-                    let lines = commands::harness_settings::list(&project_root, &scope, harness)?;
-                    if lines.is_empty() {
+                    let text = commands::harness_settings::list(&project_root, &scope, harness)?;
+                    if text.is_empty() {
                         println!("No settings files found for '{scope}'");
                     } else {
-                        for line in lines {
-                            println!("{line}");
-                        }
+                        print_text(&text);
                     }
                     Ok(())
                 }
@@ -50,13 +49,11 @@ pub(super) fn run(cmd: HarnessCommands) -> Result<()> {
                 }
                 HarnessSettingsCommands::Diff { name } => {
                     let name = resolve_feature_name(name, &project_root)?;
-                    let lines = commands::harness_settings::diff(&project_root, &name, harness)?;
-                    if lines.is_empty() {
+                    let text = commands::harness_settings::diff(&project_root, &name, harness)?;
+                    if text.is_empty() {
                         println!("No differences");
                     } else {
-                        for line in lines {
-                            println!("{line}");
-                        }
+                        print_text(&text);
                     }
                     Ok(())
                 }
@@ -132,7 +129,7 @@ pub(super) fn run(cmd: HarnessCommands) -> Result<()> {
                 &mut waiter_turns(),
             )),
             HarnessHooksCommands::PrPoll => {
-                let root = cwd_project_root()?;
+                let root = caller_project_root()?;
                 if let Some(_claim) = commands::pr_poll::claim_if_due(&root, jiff::Timestamp::now())
                 {
                     let _ = commands::pr_poll::run(&root, tmux_server_from_env().as_deref());
@@ -141,7 +138,7 @@ pub(super) fn run(cmd: HarnessCommands) -> Result<()> {
                 Ok(())
             }
             HarnessHooksCommands::RestartAtIdle { agent, scope } => {
-                let root = cwd_project_root()?;
+                let root = caller_project_root()?;
                 commands::restart_at_idle::run(
                     &root,
                     &scope,
@@ -244,7 +241,7 @@ pub(super) fn run(cmd: HarnessCommands) -> Result<()> {
             std::process::exit(code)
         }
         HarnessCommands::Pull { name, dry_run } => {
-            let project_root = cwd_project_root()?;
+            let project_root = caller_project_root()?;
             let name = resolve_feature_name(name, &project_root)?;
             let pulled = commands::seed::pull(&project_root, &name, dry_run)?;
             if pulled.written.is_empty() && pulled.removed.is_empty() {
@@ -294,7 +291,11 @@ pub(super) fn run(cmd: HarnessCommands) -> Result<()> {
             output,
             harness,
         } => {
-            let project_root = if all { None } else { Some(cwd_project_root()?) };
+            let project_root = if all {
+                None
+            } else {
+                Some(caller_project_root()?)
+            };
             let (_, messages) = commands::harness_export::export(&ExportParams {
                 harness,
                 project_root: project_root.as_deref(),

@@ -54,8 +54,8 @@ Once the team's review loop has approved the work:
 5. If the PR conflicts with its base, {merge}, resolve the conflicts,
    commit, `git push`, and wait for CI again.
 
-`pm feat status ready` refuses until the PR holds the branch's latest
-commit{ready_signoff} and all its checks pass. pm watches the open PR afterwards and
+`pm feat status ready` refuses until the PR is out of draft, holds the
+branch's latest commit{ready_signoff} and all its checks pass. pm watches the open PR afterwards and
 messages the summary owner when its checks fail or it conflicts; take the
 feature back to `pm feat status wip` while fixing it.
 "

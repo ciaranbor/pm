@@ -242,9 +242,9 @@ pub fn feat_new(params: &FeatNewParams<'_>) -> Result<String> {
     // Resolve context upfront (file contents or literal text)
     let resolved_context = params.context.map(resolve_context).transpose()?;
 
-    // Resolve base branch (explicit, or detected from CWD)
+    // Resolve base branch (explicit, or detected from the agent's worktree or the CWD)
     let main_branch = ProjectEntry::load(params.projects_dir, project_name)?.main_branch;
-    let cwd = std::env::current_dir()?;
+    let cwd = paths::agent_dir()?;
     let base = match params.fresh {
         Some(true) => Some(main_branch.as_str()),
         _ => params.base,

@@ -5,6 +5,9 @@
 //! version alone. Any other build appends what `git describe` says of the
 //! checkout as semver build metadata — `0.2.0+3.gabc1234.dirty` — so a
 //! build from source is never mistaken for the release it started from.
+//! In a git checkout a `git describe` that keeps failing fails the build:
+//! cargo caches a build script's output until a watched file changes, so a
+//! version silently missing its metadata would stick.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -22,48 +25,79 @@ fn main() {
         base
     } else {
         watch_git(&manifest);
-        match describe(&manifest) {
-            Some(build) => format!("{base}+{build}"),
-            None => base,
+        if manifest.join(".git").exists() {
+            match describe_retrying(&manifest) {
+                Ok(build) => format!("{base}+{build}"),
+                Err(e) => panic!("`git describe` failed in {}: {e}", manifest.display()),
+            }
+        } else {
+            describe(&manifest).map_or(base.clone(), |build| format!("{base}+{build}"))
         }
     };
     println!("cargo:rustc-env=PM_VERSION={version}");
 }
 
-fn git(dir: &Path, args: &[&str]) -> Option<String> {
+/// `git`'s trimmed stdout, or why it gave none. Optional locks are off so
+/// a build never holds the index lock a concurrent git command needs.
+fn run_git(dir: &Path, args: &[&str]) -> Result<String, String> {
     let out = Command::new("git")
         .arg("-C")
         .arg(dir)
         .args(args)
+        .env("GIT_OPTIONAL_LOCKS", "0")
         .output()
-        .ok()?;
-    out.status
-        .success()
-        .then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
-        .filter(|s| !s.is_empty())
+        .map_err(|e| e.to_string())?;
+    let stdout = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+    match (out.status.success(), stdout.is_empty(), stderr.is_empty()) {
+        (true, false, _) => Ok(stdout),
+        (_, _, false) => Err(stderr),
+        (true, true, true) => Err("printed nothing".to_string()),
+        (false, _, true) => Err(format!("exited with {}", out.status)),
+    }
+}
+
+fn git(dir: &Path, args: &[&str]) -> Option<String> {
+    run_git(dir, args).ok()
+}
+
+/// [`describe`], retried while git fails transiently (another git command
+/// holding a lock).
+fn describe_retrying(dir: &Path) -> Result<String, String> {
+    let mut attempt = 1;
+    loop {
+        match describe(dir) {
+            Err(_) if attempt < 5 => {
+                std::thread::sleep(std::time::Duration::from_millis(200 * attempt));
+                attempt += 1;
+            }
+            result => return result,
+        }
+    }
 }
 
 /// The build metadata for the checkout at `dir`: commits since the last
-/// `v*` tag, the commit, and whether the tree is dirty; `None` outside git.
-fn describe(dir: &Path) -> Option<String> {
-    let described = git(
+/// `v*` tag, the commit, and whether the tree is dirty. One `git describe`
+/// call, so a transient failure fails it whole rather than degrading it.
+fn describe(dir: &Path) -> Result<String, String> {
+    let described = run_git(
         dir,
-        &["describe", "--tags", "--long", "--dirty", "--match", "v*"],
-    );
-    let (described, tagged) = match described {
-        Some(d) => (d, true),
-        None => (git(dir, &["describe", "--always", "--dirty"])?, false),
-    };
+        &[
+            "describe", "--tags", "--long", "--dirty", "--always", "--match", "v*",
+        ],
+    )?;
     let (described, dirty) = match described.strip_suffix("-dirty") {
         Some(clean) => (clean.to_string(), true),
         None => (described, false),
     };
     let mut parts = Vec::new();
-    if tagged {
-        // `<tag>-<n>-g<sha>`; the tag itself may contain dashes.
+    if described.contains('-') {
+        // `<tag>-<n>-g<sha>`; the tag itself may contain dashes. With no
+        // tag, `--always` gives the bare abbreviated sha.
         let mut fields = described.rsplitn(3, '-');
-        let sha = fields.next()?;
-        let count = fields.next()?;
+        let malformed = || format!("unexpected `git describe` output: {described}");
+        let sha = fields.next().ok_or_else(malformed)?;
+        let count = fields.next().ok_or_else(malformed)?;
         parts.push(count.to_string());
         parts.push(sha.to_string());
     } else {
@@ -72,7 +106,7 @@ fn describe(dir: &Path) -> Option<String> {
     if dirty {
         parts.push("dirty".into());
     }
-    Some(parts.join("."))
+    Ok(parts.join("."))
 }
 
 /// Rerun when the checkout's commit or tags move. `HEAD` lives in the

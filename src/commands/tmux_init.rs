@@ -68,9 +68,16 @@ macro_rules! tree_format {
     };
 }
 
+/// A session's window count, `1 window` or `N windows`.
+macro_rules! window_count {
+    () => {
+        "#{session_windows} #{?#{==:#{session_windows},1},window,windows}"
+    };
+}
+
 /// tmux's session line, with a session's activity, attention and reason.
 pub const TREE_FORMAT: &str = tree_format!(concat!(
-    "#{session_windows} windows",
+    window_count!(),
     "#{?session_grouped, (group #{session_group}: #{session_group_list}),}",
     "#{?session_attached, (attached),}",
     "#{?@pm_activity_label, #{@pm_activity_label},}",
@@ -89,7 +96,7 @@ pub const PROJECTS_FORMAT: &str = tree_format!(concat!(
     "#{?@pm_activity_label, #{@pm_activity_label},}",
     "#{?@pm_reason,  #{@pm_reason},}",
     ",",
-    "#{session_windows} windows",
+    window_count!(),
     "}",
 ));
 
@@ -290,7 +297,7 @@ mod tests {
     }
 
     #[test]
-    fn a_main_sessions_projects_line_reads_summary_badge_activity_then_reason() {
+    fn session_lines_count_windows_and_a_main_sessions_projects_line_reads_its_summary_first() {
         let dir = tempdir().unwrap();
         let server = OwnServer::start("init-projects-format");
         let path = dir.path().to_str().unwrap();
@@ -318,7 +325,18 @@ mod tests {
             line(main).trim_end(),
             "2 features · #[fg=red]1 blocked#[default]  main #[fg=red]blocked#[default] quiet 3h  which DB?"
         );
-        assert_eq!(line("=app/login:").trim_end(), "1 windows");
+        assert_eq!(line("=app/login:").trim_end(), "1 window");
+        tmux(&server, &["new-window", "-d", "-t", "=app/login:"]);
+        assert_eq!(line("=app/login:").trim_end(), "2 windows");
+        let tree_line = TREE_FORMAT
+            .replacen("#{?pane_format,", "#{?@pm_none,", 1)
+            .replacen("#{?window_format,", "#{?@pm_none,", 1);
+        let tree = |target| tmux(&server, &["display", "-p", "-t", target, &tree_line]);
+        assert_eq!(
+            tree(main).trim_end(),
+            "1 window quiet 3h #[fg=red]blocked#[default]  which DB?"
+        );
+        assert_eq!(tree("=app/login:").trim_end(), "2 windows");
     }
 
     #[test]

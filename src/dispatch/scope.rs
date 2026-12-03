@@ -17,19 +17,18 @@ pub(super) fn current_feature(project_root: &Path) -> Option<String> {
         .filter(|s| s != scope::MAIN)
 }
 
-/// The scope this command acts on ([`paths::command_scope`]): feature name
-/// if in a feature worktree, "main" if in the main worktree, else the
-/// agent's, error otherwise.
+/// The scope this command acts on ([`paths::command_scope`]): the agent's
+/// own when an agent of `project_root` runs it, else the cwd's.
 pub(super) fn resolve_scope(project_root: &Path) -> Result<String> {
     paths::command_scope(
         project_root,
-        &std::env::current_dir()?,
+        std::env::current_dir().ok().as_deref(),
         paths::agent_worktree().as_deref(),
     )
 }
 
 /// Resolve scope with an optional override flag. If `scope_flag` is Some,
-/// validates it and returns it; otherwise auto-detects from CWD.
+/// validates it and returns it; otherwise [`resolve_scope`].
 pub(super) fn resolve_scope_with_flag(
     project_root: &Path,
     scope_flag: Option<String>,
@@ -43,17 +42,23 @@ pub(super) fn resolve_scope_with_flag(
     }
 }
 
-/// The root of the project named `project`, or else of the one the cwd is in.
+/// The root of the project named `project`, or else [`caller_project_root`].
 /// A named project that isn't on this machine is refused.
 pub(super) fn project_root(projects_dir: &Path, project: Option<&str>) -> Result<PathBuf> {
     match project {
         Some(name) => Ok(ProjectEntry::load_here(projects_dir, name)?.1),
-        None => cwd_project_root(),
+        None => caller_project_root(),
     }
 }
 
-/// The root of the project the cwd is in.
-pub(super) fn cwd_project_root() -> Result<PathBuf> {
+/// The root of the caller's project: the agent's when an agent runs it, so
+/// a shell that `cd`'d elsewhere still acts on its own project, else the
+/// cwd's.
+pub(super) fn caller_project_root() -> Result<PathBuf> {
+    if let Some(root) = paths::agent_worktree().and_then(|dir| paths::find_project_root(&dir).ok())
+    {
+        return Ok(root);
+    }
     paths::find_project_root(&std::env::current_dir()?)
 }
 
@@ -78,7 +83,7 @@ pub(super) fn optional_agent_scope() -> Result<Option<(PathBuf, String)>> {
 /// project — used by commands that also work outside one. Only that case is
 /// swallowed; a genuine I/O failure still propagates.
 pub(super) fn optional_project_root() -> Result<Option<PathBuf>> {
-    match cwd_project_root() {
+    match caller_project_root() {
         Ok(root) => Ok(Some(root)),
         Err(PmError::NotInProject) => Ok(None),
         Err(e) => Err(e),

@@ -25,8 +25,9 @@ fn resolve_pr_body(worktree_path: &Path, body: Option<&str>) -> Result<Option<St
 /// Create or link a GitHub PR for a feature.
 ///
 /// - Pushes the branch to origin
-/// - If a PR already exists for the branch, links it (stores PR number)
-///   and updates the body if `body` is provided
+/// - If a PR already exists for the branch, links it (stores PR number),
+///   updates the body if `body` is provided, and with `ready` takes it out
+///   of draft
 /// - Otherwise creates a new PR (draft by default, non-draft with `ready`)
 /// - Explicit `body` overrides the PR template
 /// - Falls back to `.github/pull_request_template.md` if present
@@ -56,6 +57,10 @@ pub fn feat_pr(
         if let Some(b) = body {
             gh::edit_pr(&worktree_path, &existing.number, None, Some(b))?;
             eprintln!("Updated PR #{} body", existing.number);
+        }
+        if ready && existing.is_draft {
+            gh::mark_pr_ready(&worktree_path, &existing.number)?;
+            eprintln!("Marked PR #{} ready for review", existing.number);
         }
         eprintln!("{}", existing.url);
         existing.number
@@ -94,8 +99,9 @@ mod tests {
         dir: &Path,
         feature_name: &str,
         server: &TestServer,
-    ) -> std::path::PathBuf {
-        let (project_path, _, _) = server.setup_project_with_feature_no_tmux(dir, feature_name);
+    ) -> (std::path::PathBuf, std::path::PathBuf) {
+        let (project_path, projects_dir, _) =
+            server.setup_project_with_feature_no_tmux(dir, feature_name);
 
         // Create a bare remote to push to
         let remote_path = dir.join("remote.git");
@@ -116,14 +122,14 @@ mod tests {
             .output()
             .unwrap();
 
-        project_path
+        (project_path, projects_dir)
     }
 
     #[test]
     fn push_branch_succeeds_with_remote() {
         let dir = tempdir().unwrap();
         let server = TestServer::new();
-        let project_path = setup_project_with_feature_and_remote(dir.path(), "login", &server);
+        let (project_path, _) = setup_project_with_feature_and_remote(dir.path(), "login", &server);
 
         TestServer::add_feature_commit(&project_path, "login");
 
@@ -147,7 +153,7 @@ mod tests {
         // git-push + state-persistence path that surrounds the gh call.
         let dir = tempdir().unwrap();
         let server = TestServer::new();
-        let project_path = setup_project_with_feature_and_remote(dir.path(), "login", &server);
+        let (project_path, _) = setup_project_with_feature_and_remote(dir.path(), "login", &server);
 
         TestServer::add_feature_commit(&project_path, "login");
 
@@ -169,6 +175,33 @@ mod tests {
     }
 
     #[test]
+    fn creating_ready_takes_an_existing_draft_out_of_draft() {
+        let dir = tempdir().unwrap();
+        let server = TestServer::new();
+        let (project_path, projects_dir) =
+            setup_project_with_feature_and_remote(dir.path(), "login", &server);
+        TestServer::add_feature_commit(&project_path, "login");
+
+        for (ready, draft, undrafted) in [
+            (true, true, true),
+            (false, true, false),
+            (true, false, false),
+        ] {
+            let gh = crate::gh::fake::install(move |args| {
+                Ok(match args {
+                    ["pr", "list", ..] => {
+                        format!(r#"[{{"number":42,"url":"https://x/42","isDraft":{draft}}}]"#)
+                    }
+                    _ => String::new(),
+                })
+            });
+            feat_pr(&project_path, &projects_dir, "login", ready, None).unwrap();
+            let readied = gh.calls().iter().any(|c| c == &["pr", "ready", "42"]);
+            assert_eq!(readied, undrafted, "ready {ready}, draft {draft}");
+        }
+    }
+
+    #[test]
     fn feat_pr_fails_for_nonexistent_feature() {
         let dir = tempdir().unwrap();
         let server = TestServer::new();
@@ -182,7 +215,7 @@ mod tests {
     fn template_is_detected_from_worktree() {
         let dir = tempdir().unwrap();
         let server = TestServer::new();
-        let project_path = setup_project_with_feature_and_remote(dir.path(), "login", &server);
+        let (project_path, _) = setup_project_with_feature_and_remote(dir.path(), "login", &server);
 
         let worktree = project_path.join("login");
 

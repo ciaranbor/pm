@@ -3,53 +3,49 @@
 
 use std::path::Path;
 
-use super::{BOLD, DIM, GREEN, RED, RESET, YELLOW, load_file_pairs, settings_files};
+use super::{load_file_pairs, settings_files};
 use crate::commands::feat_common::require_feature;
 use crate::error::Result;
 use crate::harness::Harness;
+use crate::term::{Line, Role, Text};
 
-/// Diff main's settings against a feature's settings.
-/// Returns a list of human-readable diff lines with ANSI colors. Empty vec means no differences.
-pub fn diff(project_root: &Path, feature_name: &str, harness: Harness) -> Result<Vec<String>> {
+/// Diff main's settings against a feature's settings. Empty means no
+/// differences.
+pub fn diff(project_root: &Path, feature_name: &str, harness: Harness) -> Result<Text> {
     let files = settings_files(harness)?;
     require_feature(project_root, feature_name)?;
 
-    let mut lines = Vec::new();
+    let mut text = Text::new();
     for pair in load_file_pairs(project_root, feature_name, files, harness)? {
         match (&pair.main, &pair.feature) {
             (None, None) => {}
             (Some(_), None) => {
-                lines.push(format!(
-                    "{BOLD}{}{RESET}\n  {RED}file only in main{RESET}",
-                    pair.filename
-                ));
+                text.push(Role::Header.span(pair.filename));
+                text.push(Role::Bad.span("  file only in main"));
             }
             (None, Some(_)) => {
-                lines.push(format!(
-                    "{BOLD}{}{RESET}\n  {GREEN}file only in feature{RESET}",
-                    pair.filename
-                ));
+                text.push(Role::Header.span(pair.filename));
+                text.push(Role::Good.span("  file only in feature"));
             }
             (Some(m), Some(f)) => {
                 if m != f {
-                    diff_json(&mut lines, pair.filename, m, f);
+                    diff_json(&mut text, pair.filename, m, f);
                 }
             }
         }
     }
 
-    Ok(lines)
+    Ok(text)
 }
 
 /// Produce a structured diff of two JSON strings, recursing into nested objects and arrays.
-fn diff_json(lines: &mut Vec<String>, filename: &str, main_str: &str, feature: &str) {
+fn diff_json(text: &mut Text, filename: &str, main_str: &str, feature: &str) {
     let main_val: std::result::Result<serde_json::Value, _> = serde_json::from_str(main_str);
     let feature_val: std::result::Result<serde_json::Value, _> = serde_json::from_str(feature);
 
     let (Ok(m), Ok(f)) = (main_val, feature_val) else {
-        lines.push(format!(
-            "{BOLD}{filename}{RESET}\n  {YELLOW}content differs (not valid JSON objects){RESET}"
-        ));
+        text.push(Role::Header.span(filename));
+        text.push(Role::Warn.span("  content differs (not valid JSON objects)"));
         return;
     };
 
@@ -57,14 +53,26 @@ fn diff_json(lines: &mut Vec<String>, filename: &str, main_str: &str, feature: &
     diff_values(&mut file_lines, &m, &f, "");
 
     if !file_lines.is_empty() {
-        lines.push(format!("{BOLD}{filename}{RESET}"));
-        lines.extend(file_lines);
+        text.push(Role::Header.span(filename));
+        text.extend(file_lines);
     }
+}
+
+fn removed(val: &str) -> Line {
+    Role::Bad.span(format!("    - {val}")).into()
+}
+
+fn added(val: &str) -> Line {
+    Role::Good.span(format!("    + {val}")).into()
+}
+
+fn key(path: &str) -> Line {
+    Role::Warn.span(format!("  {path}")).into()
 }
 
 /// Recursively diff two JSON values, building indented output lines.
 fn diff_values(
-    lines: &mut Vec<String>,
+    lines: &mut Vec<Line>,
     main_val: &serde_json::Value,
     feature_val: &serde_json::Value,
     path: &str,
@@ -75,39 +83,31 @@ fn diff_values(
         return;
     }
 
-    let indent = if path.is_empty() {
-        "  ".to_string()
-    } else {
-        format!("  {YELLOW}{path}{RESET}\n    ")
-    };
-
     match (main_val, feature_val) {
         (Value::Object(m_map), Value::Object(f_map)) => {
             let mut all_keys: Vec<&String> = m_map.keys().chain(f_map.keys()).collect();
             all_keys.sort();
             all_keys.dedup();
 
-            for key in all_keys {
+            for k in all_keys {
                 let child_path = if path.is_empty() {
-                    key.clone()
+                    k.clone()
                 } else {
-                    format!("{path}.{key}")
+                    format!("{path}.{k}")
                 };
-                match (m_map.get(key), f_map.get(key)) {
+                match (m_map.get(k), f_map.get(k)) {
                     (Some(mv), Some(fv)) => {
                         diff_values(lines, mv, fv, &child_path);
                     }
                     (Some(mv), None) => {
-                        let val = format_value(mv);
-                        lines.push(format!(
-                            "  {YELLOW}{child_path}{RESET}\n    {RED}- {val}{RESET}\n    {DIM}(only in main){RESET}"
-                        ));
+                        lines.push(key(&child_path));
+                        lines.push(removed(&format_value(mv)));
+                        lines.push(Role::Dim.span("    (only in main)").into());
                     }
                     (None, Some(fv)) => {
-                        let val = format_value(fv);
-                        lines.push(format!(
-                            "  {YELLOW}{child_path}{RESET}\n    {GREEN}+ {val}{RESET}\n    {DIM}(only in feature){RESET}"
-                        ));
+                        lines.push(key(&child_path));
+                        lines.push(added(&format_value(fv)));
+                        lines.push(Role::Dim.span("    (only in feature)").into());
                     }
                     (None, None) => unreachable!(),
                 }
@@ -118,22 +118,28 @@ fn diff_values(
             let only_feat: Vec<_> = f_arr.iter().filter(|v| !m_arr.contains(v)).collect();
 
             if !only_main.is_empty() || !only_feat.is_empty() {
-                let mut entry = format!("  {YELLOW}{path}{RESET}");
-                for v in &only_main {
-                    entry.push_str(&format!("\n    {RED}- {}{RESET}", format_value(v)));
-                }
-                for v in &only_feat {
-                    entry.push_str(&format!("\n    {GREEN}+ {}{RESET}", format_value(v)));
-                }
-                lines.push(entry);
+                lines.push(key(path));
+                lines.extend(only_main.iter().map(|v| removed(&format_value(v))));
+                lines.extend(only_feat.iter().map(|v| added(&format_value(v))));
             }
         }
         _ => {
-            lines.push(format!(
-                "{indent}{RED}- {}{RESET}\n    {GREEN}+ {}{RESET}",
-                format_value(main_val),
-                format_value(feature_val)
-            ));
+            let indent = if path.is_empty() {
+                ""
+            } else {
+                lines.push(key(path));
+                "  "
+            };
+            lines.push(
+                Role::Bad
+                    .span(format!("{indent}  - {}", format_value(main_val)))
+                    .into(),
+            );
+            lines.push(
+                Role::Good
+                    .span(format!("{indent}  + {}", format_value(feature_val)))
+                    .into(),
+            );
         }
     }
 }
@@ -152,16 +158,40 @@ mod tests {
     use crate::commands::harness_settings::test_support::*;
     use crate::error::PmError;
     use crate::state::paths;
+    use crate::term::{Output, strip_escapes};
     use crate::testing::TestServer;
     use tempfile::tempdir;
 
-    /// Join diff output into a single string for assertions (strips ANSI codes).
     fn diff_output(project: &Path, feature: &str) -> String {
-        let lines = diff(project, feature, CC).unwrap();
-        let joined = lines.join("\n");
-        // Strip ANSI escape sequences for easier assertions
-        let re = regex::Regex::new(r"\x1b\[[0-9;]*m").unwrap();
-        re.replace_all(&joined, "").to_string()
+        diff(project, feature, CC).unwrap().plain_lines().join("\n")
+    }
+
+    #[test]
+    fn a_diff_is_coloured_only_for_a_terminal() {
+        let dir = tempdir().unwrap();
+        let server = TestServer::new();
+        let (project, _, _) = server.setup_project_with_feature_no_tmux(dir.path(), "login");
+        write_json(
+            &paths::main_worktree(&project).join(".claude"),
+            "settings.json",
+            r#"{"key":"a"}"#,
+        );
+        write_json(
+            &project.join("login/.claude"),
+            "settings.json",
+            r#"{"key":"b"}"#,
+        );
+
+        let text = diff(&project, "login", CC).unwrap();
+        let plain = Output::Plain.render(&text);
+        let styled = Output::Styled {
+            color: true,
+            width: 80,
+        }
+        .render(&text);
+        assert!(!plain.contains('\x1b'), "{plain:?}");
+        assert!(styled.contains('\x1b'), "{styled:?}");
+        assert_eq!(strip_escapes(&styled), plain);
     }
 
     #[test]

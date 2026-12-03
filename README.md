@@ -380,9 +380,10 @@ allow is refused.
 makes every feature ship as a GitHub PR. `pm workflow show` tells the
 summary owner to commit, open a ready PR with `pm feat pr create`, and wait
 for CI. Agents commit and push only in such a project. `pm feat status
-ready` then refuses until the PR holds the branch's latest commit and none
-of its checks is failing or still running, naming the ones that are; a PR
-with no checks passes. A feature with no commits of its own and a clean
+ready` then refuses until the PR is out of draft, holds the branch's latest
+commit and none of its checks is failing or still running, naming the ones
+that are; a PR with no checks passes. `pm feat pr create --ready` takes an
+existing draft PR out of draft. A feature with no commits of its own and a clean
 worktree, and a `pm feat review` feature, are exempt.
 
 The shipping steps tell agents to follow the repo's contributing guide
@@ -634,9 +635,11 @@ project's agent. A recipient gone by the due time leaves the send listed as
 failed until it is cancelled.
 
 Identity resolves as `PM_AGENT_NAME` (set at spawn) > `$USER` > `"user"`;
-there is no flag to act as another agent. An agent's scope resolves from the
-worktree it was spawned in (`PM_AGENT_WORKTREE`), not where its shell has
-`cd`'d, for `pm msg` and pm's hooks alike.
+there is no flag to act as another agent. An agent's project and scope
+resolve from the worktree it was spawned in (`PM_AGENT_WORKTREE`), not where
+its shell has `cd`'d, for every command that defaults them (`pm msg`,
+`pm workflow show`, `pm feat status`, …) and pm's hooks alike; `--project`
+and a named scope or feature still win.
 
 ### Information store and summaries
 

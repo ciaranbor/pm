@@ -2,31 +2,32 @@
 
 use std::path::Path;
 
-use super::{BOLD, RESET, settings_dir, settings_files};
+use super::{settings_dir, settings_files};
 use crate::error::Result;
 use crate::harness::Harness;
+use crate::term::{Role, Text};
 
 /// The contents of the settings files in `scope`'s worktree.
-pub fn list(project_root: &Path, scope: &str, harness: Harness) -> Result<Vec<String>> {
+pub fn list(project_root: &Path, scope: &str, harness: Harness) -> Result<Text> {
     list_settings_dir(
         &settings_dir(project_root, scope, harness),
         settings_files(harness)?,
     )
 }
 
-fn list_settings_dir(dir: &Path, files: &[&str]) -> Result<Vec<String>> {
-    let mut lines = Vec::new();
+fn list_settings_dir(dir: &Path, files: &[&str]) -> Result<Text> {
+    let mut lines = Text::new();
 
     for &filename in files {
         let path = dir.join(filename);
         if path.exists() {
             let content = std::fs::read_to_string(&path)?;
             if !lines.is_empty() {
-                lines.push(String::new());
+                lines.push("");
             }
-            lines.push(format!("{BOLD}{filename}{RESET}"));
+            lines.push(Role::Header.span(filename));
             for line in content.lines() {
-                lines.push(line.to_string());
+                lines.push(line);
             }
         }
     }
@@ -39,8 +40,32 @@ mod tests {
     use super::*;
     use crate::commands::harness_settings::test_support::*;
     use crate::state::paths;
+    use crate::term::{Output, strip_escapes};
     use crate::testing::TestServer;
     use tempfile::tempdir;
+
+    #[test]
+    fn a_listing_is_styled_only_for_a_terminal() {
+        let dir = tempdir().unwrap();
+        let server = TestServer::new();
+        let (project, _, _) = server.setup_project_no_tmux(dir.path());
+        write_json(
+            &paths::main_worktree(&project).join(".claude"),
+            "settings.json",
+            r#"{"a":1}"#,
+        );
+
+        let text = list(&project, "main", CC).unwrap();
+        let plain = Output::Plain.render(&text);
+        let styled = Output::Styled {
+            color: true,
+            width: 80,
+        }
+        .render(&text);
+        assert!(!plain.contains('\x1b'), "{plain:?}");
+        assert!(styled.contains('\x1b'), "{styled:?}");
+        assert_eq!(strip_escapes(&styled), plain);
+    }
 
     #[test]
     fn list_shows_main_settings() {
@@ -56,7 +81,7 @@ mod tests {
         );
 
         let lines = list(&project, "main", CC).unwrap();
-        let output = strip_ansi(&lines.join("\n"));
+        let output = lines.plain_lines().join("\n");
         assert!(output.contains("settings.json"));
         assert!(output.contains("\"permissions\": true"));
     }
@@ -72,7 +97,7 @@ mod tests {
         write_json(&main_claude, "settings.local.json", r#"{"b":2}"#);
 
         let lines = list(&project, "main", CC).unwrap();
-        let output = strip_ansi(&lines.join("\n"));
+        let output = lines.plain_lines().join("\n");
         assert!(output.contains("settings.json"));
         assert!(!output.contains("settings.local.json"));
         assert!(!output.contains(r#""b":2"#));
@@ -105,7 +130,7 @@ mod tests {
         );
 
         let lines = list(&project, "login", CC).unwrap();
-        let output = strip_ansi(&lines.join("\n"));
+        let output = lines.plain_lines().join("\n");
         assert!(output.contains("settings.json"));
         assert!(output.contains("\"permissions\": true"));
     }
@@ -121,7 +146,7 @@ mod tests {
         write_json(&feat_claude, "settings.local.json", r#"{"b":2}"#);
 
         let lines = list(&project, "login", CC).unwrap();
-        let output = strip_ansi(&lines.join("\n"));
+        let output = lines.plain_lines().join("\n");
         assert!(output.contains("settings.json"));
         assert!(!output.contains("settings.local.json"));
         assert!(!output.contains(r#""b":2"#));
