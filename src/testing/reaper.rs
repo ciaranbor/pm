@@ -1,14 +1,14 @@
 //! Killing the test servers of test binaries that died without cleaning up.
 
-use super::owner_is_gone;
+use super::owner::spawner_is_gone;
 use super::tmux_server::kill_server_at;
 
-/// When the tmux server on `socket` started, in Unix seconds.
-fn server_start_secs(socket: &std::path::Path) -> Option<u64> {
+/// The pid of the tmux server on `socket`.
+fn server_pid(socket: &std::path::Path) -> Option<u32> {
     let out = std::process::Command::new("tmux")
         .arg("-S")
         .arg(socket)
-        .args(["display-message", "-p", "#{start_time}"])
+        .args(["display-message", "-p", "#{pid}"])
         .output()
         .ok()
         .filter(|o| o.status.success())?;
@@ -43,7 +43,7 @@ pub(super) fn reap_dead_test_servers(dir: &std::path::Path) {
             continue;
         }
         let socket = entry.path();
-        if owner_is_gone(pid, || server_start_secs(&socket)) && kill_server_at(&socket) {
+        if spawner_is_gone(pid, || server_pid(&socket)) && kill_server_at(&socket) {
             let _ = std::fs::remove_file(socket);
         }
     }
@@ -160,10 +160,9 @@ mod tests {
         // Name the server after a pid we spawn later, as a dead run's pid
         // might be taken by a process started after its server.
         let staging = PrivateServer::start(dir.path(), "staging");
-        // Past the margin a reuse must clear.
-        std::thread::sleep(std::time::Duration::from_secs(
-            crate::testing::REUSE_MARGIN_SECS + 1,
-        ));
+        // Linux dates process starts in 10 ms ticks, and a start in the
+        // server's own tick does not count as later.
+        std::thread::sleep(std::time::Duration::from_millis(50));
         let reuser = ChildGuard::sleep();
         let socket = dir.path().join(format!("pm-test-{}", reuser.0.id()));
         std::fs::rename(&staging.socket, &socket).unwrap();

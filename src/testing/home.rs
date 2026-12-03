@@ -2,7 +2,7 @@
 
 use std::sync::OnceLock;
 
-use super::owner_is_gone;
+use super::owner::owner_is_gone;
 
 static TEST_HOME: OnceLock<std::path::PathBuf> = OnceLock::new();
 
