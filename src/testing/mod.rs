@@ -43,6 +43,7 @@ mod fake_opencode_server;
 mod fake_socket;
 mod guardian;
 mod home;
+mod owner;
 mod projects;
 mod pty_budget;
 mod reaper;
@@ -136,67 +137,6 @@ pub fn claude_key(path: &std::path::Path) -> String {
         .chars()
         .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
         .collect()
-}
-
-/// Whether the test binary `pid` that made something at `made()` (in Unix
-/// seconds, when known) is gone: its pid is dead, or now names a process
-/// started well after it, so a reused pid does not keep a dead run's
-/// leftovers. `made` is read only for a live pid.
-fn owner_is_gone(pid: u32, made: impl FnOnce() -> Option<u64>) -> bool {
-    if !pid_is_alive(pid) {
-        return true;
-    }
-    matches!((made(), process_start_secs(pid)), (Some(made), Some(started)) if started > made + REUSE_MARGIN_SECS)
-}
-
-/// How much later than its leftovers a live pid's process must have started
-/// to count as a reuse. Start times are whole seconds, and on Linux one is
-/// derived from the wall clock, which may have stepped since; a margin
-/// keeps a live run's leftovers from being reaped.
-const REUSE_MARGIN_SECS: u64 = 3;
-
-/// When process `pid` started, in Unix seconds.
-#[cfg(target_os = "macos")]
-fn process_start_secs(pid: u32) -> Option<u64> {
-    // SAFETY: an all-zero `proc_bsdinfo` is valid, and the call writes at
-    // most `size` bytes into it.
-    let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
-    let size = std::mem::size_of::<libc::proc_bsdinfo>() as libc::c_int;
-    let read = unsafe {
-        libc::proc_pidinfo(
-            pid as libc::c_int,
-            libc::PROC_PIDTBSDINFO,
-            0,
-            (&raw mut info).cast(),
-            size,
-        )
-    };
-    (read == size).then_some(info.pbi_start_tvsec)
-}
-
-/// When process `pid` started, in Unix seconds: its start in clock ticks
-/// since boot (`stat`'s 22nd field, the 20th after the command) plus the
-/// boot time.
-#[cfg(not(target_os = "macos"))]
-fn process_start_secs(pid: u32) -> Option<u64> {
-    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
-    let ticks: u64 = stat
-        .rsplit_once(')')?
-        .1
-        .split_whitespace()
-        .nth(19)?
-        .parse()
-        .ok()?;
-    let boot: u64 = std::fs::read_to_string("/proc/stat")
-        .ok()?
-        .lines()
-        .find_map(|l| l.strip_prefix("btime "))?
-        .trim()
-        .parse()
-        .ok()?;
-    // SAFETY: sysconf has no preconditions.
-    let hz = u64::try_from(unsafe { libc::sysconf(libc::_SC_CLK_TCK) }).ok()?;
-    Some(boot + ticks / hz.max(1))
 }
 
 /// Check whether a pid refers to a live process. Uses `kill(pid, 0)` which
