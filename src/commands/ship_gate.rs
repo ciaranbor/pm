@@ -1,6 +1,6 @@
 //! The extra condition on `pm feat status ready` in a project that ships
 //! features as GitHub PRs (`[github] ship`): the feature's work is in its
-//! PR and the PR's checks pass. A feature with nothing to ship (no commits
+//! PR, which is out of draft, and the PR's checks pass. A feature with nothing to ship (no commits
 //! ahead of its base, clean worktree) and a `pm feat review` feature, whose
 //! PR is someone else's, pass unchecked.
 
@@ -75,6 +75,12 @@ pub fn check(project_root: &Path, name: &str, feature: &FeatureState) -> Result<
     let pr = gh::pr_checks(&worktree, &feature.pr)?;
     if pr.state == "CLOSED" {
         return refuse(format!("has PR #{}, which is closed", feature.pr));
+    }
+    if pr.is_draft {
+        return refuse(format!(
+            "has PR #{}, which is a draft; mark it ready with `pm feat pr ready`",
+            feature.pr
+        ));
     }
     let head = git::branch_commit(&worktree, &feature.branch)?;
     if head.as_deref() != Some(pr.head_oid.as_str()) {
@@ -263,6 +269,19 @@ mod tests {
             fake::install(move |_| Ok(pr_reply(&head, "").replace(r#""OPEN""#, r#""CLOSED""#)));
         let why = refusal(fx.check());
         assert!(why.contains("PR #7, which is closed"), "{why}");
+    }
+
+    #[test]
+    fn a_draft_pr_is_refused_with_how_to_undraft_it() {
+        let fx = Fixture::new(true);
+        let head = fx.commit();
+        fx.set_feature(|s| s.pr = "7".to_string());
+        let _gh = fake::install(move |_| {
+            Ok(pr_reply(&head, "").replace(r#""OPEN","#, r#""OPEN","isDraft":true,"#))
+        });
+        let why = refusal(fx.check());
+        assert!(why.contains("PR #7, which is a draft"), "{why}");
+        assert!(why.contains("`pm feat pr ready`"), "{why}");
     }
 
     #[test]

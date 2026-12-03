@@ -60,11 +60,12 @@ pub(super) fn name(check: &Value) -> String {
         .to_string()
 }
 
-/// A PR's state, head commit and checks.
+/// A PR's state, whether it is a draft, its head commit and checks.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PrChecks {
     /// "OPEN", "MERGED", or "CLOSED"
     pub state: String,
+    pub is_draft: bool,
     pub head_oid: String,
     pub checks: Vec<(String, Outcome)>,
 }
@@ -85,6 +86,8 @@ impl PrChecks {
 struct PrJson {
     state: String,
     #[serde(default)]
+    is_draft: bool,
+    #[serde(default)]
     head_ref_oid: String,
     #[serde(default)]
     status_check_rollup: Vec<Value>,
@@ -99,13 +102,14 @@ pub fn pr_checks(repo_dir: &Path, pr: &str) -> Result<PrChecks> {
             "view",
             pr,
             "--json",
-            "state,headRefOid,statusCheckRollup",
+            "state,isDraft,headRefOid,statusCheckRollup",
         ],
     )?;
     let parsed: PrJson =
         serde_json::from_str(&output).map_err(|e| PmError::Gh(format!("parse PR checks: {e}")))?;
     Ok(PrChecks {
         state: parsed.state.to_uppercase(),
+        is_draft: parsed.is_draft,
         head_oid: parsed.head_ref_oid,
         checks: parsed
             .status_check_rollup

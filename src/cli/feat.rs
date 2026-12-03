@@ -164,7 +164,8 @@ pub enum PrCommands {
     Create {
         /// Feature name (detected from CWD if omitted)
         name: Option<String>,
-        /// Create a non-draft (ready) PR instead of draft
+        /// Create a non-draft (ready) PR instead of draft; an existing
+        /// draft PR is marked ready
         #[arg(long)]
         ready: bool,
         /// PR body (literal text, path to a file, or `-` to read from stdin;
