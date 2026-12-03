@@ -43,7 +43,9 @@ use alert::{alert, announce};
 use attention::transition::{self, Judged};
 use values::latest_value;
 pub(crate) use values::window_values;
-use values::{feature_entry, features_alerted, global_values, main_values, session_values};
+use values::{
+    feature_entry, features_alerted, global_values, main_values, project_summary, session_values,
+};
 
 const PROJECT: &str = "@pm_project";
 const FEATURE: &str = "@pm_feature";
@@ -55,6 +57,7 @@ const LABEL: &str = "@pm_label";
 const ACTIVITY: &str = "@pm_activity";
 const ACTIVITY_LABEL: &str = "@pm_activity_label";
 const ALERTED: &str = "@pm_alerted";
+const PROJECT_SUMMARY: &str = "@pm_project_summary";
 const SESSION_OPTIONS: &[&str] = &[
     PROJECT,
     FEATURE,
@@ -66,6 +69,7 @@ const SESSION_OPTIONS: &[&str] = &[
     ACTIVITY,
     ACTIVITY_LABEL,
     ALERTED,
+    PROJECT_SUMMARY,
 ];
 
 const AGENT: &str = "@pm_agent";
@@ -228,7 +232,12 @@ fn commands(snapshot: &Snapshot, published: &Options, now: Timestamp) -> Vec<Com
         }
         needing.extend(verdict.judged.attention);
         let orchestrator = scope::orchestrator(Path::new(&project.root));
-        let values = main_values(&project.name, main, &orchestrator, &verdict.judged, now);
+        let mut values = main_values(&project.name, main, &orchestrator, &verdict.judged, now);
+        let features = snapshot
+            .features
+            .iter()
+            .filter(|f| f.project == project.name);
+        values.push((PROJECT_SUMMARY, Some(project_summary(features))));
         diff(&mut writes, Scope::Session(&main.session), held, &values);
         agent_windows(&mut writes, &mut windows, published, &main.agents);
     }

@@ -232,3 +232,51 @@ fn a_main_session_shows_work_once() {
         "the main agent's badge doesn't show how long"
     );
 }
+
+#[test]
+fn main_carries_its_projects_features_and_those_open_ones_needing_the_user() {
+    let mut snapshot = main_scope(Vec::new());
+    let feature = |name: &str, kind, open| {
+        let mut feature = feature_scope(Progress::Wip, false, Vec::new())
+            .features
+            .remove(0);
+        feature.name = name.into();
+        feature.attention.kind = kind;
+        feature.session_exists = open;
+        feature
+    };
+    let mut elsewhere = feature("api", AttentionKind::Blocked, true);
+    elsewhere.project = "web".into();
+    snapshot.features = vec![
+        feature("login", AttentionKind::Blocked, true),
+        feature("search", AttentionKind::Ready, true),
+        feature("billing", AttentionKind::Blocked, true),
+        feature("closed", AttentionKind::Ready, false),
+        feature("quiet", AttentionKind::None, true),
+        elsewhere,
+    ];
+    let published = Options {
+        sessions: vec![Holder::session("app/main", &[(PROJECT, "app")])],
+        ..Options::default()
+    };
+    let summary = |snapshot: &Snapshot| {
+        sets(
+            &commands(snapshot, &published, Timestamp::now()),
+            PROJECT_SUMMARY,
+        )
+        .into_iter()
+        .map(String::from)
+        .collect::<Vec<_>>()
+    };
+
+    assert_eq!(
+        summary(&snapshot),
+        [format!(
+            "5 features · {} · {}",
+            badge::attention_count(AttentionKind::Blocked, 2).unwrap(),
+            badge::attention_count(AttentionKind::Ready, 1).unwrap(),
+        )]
+    );
+    snapshot.features.clear();
+    assert_eq!(summary(&snapshot), ["no features"]);
+}

@@ -62,7 +62,7 @@ fn tmux_version_warning(version: &str) -> Option<String> {
         let (major, minor) = MIN_TMUX;
         format!(
             "tmux — {} is older than {major}.{minor}, the oldest pm supports: the plugin's \
-             status, alerts and attention key break; upgrade tmux",
+             status, alerts and attention and projects keys break; upgrade tmux",
             version.trim()
         )
     })

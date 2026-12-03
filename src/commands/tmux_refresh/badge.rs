@@ -57,6 +57,15 @@ pub(super) fn attention_count(kind: AttentionKind, count: usize) -> Option<Strin
     Some(styled(style, &format!("{glyph} {count} {kind}")))
 }
 
+/// [`attention_count`] for each kind among `kinds`, in kind order.
+pub(super) fn attention_counts(kinds: &mut [AttentionKind]) -> Vec<String> {
+    kinds.sort();
+    kinds
+        .chunk_by(|a, b| a == b)
+        .filter_map(|run| attention_count(run[0], run.len()))
+        .collect()
+}
+
 /// The busy glyph, for a scope that is working.
 pub(super) fn working() -> String {
     let (style, glyph) = agent_mark(AgentState::Busy);

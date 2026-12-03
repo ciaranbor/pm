@@ -37,7 +37,8 @@ fn main_agents_get_badges_and_main_carries_its_project_and_its_agents_badge() {
             "#[fg=colour245]\u{f252} idle#[default] #[fg=yellow]\u{f0e0} 1#[default]",
             "",
             "",
-            ""
+            "",
+            "1 feature"
         ],
         "main's own badge while not blocked"
     );
