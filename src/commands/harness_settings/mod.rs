@@ -70,14 +70,6 @@ fn load_file_pairs(
         .collect()
 }
 
-// ANSI color helpers
-const RED: &str = "\x1b[31m";
-const GREEN: &str = "\x1b[32m";
-const YELLOW: &str = "\x1b[33m";
-const BOLD: &str = "\x1b[1m";
-const DIM: &str = "\x1b[2m";
-const RESET: &str = "\x1b[0m";
-
 /// Helpers the submodules' tests share.
 #[cfg(test)]
 pub(crate) mod test_support {
@@ -89,11 +81,5 @@ pub(crate) mod test_support {
     pub fn write_json(dir: &Path, filename: &str, content: &str) {
         std::fs::create_dir_all(dir).unwrap();
         std::fs::write(dir.join(filename), content).unwrap();
-    }
-
-    /// Strip ANSI escape sequences for easier assertions.
-    pub fn strip_ansi(s: &str) -> String {
-        let re = regex::Regex::new(r"\x1b\[[0-9;]*m").unwrap();
-        re.replace_all(s, "").to_string()
     }
 }

@@ -9,6 +9,7 @@ use pm::harness::Harness;
 use pm::state::paths;
 use pm::state::project::GlobalConfig;
 
+use super::print_text;
 use super::scope::{
     caller_project_root, optional_project_root, resolve_feature_name, resolve_scope_with_flag,
 };
@@ -25,13 +26,11 @@ pub(super) fn run(cmd: HarnessCommands) -> Result<()> {
             match command {
                 HarnessSettingsCommands::List { name } => {
                     let scope = resolve_scope_with_flag(&project_root, name)?;
-                    let lines = commands::harness_settings::list(&project_root, &scope, harness)?;
-                    if lines.is_empty() {
+                    let text = commands::harness_settings::list(&project_root, &scope, harness)?;
+                    if text.is_empty() {
                         println!("No settings files found for '{scope}'");
                     } else {
-                        for line in lines {
-                            println!("{line}");
-                        }
+                        print_text(&text);
                     }
                     Ok(())
                 }
@@ -50,13 +49,11 @@ pub(super) fn run(cmd: HarnessCommands) -> Result<()> {
                 }
                 HarnessSettingsCommands::Diff { name } => {
                     let name = resolve_feature_name(name, &project_root)?;
-                    let lines = commands::harness_settings::diff(&project_root, &name, harness)?;
-                    if lines.is_empty() {
+                    let text = commands::harness_settings::diff(&project_root, &name, harness)?;
+                    if text.is_empty() {
                         println!("No differences");
                     } else {
-                        for line in lines {
-                            println!("{line}");
-                        }
+                        print_text(&text);
                     }
                     Ok(())
                 }
@@ -294,7 +291,11 @@ pub(super) fn run(cmd: HarnessCommands) -> Result<()> {
             output,
             harness,
         } => {
-            let project_root = if all { None } else { Some(caller_project_root()?) };
+            let project_root = if all {
+                None
+            } else {
+                Some(caller_project_root()?)
+            };
             let (_, messages) = commands::harness_export::export(&ExportParams {
                 harness,
                 project_root: project_root.as_deref(),
