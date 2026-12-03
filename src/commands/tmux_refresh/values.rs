@@ -163,6 +163,26 @@ pub(super) fn latest_value(agent: &AgentSnapshot) -> Option<String> {
     .filter(|t| !t.is_empty())
 }
 
+/// A project's line in the projects tree: how many features it has, then,
+/// as `@pm_summary` counts them, those whose open session needs the user.
+pub(super) fn project_summary<'a>(features: impl Iterator<Item = &'a FeatureSnapshot>) -> String {
+    let mut count = 0;
+    let mut needing = Vec::new();
+    for feature in features {
+        count += 1;
+        if feature.session_exists && feature.attention.kind != AttentionKind::None {
+            needing.push(feature.attention.kind);
+        }
+    }
+    let mut parts = vec![match count {
+        0 => "no features".to_string(),
+        1 => "1 feature".to_string(),
+        n => format!("{n} features"),
+    }];
+    parts.extend(badge::attention_counts(&mut needing));
+    parts.join(" · ")
+}
+
 /// The `(session, alerted kinds)` entries of the [`FEATURES_ALERTED`](super::FEATURES_ALERTED)
 /// record `global` holds, which keeps every feature's alerted kinds so a
 /// closed feature, which has no session to hold them, is judged against
@@ -185,11 +205,7 @@ pub(super) fn global_values(
     mut kinds: Vec<AttentionKind>,
     record: &[String],
 ) -> Vec<(&'static str, Option<String>)> {
-    kinds.sort();
-    let summary: Vec<String> = kinds
-        .chunk_by(|a, b| a == b)
-        .filter_map(|run| badge::attention_count(run[0], run.len()))
-        .collect();
+    let summary = badge::attention_counts(&mut kinds);
     let mut values = vec![
         (SUMMARY, Some(summary.join(" · ")).filter(|s| !s.is_empty())),
         (COUNT, Some(kinds.len().to_string())),

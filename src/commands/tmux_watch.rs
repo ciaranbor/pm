@@ -112,7 +112,9 @@ fn server_pm(tmux_server: Option<&str>) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::commands::tmux_init::{TREE_FORMAT, TREE_FORMAT_OPTION};
+    use crate::commands::tmux_init::{
+        PROJECTS_FORMAT, PROJECTS_FORMAT_OPTION, TREE_FORMAT, TREE_FORMAT_OPTION,
+    };
     use crate::commands::{feat_new, feat_status::feat_status, init};
     use crate::state::feature::Progress;
     use crate::state::paths;
@@ -249,6 +251,7 @@ mod tests {
             server.name(),
             &[
                 set(Scope::Global, TREE_FORMAT_OPTION, Some("stale")),
+                set(Scope::Global, PROJECTS_FORMAT_OPTION, Some("stale")),
                 set(Scope::Global, "window-status-format", Some("#I #W")),
                 set(Scope::Global, AUTO_REFRESH, Some("off")),
             ],
@@ -261,6 +264,10 @@ mod tests {
         assert_eq!(
             options::show(server.name(), TREE_FORMAT_OPTION).unwrap(),
             TREE_FORMAT
+        );
+        assert_eq!(
+            options::show(server.name(), PROJECTS_FORMAT_OPTION).unwrap(),
+            PROJECTS_FORMAT
         );
         assert_eq!(
             options::show(server.name(), "window-status-format").unwrap(),

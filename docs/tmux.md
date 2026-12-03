@@ -30,7 +30,13 @@ Set before `run-shell 'pm tmux init'`:
 | `@pm-status-right` | on | start `status-right` with `@pm_summary`, unless it already names it. `status-right-length` cuts the right end, so on a long line your theme's last items go first; raise the length or turn this off |
 | `@pm-status-format` | on | end `status-format[0]` with pm's announcement, centred between the window list and `status-right`, unless it already names `@pm_announcement`. With `status-justify centre` it sits beside the window list; with `status off` nothing shows it |
 | `@pm-bind-tree` | on | turn prefix `s` / `w` into pm's tree, sorted by name, when they run tmux's default `choose-tree` |
-| `@pm-attention-key` | `a` | the prefix key opening pm's tree with only the sessions needing attention, or a message when none does; `off` for none. A key your config binds is left alone; a key pm lets go of gets tmux's default binding back, if it has one |
+| `@pm-attention-key` | `a` | the prefix key opening pm's tree with only the sessions needing attention, or a message when none does; `off` for none. A key already bound, by your config or by tmux's defaults, is left alone and nothing is bound; a key pm lets go of gets tmux's default binding back, if it has one |
+| `@pm-projects-key` | `A` | the prefix key opening the projects tree: one line per project whose `main` session is open, reading `@pm_project_summary` then main's badge, activity and reason, or a message when none is open; Enter goes there as in pm's tree. `off`, a key already bound and a key let go of behave as for `@pm-attention-key` |
+
+The attention and projects keys filter the tree with `choose-tree -f`.
+tmux 3.7–3.7c apply the filter only to windows with one pane, so a session
+with a split window shows in both trees whatever it needs (a feature
+session in the projects tree reads `N windows`); tmux 3.8 fixed it.
 
 To place the summary or the announcements yourself, turn init's placement
 off (`@pm-status-right`, `@pm-status-format`) or name the option in your
@@ -97,6 +103,7 @@ command), and each name is set at one scope only:
 | | `@pm_activity` | the busy glyph while the scope is working, else the background glyph and how long its oldest background wait has run (`1d`), else how long it has been quiet (`2h`, styled); unset under 10 minutes quiet, and on `main` while its badge is its main agent's and shows it busy |
 | | `@pm_activity_label` | `@pm_activity` with words, as pm's tree shows it: `working` or `background 1d` after the glyph, or `quiet 2h`; unset when it is |
 | | `@pm_alerted` | pm's own bookkeeping: the kinds already alerted on |
+| main session | `@pm_project_summary` | the project's feature count (`3 features`, `no features`), then, as `@pm_summary` counts them, its open features needing attention (`3 features · <glyph> 1 blocked`) |
 | agent window | `@pm_agent` | the agent's name |
 | | `@pm_agent_state` | an [agent state](remote-api.md#agent-states-and-activity) |
 | | `@pm_unread` | unread message count |
@@ -109,7 +116,7 @@ command), and each name is set at one scope only:
 | | `@pm_announcement_id` | pm's own bookkeeping: which announcement is up, so an older one's expiry leaves a newer one |
 | | `@pm_count` | sessions with `@pm_attention` set, so it matches what `@pm-attention-key` opens; a feature whose session is closed is not counted (`pm status` lists it) |
 | | `@pm_features_alerted`, `@pm_features_alerted_1` to `_15` | pm's own bookkeeping: the kinds each feature has alerted on, kept for a closed feature |
-| | `@pm_tree_format` | pm's `choose-tree` line format, set by `pm tmux init` |
+| | `@pm_tree_format`, `@pm_projects_format` | pm's `choose-tree` line formats for its tree and the projects tree, set by `pm tmux init` |
 
 ## Another tmux server
 

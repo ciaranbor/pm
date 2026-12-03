@@ -55,6 +55,7 @@ fn options_are_published_and_cleared_once_their_value_goes_away() {
             "",
             "",
             "blocked",
+            "",
         ]
     );
     let idle_label = "#[fg=colour245]\u{f252} idle#[default]";
@@ -157,6 +158,7 @@ fn options_are_published_and_cleared_once_their_value_goes_away() {
             "",
             "",
             "",
+            "",
             ""
         ]
     );
@@ -223,7 +225,7 @@ fn a_feature_that_goes_takes_its_session_options_with_it() {
     assert!(!now.sessions.iter().any(|s| s.target == search));
     assert_eq!(
         values(&now.sessions, &login, SESSION_OPTIONS),
-        ["", "", "", "", "", "", "", "", "", ""]
+        ["", "", "", "", "", "", "", "", "", "", ""]
     );
     assert_eq!([now.global.get(COUNT), now.global.get(SUMMARY)], ["0", ""]);
 }

@@ -20,7 +20,8 @@ and the mental model.
 ## Requirements
 
 - tmux 3.6 or later (older releases, such as Ubuntu 24.04's 3.4, break the
-  plugin's status, alerts and attention key; `pm doctor` warns), with a
+  plugin's status, alerts and attention and projects keys; `pm doctor`
+  warns), with a
   [Nerd Font](https://www.nerdfonts.com) (v3) as your terminal font for the
   plugin's badges
 - git
@@ -53,8 +54,9 @@ Then add pm's tmux plugin, one line at the end of your tmux config:
 run-shell 'pm tmux init'
 ```
 
-It makes prefix `s` / `w` pm's tree, badges each agent's window, and puts
-what needs you on the status line. [docs/tmux.md](docs/tmux.md) has its
+It makes prefix `s` / `w` pm's tree, opens what needs you on prefix `a`
+and every project's `main` on prefix `A`, badges each agent's window, and
+puts what needs you on the status line. [docs/tmux.md](docs/tmux.md) has its
 options and what to do if tmux can't find `pm`.
 
 Then `pm onboard` starts the [supervisor](#supervisor), which walks you
@@ -153,7 +155,10 @@ sits at its prompt where no message will wake it. It surfaces all of it in tmux:
   in that agent's own window);
 - **pm's tree** (prefix `s` / `w`): each session's activity, attention and
   each agent's state, labelled. Enter on a session goes straight to the
-  pane of the agent it is waiting on;
+  pane of the agent it is waiting on. Prefix `a` lists only the sessions
+  needing attention; prefix `A` lists each project's `main`, with its
+  feature count and what needs you there, so a project with no features
+  open stays one key away;
 - each window's **badge**: the agent's state, and an envelope for unread
   messages.
 

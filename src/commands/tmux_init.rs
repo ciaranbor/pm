@@ -6,8 +6,9 @@
 //! adds to a format rather than replacing it, and changes a key the user
 //! didn't name only by adding pm's format and Enter action to a plain
 //! `choose-tree` on `s` or `w`, keeping its flags, note and repeat flag, and
-//! sorting it by name if it sets no order. The attention key, `a` unless
-//! named, is bound only while unbound or pm's (`attention_key`). It reads
+//! sorting it by name if it sets no order. The attention and projects
+//! keys, `a` and `A` unless named, are bound only while unbound or pm's
+//! (`tree_keys`). It reads
 //! the bindings as they stand when it runs, so it must run after the config
 //! binds them.
 //!
@@ -16,8 +17,8 @@
 //! `status-format[0]` (`status_line`) each go in once, and a badge an
 //! earlier pm placed elsewhere is moved; pm's tree binding is recognised
 //! and rebuilt from the flags under it (which also picks up a changed
-//! `@pm-bin`); pm's attention binding is recognised and unbound from a key
-//! `@pm-attention-key` no longer names; and a second watcher exits at once
+//! `@pm-bin`); pm's attention and projects bindings are recognised and
+//! unbound from a key their setting no longer names; and a second watcher exits at once
 //! ([`tmux_watch`](super::tmux_watch)).
 //!
 //! It runs as a `run-shell` job, often while the config is still loading
@@ -30,8 +31,8 @@ use crate::tmux::shell_quote;
 
 use super::tmux_watch::AUTO_REFRESH;
 
-mod attention_key;
 mod status_line;
+mod tree_keys;
 mod window_status;
 
 pub(super) const BIN: &str = "@pm-bin";
@@ -41,31 +42,56 @@ const STATUS_FORMAT: &str = "@pm-status-format";
 /// The settings [`format_commands`] reads.
 const FORMAT_SETTINGS: &[&str] = &[WINDOW_STATUS, STATUS_RIGHT, STATUS_FORMAT];
 const BIND_TREE: &str = "@pm-bind-tree";
-const ATTENTION_KEY: &str = "@pm-attention-key";
 
 pub const TREE_FORMAT_OPTION: &str = "@pm_tree_format";
 
-/// tmux's own tree format with pm's labelled badges added: a session's
-/// activity, attention and reason, a window's agent state and latest line.
-/// Pane titles, usually a path, and theme colours (tmux 3.8) are left out.
-pub const TREE_FORMAT: &str = concat!(
-    "#{?pane_format,",
-    "#{?pane_marked,#[reverse],}",
-    "#{pane_current_command}#{?pane_active,*,}#{?pane_marked,M,}",
-    ",",
-    "#{?window_format,",
-    "#{?window_marked_flag,#[reverse],}",
-    "#{window_name}#{window_flags}",
-    "#{?@pm_agent_label, #{@pm_agent_label},}",
-    "#{?@pm_agent_latest,  #{@pm_agent_latest},}",
-    ",",
+/// pm's tree format with `$session` as a session's line: the window and
+/// pane lines are tmux's own with pm's labelled badges added, a window's
+/// agent state and latest line. Pane titles, usually a path, and theme
+/// colours (tmux 3.8) are left out.
+macro_rules! tree_format {
+    ($session:expr) => {
+        concat!(
+            "#{?pane_format,",
+            "#{?pane_marked,#[reverse],}",
+            "#{pane_current_command}#{?pane_active,*,}#{?pane_marked,M,}",
+            ",",
+            "#{?window_format,",
+            "#{?window_marked_flag,#[reverse],}",
+            "#{window_name}#{window_flags}",
+            "#{?@pm_agent_label, #{@pm_agent_label},}",
+            "#{?@pm_agent_latest,  #{@pm_agent_latest},}",
+            ",",
+            $session,
+            "}}",
+        )
+    };
+}
+
+/// tmux's session line, with a session's activity, attention and reason.
+pub const TREE_FORMAT: &str = tree_format!(concat!(
     "#{session_windows} windows",
     "#{?session_grouped, (group #{session_group}: #{session_group_list}),}",
     "#{?session_attached, (attached),}",
     "#{?@pm_activity_label, #{@pm_activity_label},}",
     "#{?@pm_label, #{@pm_label}#{?@pm_reason,  #{@pm_reason},},}",
-    "}}",
-);
+));
+
+pub const PROJECTS_FORMAT_OPTION: &str = "@pm_projects_format";
+
+/// A main session's line as the project's summary, then main's badge,
+/// activity and reason; tmux's on any other session, which shows only when
+/// tmux 3.7 ignores the filter.
+pub const PROJECTS_FORMAT: &str = tree_format!(concat!(
+    "#{?@pm_project_summary,",
+    "#{@pm_project_summary}",
+    "#{?@pm_label,  main #{@pm_label},}",
+    "#{?@pm_activity_label, #{@pm_activity_label},}",
+    "#{?@pm_reason,  #{@pm_reason},}",
+    ",",
+    "#{session_windows} windows",
+    "}",
+));
 
 /// The keys whose `choose-tree` init gives pm's format and Enter action:
 /// tmux's session and window trees.
@@ -77,7 +103,8 @@ pub fn init(tmux_server: Option<&str>) -> Result<()> {
     let settings = options::read_global(
         tmux_server,
         &[
-            &[BIN, AUTO_REFRESH, BIND_TREE, ATTENTION_KEY],
+            &[BIN, AUTO_REFRESH, BIND_TREE][..],
+            &tree_keys::KEYS.map(|tree| tree.setting),
             FORMAT_SETTINGS,
         ]
         .concat(),
@@ -98,18 +125,13 @@ pub fn init(tmux_server: Option<&str>) -> Result<()> {
         }
     }
     let defaults = std::cell::OnceCell::new();
-    commands.extend(attention_key::commands(
-        settings.get(ATTENTION_KEY),
-        &table,
-        &tree_format(),
-        &template,
-        |key| {
-            defaults
-                .get_or_init(|| keys::default_prefix_table().unwrap_or_default())
-                .get(key)
-                .cloned()
-        },
-    ));
+    let setting = |name: &str| settings.get(name);
+    commands.extend(tree_keys::commands(setting, &table, &template, |key| {
+        defaults
+            .get_or_init(|| keys::default_prefix_table().unwrap_or_default())
+            .get(key)
+            .cloned()
+    }));
     if settings.get(AUTO_REFRESH) != "off" {
         commands.push(options::run_shell_background(&format!("{bin} tmux watch")));
     }
@@ -118,7 +140,8 @@ pub fn init(tmux_server: Option<&str>) -> Result<()> {
 
 /// Re-set the formats pm owns, so a running server picks up the ones this
 /// binary has without a config reload. Bindings are left to init: they
-/// read the tree format through `@pm_tree_format`. No server, no change.
+/// read the tree formats through `@pm_tree_format` and
+/// `@pm_projects_format`. No server, no change.
 pub(super) fn formats(tmux_server: Option<&str>) -> Result<()> {
     let Some(settings) = options::read_global(tmux_server, FORMAT_SETTINGS)? else {
         return Ok(());
@@ -130,15 +153,14 @@ pub(super) fn formats(tmux_server: Option<&str>) -> Result<()> {
 /// A format as init wants it, given whether pm's addition is on.
 type Placement = fn(&str, bool) -> String;
 
-/// pm's tree format, and the window-list badge, the summary and the
+/// pm's tree formats, and the window-list badge, the summary and the
 /// announcement each in or out per its setting in `settings`. A format
 /// already as wanted is not written, so a rerun redraws nothing.
 fn format_commands(tmux_server: Option<&str>, settings: &Holder) -> Result<Vec<Command>> {
-    let mut commands = vec![options::set(
-        Scope::Global,
-        TREE_FORMAT_OPTION,
-        Some(TREE_FORMAT),
-    )];
+    let mut commands = vec![
+        options::set(Scope::Global, TREE_FORMAT_OPTION, Some(TREE_FORMAT)),
+        options::set(Scope::Global, PROJECTS_FORMAT_OPTION, Some(PROJECTS_FORMAT)),
+    ];
     let placements: [(&str, &str, Placement); 4] = [
         (WINDOW_FORMATS[0], WINDOW_STATUS, window_status::wanted),
         (WINDOW_FORMATS[1], WINDOW_STATUS, window_status::wanted),
@@ -268,6 +290,38 @@ mod tests {
     }
 
     #[test]
+    fn a_main_sessions_projects_line_reads_summary_badge_activity_then_reason() {
+        let dir = tempdir().unwrap();
+        let server = OwnServer::start("init-projects-format");
+        let path = dir.path().to_str().unwrap();
+        for session in ["app/main", "app/login"] {
+            tmux(&server, &["new-session", "-d", "-s", session, "-c", path]);
+        }
+        let main = "=app/main:";
+        for (name, value) in [
+            (
+                "@pm_project_summary",
+                "2 features · #[fg=red]1 blocked#[default]",
+            ),
+            ("@pm_label", "#[fg=red]blocked#[default]"),
+            ("@pm_activity_label", "quiet 3h"),
+            ("@pm_reason", "which DB?"),
+        ] {
+            tmux(&server, &["set", "-t", main, name, value]);
+        }
+        // `display` runs in a pane's context: take the session branch by hand.
+        let session_line = PROJECTS_FORMAT
+            .replacen("#{?pane_format,", "#{?@pm_none,", 1)
+            .replacen("#{?window_format,", "#{?@pm_none,", 1);
+        let line = |target| tmux(&server, &["display", "-p", "-t", target, &session_line]);
+        assert_eq!(
+            line(main).trim_end(),
+            "2 features · #[fg=red]1 blocked#[default]  main #[fg=red]blocked#[default] quiet 3h  which DB?"
+        );
+        assert_eq!(line("=app/login:").trim_end(), "1 windows");
+    }
+
+    #[test]
     fn init_adds_to_the_users_config_once_however_often_it_runs() {
         let dir = tempdir().unwrap();
         let server = OwnServer::start("init");
@@ -310,6 +364,10 @@ mod tests {
         assert_eq!(
             options::show(server.name(), TREE_FORMAT_OPTION).unwrap(),
             TREE_FORMAT
+        );
+        assert_eq!(
+            options::show(server.name(), PROJECTS_FORMAT_OPTION).unwrap(),
+            PROJECTS_FORMAT
         );
         // What choosing a session in the tree runs, as tmux stored it, with
         // the item's target for `%%`.
