@@ -11,7 +11,8 @@ use pm::state::project::GlobalConfig;
 
 use super::print_text;
 use super::scope::{
-    caller_project_root, optional_project_root, resolve_feature_name, resolve_scope_with_flag,
+    caller_project_root, optional_project_root, project_root, resolve_feature_name,
+    resolve_scope_with_flag,
 };
 use super::window::{
     agent_window, pr_poll, publish, push, restart_at_idle, running_agent, tmux_server_from_env,
@@ -20,9 +21,13 @@ use crate::cli::*;
 
 pub(super) fn run(cmd: HarnessCommands) -> Result<()> {
     match cmd {
-        HarnessCommands::Settings { harness, command } => {
+        HarnessCommands::Settings {
+            harness,
+            project,
+            command,
+        } => {
             commands::harness_settings::settings_files(harness)?;
-            let project_root = caller_project_root()?;
+            let project_root = project_root(&paths::global_projects_dir()?, project.as_deref())?;
             match command {
                 HarnessSettingsCommands::List { name } => {
                     let scope = resolve_scope_with_flag(&project_root, name)?;
@@ -240,8 +245,13 @@ pub(super) fn run(cmd: HarnessCommands) -> Result<()> {
             })?;
             std::process::exit(code)
         }
-        HarnessCommands::Pull { name, dry_run } => {
-            let project_root = caller_project_root()?;
+        HarnessCommands::Pull {
+            name,
+            dry_run,
+            target,
+        } => {
+            let project_root =
+                project_root(&paths::global_projects_dir()?, target.project.as_deref())?;
             let name = resolve_feature_name(name, &project_root)?;
             let pulled = commands::seed::pull(&project_root, &name, dry_run)?;
             if pulled.written.is_empty() && pulled.removed.is_empty() {

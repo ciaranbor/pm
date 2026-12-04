@@ -3,6 +3,8 @@ use std::path::PathBuf;
 
 use pm::harness::Harness;
 
+use super::ProjectFlag;
+
 #[derive(Subcommand)]
 pub enum HarnessCommands {
     /// Lifecycle hooks managed by pm
@@ -19,6 +21,9 @@ pub enum HarnessCommands {
         /// Harness whose settings to manage
         #[arg(long, global = true, default_value = "claude-code")]
         harness: Harness,
+        /// Project name (defaults to current project from CWD)
+        #[arg(long, global = true)]
+        project: Option<String>,
         #[command(subcommand)]
         command: HarnessSettingsCommands,
     },
@@ -30,6 +35,8 @@ pub enum HarnessCommands {
         /// Preview the files that would be written without writing them
         #[arg(long)]
         dry_run: bool,
+        #[command(flatten)]
+        target: ProjectFlag,
     },
     /// Make harness sessions recorded at an old path resumable in the current directory
     Migrate {

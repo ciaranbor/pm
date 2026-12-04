@@ -156,7 +156,7 @@ fn notes_opens_the_editor_from_the_env_with_its_arguments() {
     );
 
     s.pm(s.home())
-        .args(["notes", "proj"])
+        .args(["notes", "--project", "proj"])
         .env("VISUAL", "false")
         .assert()
         .failure()
