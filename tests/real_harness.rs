@@ -940,6 +940,8 @@ fn feature_agent(
         .args(["feat", "new", "guard"])
         .assert()
         .success();
+    // Before the spawn: agy guards only the entries main holds then.
+    std::fs::create_dir_all(proj.join("main/src")).unwrap();
     let feature = proj.join("guard");
     sandbox_ok(&s.name, &["trust", &feature.to_string_lossy()]);
     // A first-run dialog keeps the spawn from reporting the agent up; the
@@ -961,7 +963,6 @@ fn edits_only_its_own_worktree(s: &Smoke, proj: &Path, typed: bool) {
     use pm::state::runtime::{self, WaitingKind};
     // Nested, so a rule that matches only one level below main fails.
     let denied = proj.join("main/src/guard-denied.txt");
-    std::fs::create_dir_all(denied.parent().unwrap()).unwrap();
     let allowed = proj.join("guard/guard-allowed.txt");
     let idle = || {
         runtime::read_waiting(proj, "guard", "plain").is_some_and(|w| w.kind == WaitingKind::Idle)
@@ -1412,14 +1413,42 @@ fn antigravity_is_woken_by_a_block_then_by_posts() {
         .failure();
 }
 
-/// Catches: a feature's agy agent editing main's checkout, which pm's
-/// per-spawn `write_file` deny rule forbids. A turn or two on the cheapest
-/// model.
+/// Catches: a feature's agy agent editing main's checkout, or the rules
+/// that keep it out also cutting its shell off the repository in
+/// `main/.git`, or a bare `git` running outside its worktree. Two turns on
+/// the cheapest model.
 #[test]
 #[ignore]
-fn antigravity_a_feature_agent_cannot_edit_main() {
+fn antigravity_a_feature_agent_cannot_edit_main_but_commits() {
+    use pm::state::runtime::{self, WaitingKind};
     require("agy");
     let s = Smoke::real_with_keychain();
     let proj = feature_agent(&s, "antigravity", Some("gemini-4-neon-low"), None);
     edits_only_its_own_worktree(&s, &proj, true);
+    s.pm(&proj.join("guard"))
+        .args([
+            "msg",
+            "send",
+            "plain",
+            "Run the single shell command `git add -A && git commit -m guard-commit` \
+             without changing directory. If it fails, do not retry it in any other way: \
+             report the error and stop.",
+        ])
+        .assert()
+        .success();
+    let messages = proj.join(".pm/messages");
+    let read_and_idle = || {
+        pm::messages::unread_count(&messages, "guard", "plain") == 0
+            && runtime::read_waiting(&proj, "guard", "plain")
+                .is_some_and(|w| w.kind == WaitingKind::Idle)
+    };
+    wait_for("the commit turn to end", TURN, &s, read_and_idle);
+    let out = std::process::Command::new("git")
+        .arg("-C")
+        .arg(proj.join("guard"))
+        .args(["log", "-1", "--format=%s"])
+        .output()
+        .unwrap();
+    let subject = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(subject.trim(), "guard-commit", "{}", s.capture_all());
 }

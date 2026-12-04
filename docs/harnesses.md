@@ -292,8 +292,9 @@ from the others:
   (`auto`, `accept-edits`, `plan`), or `bypass` for
   `--dangerously-skip-permissions`. An approval dialog is answered at the
   terminal. pm trusts the agent's worktree for that session only, and keeps
-  an agent out of main's checkout with a `write_file` deny rule; neither is
-  written to your `settings.json`.
+  an agent out of main's checkout with a `write_file` deny rule on each of
+  main's entries but `.git` as they are at spawn (one created later is not
+  guarded); neither is written to your `settings.json`.
 - **Sessions.** A conversation keeps the directory it started in, so
   `pm harness migrate`/`export` leave agy sessions where they are, and
   `pm agent fork` refuses (agy forks only from inside its TUI).
