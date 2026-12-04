@@ -26,8 +26,8 @@ fn build_cmd_names_the_settings_layer_then_what_config_resolved() {
     assert_eq!(
         cmd,
         "'env' '-u' 'ANTIGRAVITY_LS_ADDRESS' 'agy' '--settings' '/rt/agy-settings.json' \
-         '--model' 'gemini-4-neon-low' '--mode' 'plan' '--add-dir' '/proj/.pm' \
-         '--add-dir' '/proj/.pm/summaries' '--conversation' 'c12a' '-i' 'Stand by.'"
+         '--model' 'gemini-4-neon-low' '--mode' 'plan' '--conversation' 'c12a' \
+         '-i' 'Stand by.'"
     );
     let bypass = build_cmd(
         &SpawnSpec {
@@ -40,32 +40,89 @@ fn build_cmd_names_the_settings_layer_then_what_config_resolved() {
 }
 
 #[test]
-fn the_settings_layer_trusts_the_workspace_and_denies_protected_dirs() {
-    let work = tempfile::tempdir().unwrap();
-    let writable = vec![PathBuf::from("/proj/.pm")];
-    let protected = vec![PathBuf::from("/proj/main"), PathBuf::from("/odd[dir]")];
+fn the_settings_layer_allows_state_dirs_and_denies_main_but_its_git() {
+    let tmp = tempfile::tempdir().unwrap();
+    let real = tmp.path().canonicalize().unwrap().join("real");
+    std::fs::create_dir_all(real.join("main/.git/worktrees")).unwrap();
+    std::fs::create_dir_all(real.join("main/src")).unwrap();
+    std::fs::create_dir_all(real.join("feat")).unwrap();
+    std::fs::create_dir_all(real.join("outside")).unwrap();
+    std::fs::write(real.join("main/a.txt"), "a").unwrap();
+    std::os::unix::fs::symlink(real.join("outside"), real.join("main/link")).unwrap();
+    // Every path reaches pm through a symlink, as `/tmp` does on macOS.
+    let root = tmp.path().join("root");
+    std::os::unix::fs::symlink(&real, &root).unwrap();
+    let writable = vec![
+        PathBuf::from("/proj/.pm"),
+        root.join("main/.git"),
+        PathBuf::from("/odd[dir]"),
+    ];
+    let edit = vec![PathBuf::from("/proj/.pm")];
+    let protected = protected_entries(&[root.join("main"), root.join("absent")]);
     let layer = settings(
-        work.path(),
+        &root.join("feat"),
         &SpawnSpec {
             writable_dirs: &writable,
-            protected_dirs: &protected,
+            edit_dirs: &edit,
             ..Default::default()
         },
+        &protected,
     );
-    let worktree = work.path().canonicalize().unwrap();
+    let (work, main) = (real.join("feat"), real.join("main"));
+    let (work, main) = (work.display(), main.display());
     assert_eq!(
         layer,
         json!({
-            "trustedWorkspaces": [worktree.to_string_lossy(), "/proj/.pm"],
+            "trustedWorkspaces": [work.to_string()],
             "vimInsertFirst": true,
-            "permissions": {"deny": ["write_file(/proj/main)"]},
+            "permissions": {
+                "allow": [
+                    format!("read_file({work}/.git)"),
+                    "read_file(/proj/.pm)",
+                    "write_file(/proj/.pm)",
+                    format!("read_file({main}/.git)"),
+                    format!("write_file({main}/.git)"),
+                ],
+                "deny": [
+                    format!("write_file({main}/a.txt)"),
+                    format!("write_file({main}/link)"),
+                    format!("write_file({main}/src)"),
+                ],
+            },
         })
     );
-    assert!(
-        settings(work.path(), &SpawnSpec::default())
-            .get("permissions")
-            .is_none()
-    );
+}
+
+#[test]
+fn a_protected_dir_no_rule_can_name_is_noted_once_and_not_denied() {
+    let root = tempfile::tempdir().unwrap();
+    let odd = root.path().join("odd[main]");
+    std::fs::create_dir_all(odd.join("src")).unwrap();
+    std::fs::write(odd.join("a.txt"), "a").unwrap();
+    let worktree = root.path().join("login");
+    std::fs::create_dir_all(&worktree).unwrap();
+    let protected = vec![odd.clone()];
+    let pre = pre_launch(
+        &LaunchContext {
+            project_root: root.path(),
+            feature: "login",
+            worktree: &worktree,
+            agent: "reviewer",
+        },
+        &SpawnSpec {
+            protected_dirs: &protected,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let odd = odd.canonicalize().unwrap();
+    assert_eq!(pre.notes.len(), 1, "{:?}", pre.notes);
+    assert!(pre.notes[0].contains(&odd.display().to_string()));
+    assert!(!pre.notes[0].contains("a.txt"), "{:?}", pre.notes);
+    let written: Value =
+        serde_json::from_str(&std::fs::read_to_string(pre.settings_file.unwrap()).unwrap())
+            .unwrap();
+    assert_eq!(written["permissions"]["deny"], json!([]));
 }
 
 #[test]
@@ -87,13 +144,15 @@ fn pre_launch_writes_the_layer_and_unsets_the_parent_s_server() {
         },
     )
     .unwrap();
-    assert!(
-        cache[0].is_dir(),
-        "a missing workspace dir fails agy's tools"
-    );
     let file = pre.settings_file.clone().unwrap();
     let written: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
     assert_eq!(written["vimInsertFirst"], json!(true));
+    let cache = cache[0].canonicalize().unwrap();
+    let allow = written["permissions"]["allow"].as_array().unwrap();
+    assert!(
+        allow.contains(&json!(format!("write_file({})", cache.display()))),
+        "{allow:?}"
+    );
 
     // The window types only a short line; the script holds the rest and
     // execs agy, so the pane runs agy itself.

@@ -1,18 +1,35 @@
 //! Antigravity CLI (`agy`): the window runs agy's own TUI. Verified on
-//! 1.5.21 ([`MIN_VERSION`]).
+//! 1.5.24 ([`MIN_VERSION`]).
 //!
 //! **Launch.** The window runs a script in the agent's runtime dir that
-//! execs agy: its command line, with every workspace dir, outgrows what a
-//! terminal takes typed. pm passes a per-spawn settings layer with `--settings <file>`
-//! (written to the agent's runtime dir, never saved by agy, merged over the
-//! user's `settings.json`): `trustedWorkspaces` holds the worktree and the
-//! `--add-dir`s, which skips agy's directory-trust picker without pm writing
-//! the user's file; `permissions.deny` holds a `write_file(<dir>)` rule per
-//! protected dir; and `vimInsertFirst` makes a bare Enter submit for a user
-//! whose `editorMode` is `vim` (else Enter in INSERT mode inserts a newline,
-//! and remote input never submits). No `--agent`: an agent agy launches
-//! from a definition gets frontmatter `tools`, default `[]`, so pm's
-//! definitions would run toolless. The definition body is injected instead.
+//! execs agy: its command line, with the launch prompt, outgrows what a
+//! terminal takes typed. pm passes a per-spawn settings layer with
+//! `--settings <file>` (written to the agent's runtime dir, never saved by
+//! agy, merged over the user's `settings.json`), so pm never writes the
+//! user's file:
+//! - `trustedWorkspaces` is the worktree alone, which skips agy's
+//!   directory-trust picker. It is agy's only workspace because agy runs a
+//!   shell command given no cwd in the first workspace dir in sort order,
+//!   and pm's state dirs sort before most worktrees.
+//! - `permissions.allow` reaches the dirs outside it: `read_file` and
+//!   `write_file` of each writable and edit dir, and `read_file` of the
+//!   worktree's `.git`, which agy otherwise asks about even in a trusted
+//!   workspace.
+//! - `permissions.deny` holds a `write_file(<entry>)` rule per top-level
+//!   entry of each protected dir, but its `.git`, read at spawn. agy's
+//!   terminal sandbox enforces a deny as a block on all access to the
+//!   subtree, reads too, an allow does not override it, and globs are
+//!   ignored by both the sandbox and the file tool. So denying main whole
+//!   would cut a worktree off its repository in `main/.git`, and an entry
+//!   created in main after the spawn is not guarded.
+//! - `vimInsertFirst` makes a bare Enter submit for a user whose
+//!   `editorMode` is `vim` (else Enter in INSERT mode inserts a newline,
+//!   and remote input never submits).
+//!
+//! Every rule spells its path canonically, as agy matches it. No `--agent`:
+//! an agent agy launches from a definition gets frontmatter `tools`,
+//! default `[]`, so pm's definitions would run toolless. The definition
+//! body is injected instead.
 //! `[agents.permissions]` is passed as `--mode <row>` (`auto`,
 //! `accept-edits`, `plan`), or `bypass` as `--dangerously-skip-permissions`;
 //! unset, agy's own default (`auto` where the account has it) applies.
@@ -137,49 +154,87 @@ fn canonical(dir: &Path) -> String {
         .into_owned()
 }
 
-/// The directories added to the workspace beside the worktree.
+/// The directories outside the worktree the agent reads and writes.
 fn add_dirs<'a>(spec: &SpawnSpec<'a>) -> impl Iterator<Item = &'a PathBuf> {
     spec.writable_dirs.iter().chain(spec.edit_dirs)
 }
 
-/// The per-spawn settings layer (see the module docs).
-fn settings(worktree: &Path, spec: &SpawnSpec<'_>) -> Value {
-    let trusted: Vec<String> = std::iter::once(worktree)
-        .chain(add_dirs(spec).map(PathBuf::as_path))
-        .map(canonical)
-        .collect();
-    let mut settings = json!({
-        "trustedWorkspaces": trusted,
-        "vimInsertFirst": true,
-    });
-    let deny: Vec<String> = spec
-        .protected_dirs
-        .iter()
-        .filter_map(|dir| glob_literal(dir))
-        .map(|dir| format!("write_file({dir})"))
-        .collect();
-    if !deny.is_empty() {
-        settings["permissions"] = json!({ "deny": deny });
+/// Each top-level entry of each protected dir but its `.git`, spelled
+/// under the dir's canonical path without resolving the entry itself, so a
+/// symlink is denied where it sits. A missing or unreadable dir gives none;
+/// a dir no rule can name gives itself, so [`unguarded_note`] names it once.
+fn protected_entries(protected_dirs: &[PathBuf]) -> Vec<PathBuf> {
+    let mut entries = Vec::new();
+    for dir in protected_dirs {
+        let Ok(read) = std::fs::read_dir(dir) else {
+            continue;
+        };
+        let base = PathBuf::from(canonical(dir));
+        if glob_literal(&base).is_none() {
+            entries.push(base);
+            continue;
+        }
+        let mut names: Vec<_> = read
+            .filter_map(|entry| Some(entry.ok()?.file_name()))
+            .filter(|name| name != ".git")
+            .collect();
+        names.sort();
+        entries.extend(names.into_iter().map(|name| base.join(name)));
     }
-    settings
+    entries
 }
 
-/// Create the workspace dirs, and write the agent's settings layer and the
+/// The per-spawn settings layer (see the module docs), denying writes to
+/// `protected` ([`protected_entries`]).
+fn settings(worktree: &Path, spec: &SpawnSpec<'_>, protected: &[PathBuf]) -> Value {
+    let worktree = canonical(worktree);
+    let mut allow: Vec<String> = Vec::new();
+    let mut push = |rule: String| {
+        if !allow.contains(&rule) {
+            allow.push(rule);
+        }
+    };
+    if let Some(dir) = glob_literal(Path::new(&worktree)) {
+        push(format!("read_file({dir}/.git)"));
+    }
+    for dir in add_dirs(spec) {
+        if let Some(dir) = glob_literal(Path::new(&canonical(dir))) {
+            push(format!("read_file({dir})"));
+            push(format!("write_file({dir})"));
+        }
+    }
+    let deny: Vec<String> = protected
+        .iter()
+        .filter_map(|entry| glob_literal(entry))
+        .map(|entry| format!("write_file({entry})"))
+        .collect();
+    json!({
+        "trustedWorkspaces": [worktree],
+        "vimInsertFirst": true,
+        "permissions": { "allow": allow, "deny": deny },
+    })
+}
+
+/// Create the allowed dirs, and write the agent's settings layer and the
 /// script that launches agy with it to its runtime dir.
 pub(super) fn pre_launch(ctx: &LaunchContext<'_>, spec: &SpawnSpec<'_>) -> Result<PreLaunch> {
-    // agy's tools fail every shell command while a workspace dir is missing.
+    // An allow rule matches only the canonical path, which a missing dir
+    // does not have yet.
     for dir in add_dirs(spec) {
         std::fs::create_dir_all(dir)?;
     }
+    let protected = protected_entries(spec.protected_dirs);
     let dir = runtime::agent_dir(ctx.project_root, ctx.feature, ctx.agent)?;
     let settings_file = dir.join(SETTINGS_FILE);
     write_atomic(
         &settings_file,
-        settings(ctx.worktree, spec).to_string().as_bytes(),
+        settings(ctx.worktree, spec, &protected)
+            .to_string()
+            .as_bytes(),
     )?;
     let mut pre = PreLaunch {
         env_remove: agentapi::ENV.iter().map(|v| v.to_string()).collect(),
-        notes: unguarded_note(spec.protected_dirs).into_iter().collect(),
+        notes: unguarded_note(&protected).into_iter().collect(),
         settings_file: Some(settings_file),
         ..Default::default()
     };
@@ -192,8 +247,8 @@ pub(super) fn pre_launch(ctx: &LaunchContext<'_>, spec: &SpawnSpec<'_>) -> Resul
     Ok(pre)
 }
 
-/// `sh <launch script>`: agy's command line, with every workspace dir
-/// spelled out, can outgrow what a terminal takes typed.
+/// `sh <launch script>`: agy's command line, with its launch prompt, can
+/// outgrow what a terminal takes typed.
 pub(super) fn build_cmd(spec: &SpawnSpec<'_>, pre: &PreLaunch) -> String {
     match &pre.launch_script {
         Some(script) => format!("sh {}", tmux::shell_quote(&script.to_string_lossy())),
@@ -218,9 +273,6 @@ fn command_line(spec: &SpawnSpec<'_>, pre: &PreLaunch) -> String {
         Some(BYPASS) => words.push("--dangerously-skip-permissions".into()),
         Some(mode) => words.extend(["--mode".into(), mode.into()]),
         None => {}
-    }
-    for dir in add_dirs(spec) {
-        words.extend(["--add-dir".into(), dir.to_string_lossy().into_owned()]);
     }
     if let Some(id) = spec.resume_session {
         words.extend(["--conversation".into(), id.into()]);
