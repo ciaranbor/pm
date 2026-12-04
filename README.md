@@ -88,7 +88,9 @@ pm register ~/code/myapp --name myapp                            # existing repo
 
 Each gives a project root with the repo in `main/`, a `.pm/` state
 directory, and a `myapp/main` tmux session. The project is named after its
-directory (or `--name`), a name no other registered project may have. pm
+directory (or `--name`), a name no other registered project may have. A
+registered repo is still the project's `main` when you work in it at its own
+path, as well as through `main/`. pm
 records the repo's default branch (`origin/HEAD`, else the checked-out
 branch) as the project's main branch. Bundled skills, agents, and workflows
 install once per machine ([Customising](#customising)). pm projects your

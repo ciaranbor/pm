@@ -1670,3 +1670,57 @@ fn the_install_script_installs_reinstalls_and_refuses_a_bad_checksum() {
         "{stderr}"
     );
 }
+
+/// Catches: a command run inside a `pm register`ed project's main, a symlink
+/// to the repo, not finding its project from the shell's cwd — through the
+/// symlink or at the repo's own path — or from elsewhere with `--project`.
+#[test]
+#[ignore]
+fn a_registered_projects_symlinked_main_resolves_to_the_project() {
+    let s = Smoke::new();
+    let repo = s.home().join("app");
+    std::fs::create_dir_all(repo.join("src")).unwrap();
+    s.git(&repo, &["init", "-q", "--initial-branch=main"]);
+    s.git(&repo, &["commit", "-q", "--allow-empty", "-m", "init"]);
+    s.pm(s.home())
+        .args(["register", &repo.to_string_lossy()])
+        .assert()
+        .success();
+    let main = s.home().join("app-pm/main");
+    assert!(main.is_symlink());
+
+    for cwd in [main.join("src"), repo.join("src")] {
+        s.pm(&cwd)
+            .args(["workflow", "show"])
+            .assert()
+            .success()
+            .stdout(predicate::str::contains("orchestrator"));
+        s.pm(&cwd)
+            .args(["docs"])
+            .assert()
+            .success()
+            .stdout(predicate::str::contains("no categories"));
+    }
+    s.pm(s.home())
+        .args(["workflow", "show", "--project", "app", "--scope", "main"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("orchestrator"));
+    s.pm(s.home())
+        .args(["workflow", "show"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("Not inside a pm project"));
+
+    // Unregistered, only the shell's spelling of the cwd leads to the project.
+    std::fs::remove_file(s.projects_dir().join("app.toml")).unwrap();
+    s.pm(&main.join("src"))
+        .args(["workflow", "show"])
+        .assert()
+        .success();
+    s.pm(&repo.join("src"))
+        .args(["workflow", "show"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("Not inside a pm project"));
+}
