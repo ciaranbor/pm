@@ -22,7 +22,7 @@ pub use harness::{
 };
 pub use msg::MsgCommands;
 pub use serve::ServeCommands;
-pub use state::StateCommands;
+pub use state::{StateCommands, StateTier};
 pub use workflow::WorkflowCommands;
 
 #[derive(Parser)]
@@ -127,8 +127,11 @@ pub enum Commands {
     /// One Markdown file per project, outside every worktree, synced by
     /// `pm state push` and editable from the phone app through `pm serve`.
     Notes {
-        /// Project name (defaults to current project from CWD)
-        project: Option<String>,
+        /// Positional alias for `--project`
+        #[arg(hide = true, conflicts_with = "project")]
+        name: Option<String>,
+        #[command(flatten)]
+        target: ProjectFlag,
     },
     /// Read the project's information store: list its categories, or show
     /// one

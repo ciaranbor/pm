@@ -88,7 +88,9 @@ pm register ~/code/myapp --name myapp                            # existing repo
 
 Each gives a project root with the repo in `main/`, a `.pm/` state
 directory, and a `myapp/main` tmux session. The project is named after its
-directory (or `--name`), a name no other registered project may have. pm
+directory (or `--name`), a name no other registered project may have. A
+registered repo is still the project's `main` when you work in it at its own
+path, as well as through `main/`. pm
 records the repo's default branch (`origin/HEAD`, else the checked-out
 branch) as the project's main branch. Bundled skills, agents, and workflows
 install once per machine ([Customising](#customising)). pm projects your
@@ -218,8 +220,9 @@ Agents also message across projects: `pm msg send main --project tools
 "…"` reaches the `tools` project's orchestrator, so an agent can ask about
 another project or request something of it without you relaying it.
 
-Every `pm agent` and `pm feat` command, and `pm msg read`, `list`, `wait`
-and `reply`, takes `--project <name>` to act on another registered project
+Every `pm agent` and `pm feat` command, `pm msg read`, `list`, `wait`
+and `reply`, `pm workflow show`, `pm harness settings` and `pull`,
+`pm notes`, and `pm state` take `--project <name>` to act on another registered project
 from anywhere, e.g. `pm feat status --project tools` or
 `pm agent list --project tools --scope main`. The scope still comes from
 where you run it, so from outside that project, name it: `--scope` (a
@@ -301,7 +304,7 @@ doctor` reports it too.
 `pm notes` opens the project's notes in `$VISUAL` or `$EDITOR`: one
 Markdown file, `.pm/notes.md`, outside every worktree, which `pm state push`
 syncs with the rest of `.pm/`. Run it from any scope, or name another
-project (`pm notes tools`). The phone app edits the same file through
+project (`pm notes --project tools`). The phone app edits the same file through
 `pm serve`, from a project's Notes button; a phone save made while the file
 changed underneath is refused and shows both texts to keep one or merge.
 Notes over 256 KB are edited with `pm notes` only.

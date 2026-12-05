@@ -49,7 +49,7 @@ pub fn run(cli: Cli) -> pm::error::Result<()> {
             force,
             yes,
         } => project::delete(project, force, yes, server),
-        Commands::Notes { project } => project::notes(project),
+        Commands::Notes { name, target } => project::notes(name.or(target.project)),
         Commands::Status { project } => project::status(project, server),
         Commands::Docs { category, target } => project::docs(category, target.project),
         Commands::Harness(cmd) => harness::run(cmd),

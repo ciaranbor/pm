@@ -1,17 +1,17 @@
 use pm::commands;
-use pm::error::{PmError, Result};
+use pm::error::Result;
 
-use super::scope::{optional_project_root, resolve_scope};
+use pm::state::paths;
+
+use super::scope::{optional_project_root, project_root, resolve_scope_with_flag};
 use crate::cli::WorkflowCommands;
 
 pub(super) fn run(cmd: WorkflowCommands) -> Result<()> {
-    // `install`/`uninstall`/`list` act on the global tier, so they
-    // work outside a project too; `show` needs the feature's scope.
-    let project_root = optional_project_root()?;
     match cmd {
-        WorkflowCommands::Show => {
-            let project_root = project_root.ok_or(PmError::NotInProject)?;
-            let scope = resolve_scope(&project_root)?;
+        WorkflowCommands::Show { scope, target } => {
+            let project_root =
+                project_root(&paths::global_projects_dir()?, target.project.as_deref())?;
+            let scope = resolve_scope_with_flag(&project_root, scope)?;
             match commands::workflow::show(&project_root, &scope)? {
                 Some(body) => {
                     // Use print! (not println!) to avoid adding a
@@ -29,6 +29,7 @@ pub(super) fn run(cmd: WorkflowCommands) -> Result<()> {
             Ok(())
         }
         WorkflowCommands::List => {
+            let project_root = optional_project_root()?;
             let out = commands::workflow::list_rows(project_root.as_deref())?;
             // Print rows to stdout (the normal listing).
             if out.rows.is_empty() {

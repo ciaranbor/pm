@@ -22,7 +22,7 @@ pub(super) fn current_feature(project_root: &Path) -> Option<String> {
 pub(super) fn resolve_scope(project_root: &Path) -> Result<String> {
     paths::command_scope(
         project_root,
-        std::env::current_dir().ok().as_deref(),
+        paths::current_dir().ok().as_deref(),
         paths::agent_worktree().as_deref(),
     )
 }
@@ -53,13 +53,13 @@ pub(super) fn project_root(projects_dir: &Path, project: Option<&str>) -> Result
 
 /// The root of the caller's project: the agent's when an agent runs it, so
 /// a shell that `cd`'d elsewhere still acts on its own project, else the
-/// cwd's.
+/// cwd's ([`paths::find_project_root`]).
 pub(super) fn caller_project_root() -> Result<PathBuf> {
     if let Some(root) = paths::agent_worktree().and_then(|dir| paths::find_project_root(&dir).ok())
     {
         return Ok(root);
     }
-    paths::find_project_root(&std::env::current_dir()?)
+    paths::find_project_root(&paths::current_dir()?)
 }
 
 /// The scope of the agent this process runs for, if that agent is of the

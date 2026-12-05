@@ -1,4 +1,4 @@
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use crate::error::{PmError, Result};
 
@@ -158,38 +158,88 @@ pub fn scope_worktree(project_root: &Path, scope: &str) -> PathBuf {
     project_root.join(scope)
 }
 
-/// Walk up from `start` to find the project root: the nearest directory
-/// containing `.pm/`, which must also be on this machine
-/// ([`Presence`](crate::state::project::Presence)).
+/// The current directory as the user's shell spells it: `$PWD` when it
+/// names the process's directory, so a path through a symlink (a registered
+/// project's `main`) keeps the spelling that leads to its project; else the
+/// physical directory.
+pub fn current_dir() -> Result<PathBuf> {
+    let physical = std::env::current_dir()?;
+    Ok(std::env::var_os("PWD")
+        .map(PathBuf::from)
+        .filter(|pwd| pwd.is_absolute() && same_root(pwd, &physical))
+        .unwrap_or(physical))
+}
+
+/// Find the project root holding `start`: the nearest directory containing
+/// `.pm/` up `start` as spelled, then up its symlink-free path, else the
+/// registered project whose main checkout it is in (a `pm register`ed
+/// project's `main` is a symlink to a repo outside the project). The root
+/// must also be on this machine ([`Presence`](crate::state::project::Presence)).
 pub fn find_project_root(start: &Path) -> Result<PathBuf> {
-    let mut current = start.to_path_buf();
-
-    // Canonicalize to resolve symlinks and get absolute path
-    if current.is_relative() {
-        current = std::env::current_dir()?.join(current);
+    let start = if start.is_relative() {
+        current_dir()?.join(start)
+    } else {
+        start.to_path_buf()
+    };
+    let physical = start.canonicalize()?;
+    let plain = start
+        .components()
+        .all(|c| !matches!(c, Component::CurDir | Component::ParentDir));
+    let root = plain
+        .then(|| nearest_pm_ancestor(&start))
+        .flatten()
+        .or_else(|| nearest_pm_ancestor(&physical))
+        .or_else(|| registered_root_holding(&global_projects_dir().ok()?, &physical))
+        .ok_or(PmError::NotInProject)?
+        .canonicalize()?;
+    if !crate::state::project::Presence::of(&root).is_here() {
+        return Err(PmError::NotRestoredRoot(root));
     }
-    current = current.canonicalize()?;
+    Ok(root)
+}
 
-    loop {
-        if current.join(PM_DIR_NAME).is_dir() {
-            if !crate::state::project::Presence::of(&current).is_here() {
-                return Err(PmError::NotRestoredRoot(current));
-            }
-            return Ok(current);
-        }
-        if !current.pop() {
-            return Err(PmError::NotInProject);
-        }
+fn nearest_pm_ancestor(dir: &Path) -> Option<PathBuf> {
+    dir.ancestors()
+        .find(|d| d.join(PM_DIR_NAME).is_dir())
+        .map(Path::to_path_buf)
+}
+
+/// The root of the project, on this machine and in the registry at
+/// `projects_dir`, whose main checkout most nearly holds the symlink-free
+/// `dir`.
+fn registered_root_holding(projects_dir: &Path, dir: &Path) -> Option<PathBuf> {
+    use crate::state::project::{Presence, ProjectEntry};
+    ProjectEntry::scan(projects_dir)
+        .ok()?
+        .projects
+        .into_iter()
+        .map(|(_, entry)| entry.root_path())
+        .filter(|root| Presence::of(root).is_here())
+        .filter_map(|root| {
+            let main = main_worktree(&root).canonicalize().ok()?;
+            dir.starts_with(&main).then_some((root, main))
+        })
+        .max_by_key(|(_, main)| main.components().count())
+        .map(|(root, _)| root)
+}
+
+/// `dir`'s path inside `project_root`, however either is spelled: under the
+/// root itself, or under the target of its `main` when that is a symlink.
+fn path_in_project(project_root: &Path, dir: &Path) -> Option<PathBuf> {
+    let dir = dir.canonicalize().ok()?;
+    let root = project_root.canonicalize().ok()?;
+    if let Ok(relative) = dir.strip_prefix(&root) {
+        return Some(relative.to_path_buf());
     }
+    let main = main_worktree(&root).canonicalize().ok()?;
+    let relative = dir.strip_prefix(main).ok()?;
+    Some(Path::new(crate::state::scope::MAIN).join(relative))
 }
 
 /// Returns the first path component of `cwd` relative to `project_root`.
 /// e.g. if project_root is `/a/b` and cwd is `/a/b/main/src`, returns `Some("main")`.
 fn first_relative_component(project_root: &Path, cwd: &Path) -> Option<String> {
-    let cwd = cwd.canonicalize().ok()?;
-    let root = project_root.canonicalize().ok()?;
-    let relative = cwd.strip_prefix(&root).ok()?;
-    relative
+    path_in_project(project_root, cwd)?
         .components()
         .next()?
         .as_os_str()
@@ -231,11 +281,11 @@ pub fn agent_worktree() -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
-/// [`agent_worktree`], else the current directory.
+/// [`agent_worktree`], else the [`current_dir`].
 pub fn agent_dir() -> Result<PathBuf> {
     match agent_worktree() {
         Some(dir) => Ok(dir),
-        None => Ok(std::env::current_dir()?),
+        None => current_dir(),
     }
 }
 
@@ -256,13 +306,7 @@ pub fn command_scope(
         Some(cwd) => resolve_scope_from(project_root, cwd),
         None => Err(PmError::NotInWorktree),
     };
-    let root = project_root.canonicalize().ok();
-    let inside = |dir: &Path| {
-        dir.canonicalize()
-            .ok()
-            .zip(root.as_deref())
-            .is_some_and(|(dir, root)| dir.starts_with(root))
-    };
+    let inside = |dir: &Path| path_in_project(project_root, dir).is_some();
     match resolved {
         Err(PmError::NotInWorktree)
             if !cwd.is_some_and(inside) && !agent_worktree.is_some_and(inside) =>
@@ -381,6 +425,71 @@ mod tests {
         let feat_dir = root.join(".pm").join("features");
         std::fs::create_dir_all(&feat_dir).unwrap();
         std::fs::write(feat_dir.join(format!("{name}.toml")), "").unwrap();
+    }
+
+    /// A `pm register`ed layout: `<dir>/app-pm/` holding `.pm/` and a `main`
+    /// symlink to the repo at `<dir>/app/`, which has a `src/`.
+    fn registered_layout(dir: &Path) -> (PathBuf, PathBuf) {
+        let repo = dir.join("app");
+        let root = dir.join("app-pm");
+        std::fs::create_dir_all(repo.join("src")).unwrap();
+        std::fs::create_dir_all(features_dir(&root)).unwrap();
+        std::os::unix::fs::symlink(&repo, main_worktree(&root)).unwrap();
+        (root, repo)
+    }
+
+    #[test]
+    fn a_registered_projects_symlinked_main_finds_the_project_as_spelled() {
+        let dir = tempdir().unwrap();
+        let (root, _) = registered_layout(dir.path());
+        let src = main_worktree(&root).join("src");
+
+        assert_eq!(
+            find_project_root(&src).unwrap(),
+            root.canonicalize().unwrap()
+        );
+        assert_eq!(command_scope(&root, Some(&src), None).unwrap(), "main");
+        assert!(matches!(
+            find_project_root(&main_worktree(&root).join("..")),
+            Err(PmError::NotInProject)
+        ));
+    }
+
+    #[test]
+    fn the_repo_behind_a_symlinked_main_is_that_projects_main() {
+        let dir = tempdir().unwrap();
+        let (root, repo) = registered_layout(dir.path());
+        let registry = dir.path().join("registry");
+        crate::testing::register_project(&registry, "app", &root);
+        let src = repo.join("src").canonicalize().unwrap();
+
+        assert_eq!(registered_root_holding(&registry, &src), Some(root.clone()));
+        assert_eq!(registered_root_holding(&registry, dir.path()), None);
+        assert_eq!(command_scope(&root, Some(&src), None).unwrap(), "main");
+    }
+
+    #[test]
+    fn the_nearest_registered_main_on_this_machine_holds_a_dir() {
+        let dir = tempdir().unwrap();
+        let (outer, repo) = registered_layout(dir.path());
+        let inner_repo = repo.join("src/vendored");
+        let inner = dir.path().join("vendored-pm");
+        std::fs::create_dir_all(&inner_repo).unwrap();
+        std::fs::create_dir_all(pm_dir(&inner)).unwrap();
+        std::os::unix::fs::symlink(&inner_repo, main_worktree(&inner)).unwrap();
+        let elsewhere = dir.path().join("elsewhere");
+        let registry = dir.path().join("registry");
+        crate::testing::register_project(&registry, "a-gone", &elsewhere);
+        // Sorts before the inner project, which a first match would miss.
+        crate::testing::register_project(&registry, "b-outer", &outer);
+        crate::testing::register_project(&registry, "c-inner", &inner);
+        let deep = inner_repo.canonicalize().unwrap();
+
+        assert_eq!(registered_root_holding(&registry, &deep), Some(inner));
+        assert_eq!(
+            registered_root_holding(&registry, &repo.canonicalize().unwrap()),
+            Some(outer)
+        );
     }
 
     #[test]
