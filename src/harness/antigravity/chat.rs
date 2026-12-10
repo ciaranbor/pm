@@ -5,8 +5,9 @@
 //!
 //! - `USER_INPUT` wraps what was typed in `<USER_REQUEST>`, followed by
 //!   metadata agy adds.
-//! - `PLANNER_RESPONSE` is the model's: `content` its reply, `tool_calls`
-//!   its calls (`name`, `args`), which carry no id. Each call's output is a
+//! - `PLANNER_RESPONSE` is the model's: `thinking` its thought summary,
+//!   often empty, `content` its reply, `tool_calls` its calls (`name`,
+//!   `args`), which carry no id. Each call's output is a
 //!   `GENERIC` step from the `MODEL`; a response's calls are paired with the
 //!   steps that follow it in order, which holds for one call per response
 //!   (verified) and is assumed for several.
@@ -45,6 +46,15 @@ pub(in crate::harness) fn parse(line: &Value, offset: u64) -> Vec<Entry> {
         )],
         Some("PLANNER_RESPONSE") => {
             let mut out = Vec::new();
+            let thinking = line.get("thinking").and_then(Value::as_str).unwrap_or("");
+            if !thinking.trim().is_empty() {
+                out.push(item(
+                    format!("{id}-thinking"),
+                    Body::Thinking {
+                        text: thinking.trim().to_string(),
+                    },
+                ));
+            }
             if !content.trim().is_empty() {
                 out.push(item(
                     id,
@@ -89,14 +99,23 @@ pub(in crate::harness) fn parse(line: &Value, offset: u64) -> Vec<Entry> {
     }
 }
 
+/// Whether the latest line may be made of `body`: a reply, or, as an agy
+/// turn often writes none until its end, the thought or tool call it is at.
+pub(in crate::harness) fn in_latest_line(body: &Body) -> bool {
+    matches!(
+        body,
+        Body::Assistant { .. } | Body::Thinking { .. } | Body::Tool { .. }
+    )
+}
+
 fn call_id(step: u64) -> String {
     format!("call-{step}")
 }
 
 fn tool_input(args: &Value) -> String {
-    ["CommandLine", "toolSummary"]
+    ["CommandLine", "Path", "toolSummary"]
         .iter()
-        .find_map(|key| args.get(*key)?.as_str())
+        .find_map(|key| args.get(*key)?.as_str().filter(|s| !s.trim().is_empty()))
         .map(crate::text::one_line)
         .unwrap_or_else(|| summarize_input(args))
 }
@@ -190,9 +209,48 @@ mod tests {
     }
 
     #[test]
+    fn a_call_reads_as_its_command_or_path_not_its_content() {
+        let input = |args: Value| tool_input(&args);
+        assert_eq!(
+            input(json!({"Path": "/w/src/a.rs", "Content": "fn main() {}"})),
+            "/w/src/a.rs"
+        );
+        assert_eq!(
+            input(json!({"CommandLine": " ", "toolSummary": "List files"})),
+            "List files"
+        );
+    }
+
+    #[test]
     fn a_reply_is_the_assistant_s() {
         let reply = json!({"step_index": 1, "type": "PLANNER_RESPONSE", "content": "OK"});
         assert_eq!(items(reply), [Body::Assistant { text: "OK".into() }]);
+    }
+
+    #[test]
+    fn a_thought_comes_before_the_reply_and_calls_it_led_to() {
+        let step = json!({"step_index": 3, "type": "PLANNER_RESPONSE", "thinking": "Checking.\n\n",
+            "content": "Running it.", "tool_calls": [{"name": "run_command", "args": {"CommandLine": "ls"}}]});
+        assert_eq!(
+            items(step),
+            [
+                Body::Thinking {
+                    text: "Checking.".into()
+                },
+                Body::Assistant {
+                    text: "Running it.".into()
+                },
+                Body::Tool {
+                    name: "run_command".into(),
+                    input: "ls".into(),
+                    result: None,
+                    unfinished: false
+                }
+            ]
+        );
+        let blank =
+            json!({"step_index": 4, "type": "PLANNER_RESPONSE", "thinking": " ", "content": "OK"});
+        assert_eq!(items(blank), [Body::Assistant { text: "OK".into() }]);
     }
 
     #[test]

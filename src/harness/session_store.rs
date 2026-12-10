@@ -156,11 +156,15 @@ impl Conversation {
         }
     }
 
-    /// The last reply the agent wrote, read back from the conversation's
-    /// end only so far: `None` when it wrote none that recently.
-    pub fn last_reply(&self) -> Result<Option<Item>> {
+    /// The last item the agent's latest line may be made of
+    /// ([`Harness::in_latest_line`]), read back from the conversation's end
+    /// only so far: `None` when there is none that recent.
+    pub fn latest_line_item(&self) -> Result<Option<Item>> {
         match &self.location {
-            Location::Jsonl { path, parse } => jsonl::last_reply(path, *parse).map_err(unreadable),
+            Location::Jsonl { path, parse } => {
+                jsonl::last_item(path, *parse, |body| self.harness.in_latest_line(body))
+                    .map_err(unreadable)
+            }
             Location::Session { db, id } => opencode::chat::last_reply(db, id),
         }
     }

@@ -36,7 +36,7 @@
 //! The **dialog record** is a dialog that can be answered remotely
 //! ([`DialogRecord`]).
 //!
-//! The **latest reply** caches the agent's last reply for the status views
+//! The **latest line** caches what the agent last said or did for the status views
 //! ([`LatestRecord`]).
 //!
 //! The **restart-at-idle** file marks a stale agent a restart sweep passed

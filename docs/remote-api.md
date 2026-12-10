@@ -399,10 +399,11 @@ agent's tmux target, `null` while it has none. `waiting` is what an
 `permission`, `plan`, `dialog`, `startup`, `interrupted`, `hook-ended`,
 `error`, `prompt`, `tripped`, `background`), else `null`; its `since` is
 when that began, `null` for `tripped`. `dialog` is the id of a dialog that
-can be answered remotely, present only then. `latest` is the agent's last
-reply on one line (markdown dropped, up to 200 characters) with when it was
-written (`at`, `null` where its harness records no time); `null` while it
-has no conversation, or wrote no reply in what pm reads back from its end.
+can be answered remotely, present only then. `latest` is the agent's
+[latest line](../README.md#follow-what-needs-you) (markdown dropped, up to
+200 characters) with when it was written (`at`, `null` where its harness
+records no time); `null` while it has no conversation, or nothing in what
+pm reads back from its end makes one.
 `background_since` is when the scope's longest-waiting `background` agent
 began waiting, `null` with none.
 `last_activity` is the last time any of the scope's agents showed
