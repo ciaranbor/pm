@@ -1,5 +1,5 @@
-//! The **latest reply**: the agent's last reply as the status views show it
-//! ([`attention`](crate::commands::attention)), kept with the version of
+//! The **latest line**: what the status views show the agent last said or
+//! did ([`attention`](crate::commands::attention)), kept with the version of
 //! the conversation it was read from, so a view refreshed while the
 //! conversation is unchanged reads this file instead of the transcript.
 
@@ -14,7 +14,7 @@ use crate::fs_utils::write_atomic;
 
 const LATEST_FILE: &str = "latest.json";
 
-/// An agent's last reply, on one line.
+/// An agent's latest line.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Latest {
     pub text: String,
@@ -22,8 +22,8 @@ pub struct Latest {
     pub at: Option<Timestamp>,
 }
 
-/// What [`write_latest`] recorded: the reply read at `version` of the
-/// conversation, `None` when that read found none.
+/// What [`write_latest`] recorded: the latest line read at `version` of
+/// the conversation, `None` when that read found none.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LatestRecord {
     pub version: String,

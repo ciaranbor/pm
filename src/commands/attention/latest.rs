@@ -1,6 +1,8 @@
 //! Each agent's latest line: its last reply, read off the end of its
 //! conversation through the harness's own reader and cut to one line, so a
-//! view says what an agent last said without attaching to it.
+//! view says what an agent last said without attaching to it. On a harness
+//! whose turns can run long with no reply, it is whatever the agent did
+//! last, reply, thought or tool call ([`Harness::in_latest_line`](crate::harness::Harness::in_latest_line)).
 //!
 //! The views refresh often, so a read is kept per agent
 //! ([`LatestRecord`]) with the conversation's version and reused while that
@@ -21,7 +23,7 @@ pub const MAX: usize = 200;
 pub const WIDTH: usize = 100;
 
 /// Agent `name`'s latest line; `None` when it has no conversation, its
-/// reader fails, or it has replied in none of what is read back.
+/// reader fails, or nothing read back can make one.
 pub(super) fn latest(
     project_root: &Path,
     scope: &str,
@@ -37,14 +39,13 @@ pub(super) fn latest(
         return record.latest;
     }
     let latest = conversation
-        .last_reply()
+        .latest_line_item()
         .ok()?
-        .and_then(|item| match item.body {
-            Body::Assistant { text } => Some(Latest {
-                text: crate::text::ellipsize(&plain_line(&text), MAX),
+        .and_then(|item| {
+            Some(Latest {
+                text: crate::text::ellipsize(&line(item.body)?, MAX),
                 at: item.at,
-            }),
-            _ => None,
+            })
         })
         .filter(|l| !l.text.is_empty());
     if let Some(version) = version {
@@ -55,6 +56,16 @@ pub(super) fn latest(
         let _ = runtime::write_latest(project_root, scope, name, &record);
     }
     latest
+}
+
+/// The latest line `body` makes, before it is cut.
+fn line(body: Body) -> Option<String> {
+    Some(match body {
+        Body::Assistant { text } | Body::Thinking { text } => plain_line(&text),
+        Body::Tool { name, input, .. } if input.is_empty() => name,
+        Body::Tool { name, input, .. } => format!("{name}: {input}"),
+        _ => return None,
+    })
 }
 
 /// Markdown `text` as one line of plain words: each line without its
@@ -158,6 +169,63 @@ mod tests {
             "{line}"
         );
         assert!(line.chars().count() <= MAX);
+    }
+
+    #[test]
+    fn a_thought_or_tool_call_reads_as_one_line() {
+        assert_eq!(
+            line(Body::Thinking {
+                text: "**Tests** first.\n\nThen the fix.".into()
+            })
+            .unwrap(),
+            "Tests first. Then the fix."
+        );
+        let tool = |input: &str| Body::Tool {
+            name: "run_command".into(),
+            input: input.into(),
+            result: None,
+            unfinished: false,
+        };
+        assert_eq!(line(tool("cargo test")).unwrap(), "run_command: cargo test");
+        assert_eq!(line(tool("")).unwrap(), "run_command");
+    }
+
+    #[test]
+    fn a_claude_agent_s_latest_line_stays_its_reply_past_later_thoughts_and_calls() {
+        let dir = tempdir().unwrap();
+        let (project, _, _) = TestServer::new().setup_project_no_tmux(dir.path());
+        let agents_dir = paths::agents_dir(&project);
+        let mut registry = AgentRegistry::load(&agents_dir, "main").unwrap();
+        registry.register(
+            "worker",
+            AgentEntry {
+                session_id: "s1".to_string(),
+                ..agent_entry("worker")
+            },
+        );
+        registry.save(&agents_dir, "main").unwrap();
+        let transcript = dir.path().join("s1.jsonl");
+        runtime::write_session_path(
+            &project,
+            "main",
+            "worker",
+            SessionPath::Transcript,
+            Some(&transcript),
+        )
+        .unwrap();
+        let later = serde_json::json!({"type": "assistant", "uuid": "a2",
+        "timestamp": "2026-10-12T10:01:00Z",
+        "message": {"content": [
+            {"type": "thinking", "thinking": "Now the tests."},
+            {"type": "tool_use", "id": "toolu_1", "name": "Bash", "input": {"command": "cargo test"}}
+        ]}});
+        std::fs::write(
+            &transcript,
+            reply("a1", "Fixed it") + &later.to_string() + "\n",
+        )
+        .unwrap();
+        let latest = scope_latest(&project, "main").unwrap();
+        assert_eq!(latest[0].1.text, "Fixed it");
     }
 
     #[test]

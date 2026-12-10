@@ -9,6 +9,7 @@ use std::path::Path;
 
 use crate::error::Result;
 use crate::harness::session_store::Location;
+use crate::harness::transcript::items::Body;
 use crate::harness::{
     AgentSession, Conversation, ExportJob, Harness, ImportOutcome, InUse, SessionStore,
     antigravity, claude_code, codex, opencode,
@@ -78,6 +79,18 @@ impl Harness {
             harness: self,
             location,
         })
+    }
+
+    /// Whether the agent's latest line may be made of a conversation item
+    /// with `body`: its reply, and where a turn can run long writing none,
+    /// what it is doing instead.
+    pub fn in_latest_line(self, body: &Body) -> bool {
+        match self {
+            Harness::Antigravity => antigravity::chat::in_latest_line(body),
+            Harness::ClaudeCode | Harness::Codex | Harness::OpenCode => {
+                matches!(body, Body::Assistant { .. })
+            }
+        }
     }
 
     /// Whether resuming a session needs its [conversation](Self::conversation)

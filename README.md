@@ -192,8 +192,10 @@ shows `main`. Its `--json` form is a stable contract for scripts
 ([docs/remote-api.md](docs/remote-api.md#attention-snapshot)); `pm feat
 list` (`--all` for every project) lists features with their branch, base
 and PR. Under each row, every agent's *latest line* — the start of its
-last reply — says what it last said without attaching to it; pm's tmux
-tree and the phone app show it too.
+last reply, or for an agy agent, which often writes none until its turn
+ends, of its last reply, thought or tool call — says what it last said
+or did without attaching to it; pm's tmux tree and the phone app show it
+too.
 
 On your terminal, `pm status`, `pm feat status` (all features),
 `pm feat list`, `pm agent list` and `pm doctor` are coloured by state (red

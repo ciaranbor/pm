@@ -109,7 +109,7 @@ command), and each name is set at one scope only:
 | | `@pm_unread` | unread message count |
 | | `@pm_agent_badge` | the badge, styled; it resets with `#[default]`, so placed anywhere but the start of a format, follow it with your theme's style |
 | | `@pm_agent_label` | the badge with words, as pm's tree shows it: the state after its glyph, the unread count after the envelope |
-| | `@pm_agent_latest` | the agent's last reply on one line, cut to 100 characters, escaped for formats; unset when it has none |
+| | `@pm_agent_latest` | the agent's [latest line](../README.md#follow-what-needs-you), cut to 100 characters, escaped for formats; unset when it has none |
 | | `@pm_announcement_hidden`, `@pm_announcement_window` | pm's own bookkeeping: the window of an agent whose ask is announced, and the announcement without that ask, shown there instead |
 | global | `@pm_summary` | each kind's glyph, how many sessions have `@pm_attention`, and the kind (`2 blocked`), styled and joined by ` · `; unset when none has |
 | | `@pm_announcement` | the latest announcement (`pm: app/login ready: …`), escaped for formats; unset `display-time` after it is made (tmux's 750 ms when `display-time` is 0). Show it with `#{@pm_announcement}`, never `#{E:…}`, so a `%` in it survives |

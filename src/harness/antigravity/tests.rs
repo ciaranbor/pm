@@ -1,4 +1,6 @@
 use super::*;
+use crate::harness::Harness;
+use crate::harness::transcript::items::Body;
 
 #[test]
 fn build_cmd_names_the_settings_layer_then_what_config_resolved() {
@@ -197,4 +199,62 @@ fn version_problem_names_a_missing_or_old_binary() {
     assert!(version_problem(None).unwrap().contains("could not be run"));
     assert!(version_problem(Some("1.5.20")).unwrap().contains("1.5.21"));
     assert_eq!(version_problem(Some("1.5.21")), None);
+}
+
+#[test]
+fn a_turn_writing_no_reply_yet_shows_what_it_is_doing_in_the_latest_line() {
+    let home = tempfile::tempdir().unwrap();
+    let transcript = transcript_path(home.path(), "c1");
+    std::fs::create_dir_all(transcript.parent().unwrap()).unwrap();
+    let agent = crate::harness::AgentSession {
+        project_root: home.path(),
+        scope: "main",
+        name: "reviewer",
+        session_id: "c1",
+        worktree: home.path(),
+        home: home.path(),
+    };
+    let step = |line: Value| line.to_string() + "\n";
+    let mut text = step(
+        json!({"step_index": 1, "type": "PLANNER_RESPONSE", "content": "Standing by."}),
+    ) + &step(
+        json!({"step_index": 2, "type": "USER_INPUT", "content": "<USER_REQUEST>test it</USER_REQUEST>"}),
+    ) + &step(
+        json!({"step_index": 3, "type": "PLANNER_RESPONSE", "thinking": "Tests first.",
+            "tool_calls": [{"name": "run_command", "args": {"CommandLine": "cargo test"}}]}),
+    );
+    std::fs::write(&transcript, &text).unwrap();
+    let latest = || {
+        Harness::Antigravity
+            .conversation(&agent)
+            .unwrap()
+            .latest_line_item()
+            .unwrap()
+            .unwrap()
+            .body
+    };
+    assert!(
+        matches!(latest(), Body::Tool { input, .. } if input == "cargo test"),
+        "{:?}",
+        latest()
+    );
+
+    text += &step(json!({"step_index": 4, "source": "MODEL", "type": "GENERIC", "content": "ok"}));
+    text += &step(json!({"step_index": 5, "type": "PLANNER_RESPONSE", "thinking": "All green."}));
+    std::fs::write(&transcript, &text).unwrap();
+    assert_eq!(
+        latest(),
+        Body::Thinking {
+            text: "All green.".into()
+        }
+    );
+
+    text += &step(json!({"step_index": 6, "type": "PLANNER_RESPONSE", "content": "Tests pass."}));
+    std::fs::write(&transcript, &text).unwrap();
+    assert_eq!(
+        latest(),
+        Body::Assistant {
+            text: "Tests pass.".into()
+        }
+    );
 }

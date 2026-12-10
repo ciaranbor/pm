@@ -172,7 +172,7 @@ pub struct AgentSnapshot {
     pub pane: Option<String>,
     /// What an asking, unarmed or background agent is at.
     pub waiting: Option<WaitingSnapshot>,
-    /// Its last reply, on one line; never read for
+    /// Its latest line (`attention/latest.rs`); never read for
     /// [`scope_agents`](super::scope_agents), whose callers show none.
     pub latest: Option<Latest>,
     /// The tool call the harness's classifier refused the agent since it
