@@ -46,7 +46,10 @@
 //! `--conversation` resume, so pm's start hook runs on PreInvocation, which
 //! fires before every model call, resumes included; the hook records the
 //! start at the first one since the launch and prints the composed prompt as
-//! an injected system message ([`session_start_output`]). Nothing fires
+//! an injected system message ([`session_start_output`]), and at every one
+//! stamps the agent's activity. pm installs no tool hook: a PreToolUse hook
+//! that prints anything, even `{}`, or exits non-zero overrides agy's
+//! approval of the call (verified on 1.5.23). Nothing fires
 //! before the first turn, so a spawn launches with a prompt (`-i`).
 //!
 //! **Turns.** There is no UserPromptSubmit. PreInvocation's payload tells a
@@ -60,7 +63,8 @@
 //! **Subagents** fire PreInvocation and Stop with their own conversation
 //! ids, `rootConversationId` naming the agent's, and the agent's
 //! environment (verified), so pm's hooks act only for the conversation
-//! recorded as the agent's session. agy ends the agent's turn while a
+//! recorded as the agent's session, but for the activity stamp: a subagent
+//! at work is the agent at work. agy ends the agent's turn while a
 //! subagent still runs, its Stop saying `fullyIdle: false` (verified):
 //! background work, to pm's waiter, which waits until every subagent has
 //! finished ([`subagent_event`]). A subagent runs from its first

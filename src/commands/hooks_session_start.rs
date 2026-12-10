@@ -26,7 +26,8 @@
 //! On a harness whose start hook fires before every model call
 //! ([`Harness::start_hook_repeats`], agy's PreInvocation), it records the
 //! start only at the first call since the agent's launch; every later
-//! call, a subagent's included, records nothing. A later call that opens
+//! call, a subagent's included, only stamps the agent's activity, which is
+//! all that shows a long agy turn at work. A later call that opens
 //! a turn the user typed ([`Harness::typed_prompt`]) in the agent's own
 //! conversation does what UserPromptSubmit does on other harnesses
 //! ([`hooks_user_prompt`]), which agy lacks; one no typed prompt opened
@@ -53,7 +54,7 @@ pub enum Started {
     /// Exit 0.
     Done,
     /// Exit 0: a [repeating](Harness::start_hook_repeats) start hook found
-    /// the start already recorded, and did nothing.
+    /// the start already recorded, and only stamped the agent's activity.
     Repeated,
     /// Exit 0: a repeating start hook found the user typing a turn, and did
     /// for it what UserPromptSubmit does; the agent, with this many
@@ -121,6 +122,7 @@ fn start(
     let payload = parse_payload(&normalized.to_string())?;
     if repeated(project_root, feature, agent_name, harness) {
         if payload.session_id != entry.session_id {
+            runtime::touch_activity(project_root, feature, agent_name)?;
             if let Some(event) = harness.subagent_event(&normalized, &entry.session_id) {
                 runtime::record_subagent(project_root, feature, agent_name, &event)?;
             }
@@ -160,6 +162,7 @@ fn start(
 /// started with a subagent's result. Either way the agent is busy, not at
 /// the idle or background marker its waiter left.
 fn resumed(project_root: &Path, feature: &str, agent: &str) -> Result<Started> {
+    runtime::touch_activity(project_root, feature, agent)?;
     let mut cleared = false;
     for kind in [WaitingKind::Idle, WaitingKind::Background] {
         cleared |= runtime::clear_waiting_if(project_root, feature, agent, kind)?;
@@ -167,7 +170,6 @@ fn resumed(project_root: &Path, feature: &str, agent: &str) -> Result<Started> {
     if !cleared {
         return Ok(Started::Repeated);
     }
-    runtime::touch_activity(project_root, feature, agent)?;
     let unread = crate::messages::unread_count(&paths::messages_dir(project_root), feature, agent);
     Ok(Started::Resumed(unread))
 }
@@ -636,17 +638,21 @@ mod tests {
         assert!(injected.starts_with("# Reviewer\n\nReview."), "{injected}");
         assert_eq!(recorded(), "c1");
 
-        // Later calls, and a subagent's, record and print nothing, and a
-        // subagent's leaves the agent idle.
+        // Later calls, and a subagent's, record and print nothing but the
+        // agent at work, and a subagent's leaves the agent idle.
+        let long_ago: jiff::Timestamp = "2026-01-01T00:00:00Z".parse().unwrap();
         for (conversation, invocation, last) in [
             ("c1", 1, "GENERIC"),
             ("sub", 0, "USER_INPUT"),
             // A turn pm's post opened: its step is not written yet.
             ("c1", 0, "PLANNER_RESPONSE"),
         ] {
+            runtime::set_activity(&root, "main", "reviewer", long_ago);
             let (started, output) = call(conversation, invocation, last);
             assert!(matches!(started, Started::Repeated), "{conversation}");
             assert_eq!(output, None);
+            let active = runtime::last_activity(&root, "main", "reviewer").unwrap();
+            assert!(active > long_ago, "{conversation}");
         }
         assert_eq!(recorded(), "c1");
         assert_eq!(
