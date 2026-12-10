@@ -10,7 +10,8 @@
 //! hides it.
 //!
 //! The **waiter** file, the **breaker**, the **stopped-loop** file and the
-//! **Stop hook log** are the waiter's own ([`waiter`]).
+//! **Stop hook log** are the waiter's own ([`waiter`]); the **subagent
+//! set** says what background work it waits on ([`running_subagents`]).
 //!
 //! The **activity stamp** is a file whose mtime is the agent's last sign of
 //! life: every pm hook invocation touches it.
@@ -73,11 +74,13 @@ mod inbound;
 mod latest;
 pub mod pr_poll;
 pub mod scheduled;
+mod subagents;
 pub use denial::*;
 pub use dialog::*;
 pub use ended::*;
 pub use inbound::*;
 pub use latest::*;
+pub use subagents::*;
 pub mod launch;
 pub use launch::*;
 pub mod turn_end;

@@ -45,10 +45,9 @@ the same), once per machine:
   API error ended, nor the closing of a Claude Code dialog only a
   notification reported (the auto-mode setup proposal); pm reads those from the
   tail of the session's transcript instead. Claude Code's "Teach auto mode
-  about your environment?" offer fires no hook at all, so the waiter reads
-  it, and the proposal's closing, off the agent's screen between turns: the
-  agent reads `asking` while either is up, though a message still wakes
-  it; remote input refuses to type while one shows over the input line.
+  about your environment?" offer fires no hook at all, so pm does not see
+  it: the agent reads `idle` while it shows, though remote input refuses to
+  type while it covers the input line.
   On Claude Code it also records a tool call auto mode refused, which
   reads `denied` once the agent is between turns, until it is next
   prompted.
@@ -283,9 +282,10 @@ from the others:
   duplicate wake, which then runs a turn that finds nothing unread.
 - **Subagents** run pm's hooks with the agent's environment; pm ignores
   their turns, so only the agent's own conversation is recorded, woken
-  and waited on. agy ends the agent's turn while a subagent still runs;
-  the agent reads `background` until the turn that takes its result ends,
-  and a message wakes it all the same. A conversation you start afresh in the agent's window
+  and waited on. agy ends the agent's turn while a subagent still runs:
+  the agent reads `background` until its subagents' hooks report them
+  finished, `busy` through the turn that takes a result, and `idle` once
+  none runs; a message wakes it all the same. A conversation you start afresh in the agent's window
   (agy's `/new`) is not recorded until the agent is restarted.
 - **Permissions.** Unset, agy's own default applies (auto mode, where your
   account has it). An `[agents.permissions]` row is passed as `--mode`

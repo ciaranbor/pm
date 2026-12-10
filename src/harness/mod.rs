@@ -45,7 +45,7 @@ pub(crate) use projection::project_by_copy;
 pub use projection::{Projection, ProjectionScope};
 pub use seams::config::{ConfigIssue, ConfigIssueKind};
 pub use seams::mode::ModeSwitch;
-pub use seams::never_idle::{WaitingEvent, Wake};
+pub use seams::never_idle::{SubagentEvent, WaitingEvent, Wake};
 pub use session_store::{
     AgentSession, Conversation, ExportJob, ImportOutcome, InUse, SessionStore,
 };

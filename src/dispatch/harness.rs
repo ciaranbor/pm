@@ -156,14 +156,17 @@ pub(super) fn run(cmd: HarnessCommands) -> Result<()> {
                 let started = commands::hooks_session_start::session_start();
                 // The harness is running now, so its window no longer reads
                 // as dead.
-                if let Started::Prompted(unread) = started {
+                if let Started::Prompted(unread) | Started::Resumed(unread) = started {
                     publish(AgentState::Busy, unread);
                 }
                 if !matches!(started, Started::Repeated) && running_agent().is_some() {
                     push();
                 }
                 match started {
-                    Started::Done | Started::Repeated | Started::Prompted(_) => Ok(()),
+                    Started::Done
+                    | Started::Repeated
+                    | Started::Prompted(_)
+                    | Started::Resumed(_) => Ok(()),
                     Started::Wait { harness, payload } => {
                         exit_unless_ok(commands::hooks_stop::wait_from(
                             harness,

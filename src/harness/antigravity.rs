@@ -58,13 +58,18 @@
 //! is not dropped.
 //!
 //! **Subagents** fire PreInvocation and Stop with their own conversation
-//! ids and the agent's environment (verified), so pm's hooks act only for
-//! the conversation recorded as the agent's session. agy ends the agent's
-//! turn while a subagent still runs, its Stop saying `fullyIdle: false`
-//! (verified): background work, to pm's waiter. The turn that takes a
-//! subagent's result can end with `fullyIdle: false` still, after the
-//! subagent is gone; the footer's dim `1 subagent(s)` clears about 3 s
-//! later, so the waiter reads the footer ([`input`]) for when it is.
+//! ids, `rootConversationId` naming the agent's, and the agent's
+//! environment (verified), so pm's hooks act only for the conversation
+//! recorded as the agent's session. agy ends the agent's turn while a
+//! subagent still runs, its Stop saying `fullyIdle: false` (verified):
+//! background work, to pm's waiter, which waits until every subagent has
+//! finished ([`subagent_event`]). A subagent runs from its first
+//! PreInvocation until its own Stop says `fullyIdle: true`; a Stop of its
+//! that says `false` is mid-life. The turn that takes a subagent's result
+//! ends with `fullyIdle: false` still, and the subagent's own last Stop
+//! can follow a few seconds later (verified on 1.5.24), so the agent reads
+//! `background` that long before `idle`. What a killed or failed
+//! subagent's Stop says is unverified.
 //!
 //! **Wake.** `agy agentapi send-message <conversation> <text>` starts a turn
 //! in an idle session ([`agentapi`]). It needs the session's server address
@@ -73,8 +78,9 @@
 //! ([`agentapi::from_tool_env`]), not by a hook. The Stop hook, synchronous,
 //! starts pm's waiter detached and returns at once; until a channel is
 //! recorded it blocks inside the turn instead and answers
-//! `{"decision":"continue"}`, stepping aside when the user types (agy queues
-//! that input behind the hook, [`input::queued`]).
+//! `{"decision":"continue"}`, stepping aside when the user types: agy
+//! queues that input behind the hook, and records it in its prompt history
+//! ([`history`]).
 //!
 //! **Sessions.** The conversation id is the session id; the transcript is
 //! JSONL in `brain/<id>/` ([`chat`]). A conversation resumed elsewhere
@@ -86,6 +92,7 @@
 
 pub(super) mod agentapi;
 pub(super) mod chat;
+pub(super) mod history;
 pub(super) mod hooks_file;
 pub(super) mod input;
 
@@ -97,7 +104,9 @@ use crate::error::Result;
 use crate::fs_utils::write_atomic;
 use crate::harness::probe::{self, Probe, parse_version};
 use crate::harness::spawn::{glob_literal, unguarded_note};
-use crate::harness::{LaunchContext, PreLaunch, Projection, ProjectionScope, SpawnSpec, Wake};
+use crate::harness::{
+    LaunchContext, PreLaunch, Projection, ProjectionScope, SpawnSpec, SubagentEvent, Wake,
+};
 use crate::state::runtime;
 use crate::tmux;
 
@@ -339,6 +348,25 @@ pub(super) fn hook_payload(mut payload: Value) -> Value {
         }
     }
     payload
+}
+
+/// What `payload`, a PreInvocation or Stop payload with or without pm's
+/// keys ([`hook_payload`] keeps agy's), says about a
+/// subagent of the agent's conversation `session`: running from any
+/// PreInvocation, finished at a Stop that says `fullyIdle: true`.
+pub(super) fn subagent_event(payload: &Value, session: &str) -> Option<SubagentEvent> {
+    let text = |key: &str| payload.get(key).and_then(Value::as_str);
+    let id = text("conversationId")?;
+    if session.is_empty() || id == session || text("rootConversationId") != Some(session) {
+        return None;
+    }
+    match text("hookEventName")? {
+        "PreInvocation" => Some(SubagentEvent::Running(id.to_string())),
+        "Stop" if payload.get("fullyIdle") == Some(&Value::Bool(true)) => {
+            Some(SubagentEvent::Finished(id.to_string()))
+        }
+        _ => None,
+    }
 }
 
 /// The prompt the user typed, when `payload`, a PreInvocation's with pm's

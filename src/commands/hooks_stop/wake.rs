@@ -11,9 +11,11 @@
 //! background, while background work runs, which the waiter file records
 //! too: a prompt clears the marker, and an interrupt can leave this waiter
 //! the agent's only one; or asking, while a subagent's dialog is still
-//! open, or one its screen shows, [`super::screen`]), then waits on the
-//! inbox. With messages unread it hands the continuation to the harness:
-//! at once when some are unread as it starts. The harness never ends an earlier waiter
+//! open), then waits on the inbox. On a harness whose background work is
+//! the subagents its hooks report ([`Harness::tracks_subagents`]), it marks
+//! the agent idle once none runs ([`runtime::running_subagents`]). With
+//! messages unread it hands the continuation to the harness: at once when
+//! some are unread as it starts. The harness never ends an earlier waiter
 //! as a later turn starts, so one can outlive several turns and fire
 //! mid-turn; each new one supersedes it, and a superseded waiter, or one
 //! whose harness is gone, ends without a word or a marker. Whatever is
@@ -31,7 +33,7 @@
 //! unread.
 
 use std::path::Path;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use crate::commands::agent_wait;
 use crate::commands::attention::AgentState;
@@ -44,9 +46,7 @@ use crate::harness::{Harness, Wake};
 use crate::messages;
 use crate::state::paths;
 use crate::state::runtime::{self, Breaker, Waiting, WaitingKind};
-use crate::tmux;
 
-use super::screen::Watch;
 use super::{background_work, hook_ended, parse_busy, read_stdin, sweep};
 
 /// Wasted wakes in a row that stop the loop.
@@ -120,12 +120,7 @@ pub(super) fn run_on(
         scope: &scope,
         name: &agent,
     };
-    let pane = tmux::own_pane(sweeper.tmux_server);
-    let capture = || {
-        let pane = pane.as_deref()?;
-        tmux::capture_screen(sweeper.tmux_server, pane).ok()
-    };
-    let waited = wait(at, busy, sweeper, on_turn, capture, |interval| {
+    let waited = wait(at, busy, sweeper, on_turn, |interval| {
         std::thread::sleep(interval);
         !caller.alive()
     });
@@ -275,15 +270,14 @@ fn wait_in_turn(
 /// How often a turn waiter checks the inbox, as [`agent_wait`] does.
 const POLL: Duration = Duration::from_secs(2);
 
-/// Wait for `agent`'s inbox as its newest waiter, watching its screen
-/// ([`Watch`]), which `capture` returns. `gone` sleeps up to the poll
-/// interval and returns whether the harness that ran the waiter is gone.
+/// Wait for `agent`'s inbox as its newest waiter. `gone` sleeps up to the
+/// poll interval and returns whether the harness that ran the waiter is
+/// gone.
 fn wait(
     at: AgentAt<'_>,
     busy: bool,
     sweeper: Sweeper<'_>,
     on_turn: &mut dyn FnMut(AgentState, u32),
-    capture: impl FnMut() -> Option<String>,
     mut gone: impl FnMut(Duration) -> bool,
 ) -> Result<Waited> {
     let AgentAt {
@@ -296,9 +290,13 @@ fn wait(
     let waiter = std::process::id();
     let newest = || runtime::read_waiter(project_root, scope, agent) == Some(waiter);
     let started = jiff::Timestamp::now();
+    // agy's turn that takes a subagent's result can report background work
+    // after the subagent is gone.
+    let busy = busy
+        && (!harness.tracks_subagents()
+            || !runtime::running_subagents(project_root, scope, agent).is_empty());
     hooks_dialog::close_with_turn(project_root, scope, agent)?;
     runtime::take_waiter(project_root, scope, agent, waiter, busy.then_some(started))?;
-    let woken_through = runtime::take_woken_through(project_root, scope, agent);
     if runtime::loop_tripped(project_root, scope, agent).is_some() {
         log("the loop is stopped: ends at once");
         return Ok(Waited::Ended);
@@ -310,35 +308,30 @@ fn wait(
     // After `immediate`: a send this delivers arrives during the wait, so a
     // wake for it is never counted wasted.
     sweep(project_root, scope, agent, sweeper);
-    let mut marked = None;
     if !immediate {
         let waiting = hooks_waiting::between_turns(project_root, scope, agent, harness, started);
         log(&format!("nothing unread: waits, marked {:?}", waiting.kind));
         runtime::write_waiting(project_root, scope, agent, &waiting)?;
         on_turn(hooks_waiting::state_of(&waiting), 0);
-        let until = harness
-            .unhooked_dialog_window()
-            .map(|window| Instant::now() + window);
-        let mut watch = Watch::new(at, woken_through, started, until, capture);
-        let mut watch_screen = |on_turn: &mut dyn FnMut(AgentState, u32)| match watch.check() {
-            Ok(Some(state)) => {
-                log(&format!("its screen says it is {state:?}"));
-                on_turn(state, 0);
-            }
-            Ok(None) => {}
-            Err(e) => log(&format!("could not mark what its screen shows: {e}")),
-        };
-        watch_screen(on_turn);
+        let end_background =
+            |on_turn: &mut dyn FnMut(AgentState, u32)| match end_background(at, waiter, started) {
+                Ok(true) => {
+                    log("its subagents have finished: idle");
+                    on_turn(AgentState::Idle, 0);
+                }
+                Ok(false) => {}
+                Err(e) => log(&format!("could not end its background marker: {e}")),
+            };
+        end_background(on_turn);
         let mut ended = false;
         agent_wait::agent_wait_while(project_root, scope, agent, None, None, |d| {
             ended = gone(d) || !newest();
             if !ended {
                 sweep(project_root, scope, agent, sweeper);
-                watch_screen(on_turn);
+                end_background(on_turn);
             }
             !ended
         })?;
-        marked = watch.marked().cloned();
         if ended || !newest() {
             log(if newest() {
                 "its harness is gone: ends"
@@ -360,26 +353,18 @@ fn wait(
     } else {
         "a message arrived: wakes the agent"
     });
-    // The screen may have turned the waiter's background marker idle.
+    // Its subagents finishing may have turned the background marker idle.
     let marker = if runtime::waiter_background(project_root, scope, agent).is_some() {
         WaitingKind::Background
     } else {
         WaitingKind::Idle
     };
     // The turn the wake starts ends what the waiter marked: its own marker,
-    // or a dialog's it kept, which then stands for an agent mid-turn. A
-    // dialog's detail its screen doesn't show is kept for the next waiter.
+    // or a dialog's it kept, which then stands for an agent mid-turn.
     if !runtime::clear_waiting_if(project_root, scope, agent, marker)?
         && let Some(held) =
             runtime::read_waiting(project_root, scope, agent).filter(|w| w.between_turns)
     {
-        if held.kind == WaitingKind::Dialog
-            && held.subagent.is_none()
-            && marked.as_ref() != Some(&held)
-            && let Some(detail) = &held.detail
-        {
-            runtime::write_woken_through(project_root, scope, agent, detail)?;
-        }
         let held = Waiting {
             between_turns: false,
             ..held
@@ -396,6 +381,42 @@ fn wait(
         scope,
         agent,
     )?))
+}
+
+/// Mark the agent idle, and its waiter waiting on its inbox alone, once
+/// none of the subagents its background marker stands for runs, on a
+/// harness that [tracks them](Harness::tracks_subagents). Only the marker
+/// `waiter`, which began waiting at `started`, wrote, and only while it is
+/// the agent's waiter: a newer one's stands. Returns whether it did.
+fn end_background(at: AgentAt<'_>, waiter: u32, started: jiff::Timestamp) -> Result<bool> {
+    let AgentAt {
+        harness,
+        project_root,
+        scope,
+        name: agent,
+    } = at;
+    if !harness.tracks_subagents() {
+        return Ok(false);
+    }
+    let Some(held) = runtime::read_waiting(project_root, scope, agent)
+        .filter(|w| w.kind == WaitingKind::Background && w.between_turns && w.since == started)
+    else {
+        return Ok(false);
+    };
+    if runtime::read_waiter(project_root, scope, agent) != Some(waiter)
+        || !runtime::running_subagents(project_root, scope, agent).is_empty()
+    {
+        return Ok(false);
+    }
+    let idle = Waiting {
+        between_turns: true,
+        ..Waiting::now(WaitingKind::Idle, None)
+    };
+    if !runtime::replace_waiting_if(project_root, scope, agent, &held, &idle)? {
+        return Ok(false);
+    }
+    runtime::take_waiter(project_root, scope, agent, waiter, None)?;
+    Ok(true)
 }
 
 /// Count this wake on the breaker; `immediate` when it found messages
@@ -476,10 +497,6 @@ mod tests {
         assert_eq!(waited, Waited::Ended);
     }
 
-    fn claude_screen(name: &str) -> String {
-        crate::testing::screen_fixture(&format!("claude-code-{name}"))
-    }
-
     fn at(root: &Path) -> AgentAt<'_> {
         AgentAt {
             harness: Harness::ClaudeCode,
@@ -536,14 +553,9 @@ mod tests {
             .unwrap();
         super::super::tests::due_send(&root, "implementer");
 
-        let waited = wait(
-            at(&root),
-            false,
-            sweeper(&server),
-            &mut |_, _| {},
-            || None,
-            |_| panic!("waited on a due send"),
-        )
+        let waited = wait(at(&root), false, sweeper(&server), &mut |_, _| {}, |_| {
+            panic!("waited on a due send")
+        })
         .unwrap();
 
         assert_eq!(
@@ -557,136 +569,103 @@ mod tests {
     }
 
     #[test]
-    fn a_waiter_marks_the_agent_asking_while_its_screen_shows_a_dialog() {
+    fn an_agy_waiter_stays_background_until_its_subagents_finish() {
+        use crate::harness::SubagentEvent;
         let dir = tempdir().unwrap();
         let root = dir.path();
-        let closed = std::cell::Cell::new(false);
+        let subagent = |event| runtime::record_subagent(root, "login", "implementer", &event);
+        subagent(SubagentEvent::Running("sub".into())).unwrap();
+        let agy = AgentAt {
+            harness: Harness::Antigravity,
+            ..at(root)
+        };
         let mut polls = 0;
         let mut turns = Vec::new();
 
         let waited = wait(
-            at(root),
-            false,
+            agy,
+            true,
             NO_SWEEP,
             &mut |state, _| turns.push(state),
-            || {
-                Some(claude_screen(if closed.get() {
-                    "draft"
-                } else {
-                    "teach-below"
-                }))
-            },
             |_| {
                 polls += 1;
-                closed.set(polls >= 2);
-                polls == 4
+                if polls == 2 {
+                    subagent(SubagentEvent::Finished("sub".into())).unwrap();
+                }
+                polls == 3
             },
         )
         .unwrap();
 
         assert_eq!(waited, Waited::Ended);
+        assert_eq!(turns, [AgentState::Background, AgentState::Idle]);
+        let marker = runtime::read_waiting(root, "login", "implementer").unwrap();
+        assert_eq!(marker.kind, WaitingKind::Idle);
         assert_eq!(
-            turns,
-            [AgentState::Idle, AgentState::Asking, AgentState::Idle]
+            runtime::waiter_background(root, "login", "implementer"),
+            None
         );
     }
 
     #[test]
-    fn a_wake_after_the_screen_ends_background_work_leaves_no_marker() {
+    fn an_agy_turn_reporting_background_with_no_subagent_running_waits_idle() {
         let dir = tempdir().unwrap();
         let root = dir.path();
-        let messages = paths::messages_dir(root);
         let agy = AgentAt {
             harness: Harness::Antigravity,
             ..at(root)
         };
-        let waited = wait(
+        let mut turns = Vec::new();
+
+        wait(
             agy,
             true,
             NO_SWEEP,
-            &mut |_, _| {},
-            || Some("> \n? for shortcuts   auto\n".into()),
-            |_| {
-                messages::send(&messages, "login", "implementer", "qa", "hi").unwrap();
-                false
-            },
-        )
-        .unwrap();
-
-        assert!(matches!(waited, Waited::Wake(_)));
-        assert_eq!(runtime::read_waiting(root, "login", "implementer"), None);
-    }
-
-    /// Runs a waiter that a message wakes once `open` has marked a dialog
-    /// between turns; then the next waiter, its agent's screen showing
-    /// `screen`. Returns the next waiter's marker.
-    fn wake_through(root: &Path, open: impl Fn(), screen: &str) -> Waiting {
-        let messages = paths::messages_dir(root);
-        let mut polls = 0;
-        let waited = wait(
-            at(root),
-            false,
-            NO_SWEEP,
-            &mut |_, _| {},
-            || Some(claude_screen(screen)),
-            |_| {
-                polls += 1;
-                if polls == 1 {
-                    open();
-                    messages::send(&messages, "login", "implementer", "qa", "hi").unwrap();
-                }
-                false
-            },
-        )
-        .unwrap();
-        assert!(matches!(waited, Waited::Wake(_)));
-        messages::next(&messages, "login", "implementer", "qa@login").unwrap();
-        runtime::clear_waiting(root, "login", "implementer").unwrap();
-
-        let proposal = claude_screen("proposal");
-        wait(
-            at(root),
-            false,
-            NO_SWEEP,
-            &mut |_, _| {},
-            || Some(proposal.clone()),
+            &mut |state, _| turns.push(state),
             |_| true,
         )
         .unwrap();
-        runtime::read_waiting(root, "login", "implementer").unwrap()
-    }
 
-    #[test]
-    fn a_proposal_a_wake_ran_a_turn_through_still_asks_after_it() {
-        let dir = tempdir().unwrap();
-        let root = dir.path();
-        let notified = Waiting {
-            between_turns: true,
-            ..Waiting::now(
-                WaitingKind::Dialog,
-                Some("Auto-mode setup proposal is ready for review".into()),
-            )
-        };
-        let open = || runtime::write_waiting(root, "login", "implementer", &notified).unwrap();
-
-        let marker = wake_through(root, open, "proposal");
-
-        assert_eq!(marker.kind, WaitingKind::Dialog);
+        assert_eq!(turns, [AgentState::Idle]);
         assert_eq!(
-            marker.describe(),
-            "Auto-mode setup proposal is ready for review"
+            runtime::waiter_background(root, "login", "implementer"),
+            None
         );
     }
 
     #[test]
-    fn a_title_read_off_the_screen_is_not_carried_to_another_dialog() {
+    fn ending_background_leaves_a_busy_agent_and_a_newer_waiter_s_marker_alone() {
         let dir = tempdir().unwrap();
         let root = dir.path();
+        let agy = AgentAt {
+            harness: Harness::Antigravity,
+            ..at(root)
+        };
+        let started = jiff::Timestamp::now();
+        let background = |since| Waiting {
+            since,
+            between_turns: true,
+            ..Waiting::now(WaitingKind::Background, None)
+        };
 
-        let marker = wake_through(root, || {}, "teach-below");
+        runtime::take_waiter(root, "login", "implementer", 1, Some(started)).unwrap();
+        assert!(!end_background(agy, 1, started).unwrap(), "no marker: busy");
+        assert_eq!(runtime::read_waiting(root, "login", "implementer"), None);
 
-        assert_eq!(marker.kind, WaitingKind::Dialog);
-        assert_eq!(marker.detail, None);
+        let newer = started + jiff::SignedDuration::from_secs(1);
+        runtime::take_waiter(root, "login", "implementer", 2, Some(newer)).unwrap();
+        runtime::write_waiting(root, "login", "implementer", &background(newer)).unwrap();
+        assert!(!end_background(agy, 1, started).unwrap());
+        assert_eq!(
+            runtime::read_waiting(root, "login", "implementer"),
+            Some(background(newer))
+        );
+        assert_eq!(runtime::read_waiter(root, "login", "implementer"), Some(2));
+
+        assert!(
+            end_background(agy, 2, newer).unwrap(),
+            "its own marker ends"
+        );
     }
 
     #[test]
@@ -715,7 +694,6 @@ mod tests {
             false,
             NO_SWEEP,
             &mut |state, _| turns.push(state),
-            || None,
             |_| true,
         )
         .unwrap();
