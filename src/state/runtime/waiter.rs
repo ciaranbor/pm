@@ -22,7 +22,6 @@ use crate::error::Result;
 use crate::fs_utils::write_atomic;
 
 const WAITER_FILE: &str = "waiter";
-const WOKEN_THROUGH_FILE: &str = "woken-through";
 const BREAKER_FILE: &str = "breaker.json";
 const TRIPPED_FILE: &str = "loop-tripped";
 const STOP_LOG: &str = "stop-hook.log";
@@ -65,26 +64,6 @@ pub fn waiter_background(project_root: &Path, scope: &str, agent: &str) -> Optio
     let text = waiter_file(project_root, scope, agent)?;
     let since = text.split_whitespace().nth(1)?;
     since.parse().ok()
-}
-
-/// Record `detail`, what the dialog the waiter woke the agent through
-/// says, for the next waiter: the woken turn's prompt clears the marker.
-pub fn write_woken_through(
-    project_root: &Path,
-    scope: &str,
-    agent: &str,
-    detail: &str,
-) -> Result<()> {
-    let file = agent_dir(project_root, scope, agent)?.join(WOKEN_THROUGH_FILE);
-    write_atomic(&file, detail.as_bytes())
-}
-
-/// Take what [`write_woken_through`] recorded, if anything, removing it.
-pub fn take_woken_through(project_root: &Path, scope: &str, agent: &str) -> Option<String> {
-    let file = agent_file(project_root, scope, agent, WOKEN_THROUGH_FILE);
-    let detail = std::fs::read_to_string(&file).ok();
-    let _ = std::fs::remove_file(&file);
-    detail
 }
 
 /// What the waiter's breaker knew at its last wake.

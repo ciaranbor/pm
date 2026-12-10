@@ -240,6 +240,7 @@ pub(super) fn spawn_session_with_config(
     let startup = runtime::Waiting::now(runtime::WaitingKind::Startup, None);
     runtime::write_waiting(params.project_root, params.feature, name, &startup)?;
     runtime::reset_loop(params.project_root, params.feature, name)?;
+    runtime::clear_subagents(params.project_root, params.feature, name)?;
     let stamp =
         crate::commands::launch_stamp::stamp(params.project_root, effective_definition, &launch)?;
     runtime::write_launch_stamp(params.project_root, params.feature, name, &stamp)?;

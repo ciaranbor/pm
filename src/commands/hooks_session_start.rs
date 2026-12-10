@@ -29,7 +29,9 @@
 //! call, a subagent's included, records nothing. A later call that opens
 //! a turn the user typed ([`Harness::typed_prompt`]) in the agent's own
 //! conversation does what UserPromptSubmit does on other harnesses
-//! ([`hooks_user_prompt`]), which agy lacks.
+//! ([`hooks_user_prompt`]), which agy lacks; one no typed prompt opened
+//! ends the idle or background marker its waiter left. A subagent's call
+//! records the subagent running ([`Harness::subagent_event`]).
 //!
 //! Non-agent sessions (no `PM_AGENT_NAME` env var) are silently ignored.
 
@@ -43,7 +45,7 @@ use crate::error::Result;
 use crate::harness::Harness;
 use crate::state::agent::AgentRegistry;
 use crate::state::paths;
-use crate::state::runtime::{self, SessionPath};
+use crate::state::runtime::{self, SessionPath, WaitingKind};
 use crate::state::workflow;
 
 /// What is left to do once the start is recorded.
@@ -57,6 +59,10 @@ pub enum Started {
     /// for it what UserPromptSubmit does; the agent, with this many
     /// messages unread, is busy.
     Prompted(u32),
+    /// Exit 0: a repeating start hook found the agent's own conversation
+    /// running a turn no prompt opened while its waiter had it idle or in
+    /// the background; the agent, with this many messages unread, is busy.
+    Resumed(u32),
     /// Run `harness`'s waiter ([`hooks_stop::wait_from`]) on the hook's
     /// payload.
     Wait { harness: Harness, payload: String },
@@ -114,11 +120,14 @@ fn start(
     let normalized = harness.hook_payload(raw);
     let payload = parse_payload(&normalized.to_string())?;
     if repeated(project_root, feature, agent_name, harness) {
-        let Some(prompt) = harness
-            .typed_prompt(&normalized)
-            .filter(|_| payload.session_id == entry.session_id)
-        else {
+        if payload.session_id != entry.session_id {
+            if let Some(event) = harness.subagent_event(&normalized, &entry.session_id) {
+                runtime::record_subagent(project_root, feature, agent_name, &event)?;
+            }
             return Ok((Started::Repeated, None));
+        }
+        let Some(prompt) = harness.typed_prompt(&normalized) else {
+            return Ok((resumed(project_root, feature, agent_name)?, None));
         };
         hooks_user_prompt::on_prompt(project_root, feature, agent_name, &prompt)?;
         let unread =
@@ -143,6 +152,24 @@ fn start(
         Started::Done
     };
     Ok((started, output))
+}
+
+/// A model call of the agent's own conversation that no typed prompt
+/// opened, on a [repeating](Harness::start_hook_repeats) start hook: a turn
+/// pm's wake started, which cleared the marker already, or one the harness
+/// started with a subagent's result. Either way the agent is busy, not at
+/// the idle or background marker its waiter left.
+fn resumed(project_root: &Path, feature: &str, agent: &str) -> Result<Started> {
+    let mut cleared = false;
+    for kind in [WaitingKind::Idle, WaitingKind::Background] {
+        cleared |= runtime::clear_waiting_if(project_root, feature, agent, kind)?;
+    }
+    if !cleared {
+        return Ok(Started::Repeated);
+    }
+    runtime::touch_activity(project_root, feature, agent)?;
+    let unread = crate::messages::unread_count(&paths::messages_dir(project_root), feature, agent);
+    Ok(Started::Resumed(unread))
 }
 
 /// Whether this run of a [repeating](Harness::start_hook_repeats) start
@@ -574,6 +601,7 @@ mod tests {
             std::fs::write(&transcript, format!("{{\"type\": \"{last_step}\"}}\n")).unwrap();
             let payload = serde_json::json!({
                 "conversationId": conversation,
+                "rootConversationId": "c1",
                 "hookEventName": "PreInvocation",
                 "transcriptPath": transcript,
                 "invocationNum": invocation,
@@ -589,13 +617,14 @@ mod tests {
                 .session_id
                 .clone()
         };
-        let idle = || {
+        let mark = |kind| {
             let marker = Waiting {
                 between_turns: true,
-                ..Waiting::now(WaitingKind::Idle, None)
+                ..Waiting::now(kind, None)
             };
             runtime::write_waiting(&root, "main", "reviewer", &marker).unwrap();
         };
+        let idle = || mark(WaitingKind::Idle);
 
         // The first model call records the start and injects the role.
         let (started, output) = call("c1", 0, "USER_INPUT");
@@ -607,8 +636,8 @@ mod tests {
         assert!(injected.starts_with("# Reviewer\n\nReview."), "{injected}");
         assert_eq!(recorded(), "c1");
 
-        // Later calls, and a subagent's, record and print nothing.
-        idle();
+        // Later calls, and a subagent's, record and print nothing, and a
+        // subagent's leaves the agent idle.
         for (conversation, invocation, last) in [
             ("c1", 1, "GENERIC"),
             ("sub", 0, "USER_INPUT"),
@@ -620,7 +649,26 @@ mod tests {
             assert_eq!(output, None);
         }
         assert_eq!(recorded(), "c1");
+        assert_eq!(
+            runtime::running_subagents(&root, "main", "reviewer"),
+            ["sub".to_string()].into(),
+            "a subagent's call records it running"
+        );
+        mark(WaitingKind::Background);
+        let (started, _) = call("sub", 1, "GENERIC");
+        assert!(matches!(started, Started::Repeated));
         assert!(runtime::read_waiting(&root, "main", "reviewer").is_some());
+
+        // A turn of its own no prompt opened, as agy runs one with a
+        // subagent's result, ends the waiter's background or idle marker:
+        // it is busy.
+        for kind in [WaitingKind::Background, WaitingKind::Idle] {
+            mark(kind);
+            let (started, _) = call("c1", 0, "PLANNER_RESPONSE");
+            assert!(matches!(started, Started::Resumed(0)), "{kind:?}");
+            assert_eq!(runtime::read_waiting(&root, "main", "reviewer"), None);
+        }
+        idle();
 
         // A turn the user typed is a prompt, as UserPromptSubmit reports
         // one elsewhere: the agent is busy again.

@@ -27,7 +27,6 @@
 //! turn ends.
 
 mod detach;
-mod screen;
 mod wake;
 
 pub(crate) use wake::is_loop_notice;
@@ -42,9 +41,9 @@ use crate::commands::attention::AgentState;
 use crate::commands::msg_scheduled::{self, Sweeper};
 use crate::harness::{Harness, Wake};
 use crate::messages;
+use crate::state::agent::AgentRegistry;
 use crate::state::paths;
 use crate::state::runtime::{self, Waiting, WaitingKind};
-use crate::tmux;
 
 use crate::commands::hook_process::{Caller, Signals};
 
@@ -126,7 +125,7 @@ fn sweep(project_root: &std::path::Path, scope: &str, agent: &str, sweeper: Swee
 /// it sent the signal, or the wait failed — prints the reason as a
 /// `systemMessage`, which opencode's plugin reports as the hook's failure.
 /// It steps aside, letting the turn end, once the user has typed input the
-/// harness queues behind it ([`Harness::input_queued`]).
+/// harness queues behind it ([`Harness::typed_since`]).
 fn blocking(
     harness: Option<Harness>,
     sweeper: Sweeper<'_>,
@@ -146,14 +145,8 @@ fn blocking(
     let log = |line: &str| runtime::log_stop_hook(&project_root, &scope, &agent, line);
     log("blocking hook");
     let signals = Signals::install();
-    let pane = harness.and_then(|_| tmux::own_pane(sweeper.tmux_server));
-    let queued = || {
-        let (Some(harness), Some(pane)) = (harness, pane.as_deref()) else {
-            return false;
-        };
-        tmux::capture_screen(sweeper.tmux_server, pane)
-            .is_ok_and(|screen| harness.input_queued(&screen))
-    };
+    let started = jiff::Timestamp::now();
+    let typed = typed_check(harness, &project_root, &scope, &agent, started);
     let decided = wait_and_decide(
         &project_root,
         &scope,
@@ -174,7 +167,7 @@ fn blocking(
             if !caller.alive() {
                 return Some(Ended::HarnessGone);
             }
-            queued().then_some(Ended::Yielded)
+            typed().then_some(Ended::Yielded)
         },
     );
     match &decided {
@@ -208,6 +201,31 @@ fn blocking(
     let message = format!("pm: Stop hook {why}; this agent is unarmed");
     print!("{}", json!({ "systemMessage": message }));
     0
+}
+
+/// Whether the user has typed a prompt to `agent`'s session since `started`,
+/// for the blocking hook of `harness`; never for opencode's plugin's.
+fn typed_check(
+    harness: Option<Harness>,
+    project_root: &std::path::Path,
+    scope: &str,
+    agent: &str,
+    started: jiff::Timestamp,
+) -> impl Fn() -> bool {
+    let lookup = || {
+        let session = AgentRegistry::load(&paths::agents_dir(project_root), scope)
+            .ok()?
+            .get(agent)
+            .map(|e| e.session_id.clone())
+            .filter(|id| !id.is_empty())?;
+        Some((session, paths::home_dir().ok()?))
+    };
+    let session_home = harness.and_then(|harness| Some((harness, lookup()?)));
+    move || {
+        session_home
+            .as_ref()
+            .is_some_and(|(harness, (session, home))| harness.typed_since(home, session, started))
+    }
 }
 
 /// Record that the hook ended without the agent getting a decision, so it

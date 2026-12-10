@@ -106,28 +106,35 @@ impl Harness {
         }
     }
 
-    /// Whether this harness's screen shows its background work, which its
-    /// turn-end report can say runs after it ended (agy's subagents): the
-    /// waiter then reads it with [`background_on_screen`](Self::background_on_screen).
-    pub fn shows_background(self) -> bool {
-        matches!(self, Harness::Antigravity)
-    }
-
-    /// Whether background work still runs, or a turn it started, as
-    /// `screen` shows it, for a harness that [shows it](Self::shows_background).
-    pub fn background_on_screen(self, screen: &str) -> bool {
+    /// What `payload`, a payload of one of this harness's hooks run
+    /// in the agent's environment, says about a subagent of `session`, the
+    /// agent's own conversation, that runs on after its turn ended; `None`
+    /// for a harness whose hooks don't report subagents, which then never
+    /// end background work this way.
+    pub fn subagent_event(
+        self,
+        payload: &serde_json::Value,
+        session: &str,
+    ) -> Option<SubagentEvent> {
         match self {
-            Harness::Antigravity => antigravity::input::subagents_or_turn_running(screen),
-            Harness::ClaudeCode | Harness::Codex | Harness::OpenCode => false,
+            Harness::Antigravity => antigravity::subagent_event(payload, session),
+            Harness::ClaudeCode | Harness::Codex | Harness::OpenCode => None,
         }
     }
 
-    /// Whether `screen` shows input the user typed queued behind a turn,
-    /// for a harness that holds typed input while a Stop hook blocks: the
-    /// hook then steps aside so it runs.
-    pub fn input_queued(self, screen: &str) -> bool {
+    /// Whether this harness's background work is only the subagents its
+    /// hooks report ([`subagent_event`](Self::subagent_event)), so the
+    /// waiter ends its background marker once none runs.
+    pub fn tracks_subagents(self) -> bool {
+        matches!(self, Harness::Antigravity)
+    }
+
+    /// Whether the user submitted a prompt to conversation `session` at or
+    /// after `since`, as a harness that holds typed input while a Stop hook
+    /// blocks records it under `home`: the hook then steps aside so it runs.
+    pub fn typed_since(self, home: &Path, session: &str, since: Timestamp) -> bool {
         match self {
-            Harness::Antigravity => antigravity::input::queued(screen),
+            Harness::Antigravity => antigravity::history::typed_since(home, session, since),
             Harness::ClaudeCode | Harness::Codex | Harness::OpenCode => false,
         }
     }
@@ -247,32 +254,6 @@ impl Harness {
         }
     }
 
-    /// How long after a turn ends a dialog that no hook reports can take to
-    /// be drawn, for a harness that draws such dialogs between turns, or
-    /// dialogs no hook reports closing, which only its screen shows
-    /// ([`screen_dialog`](Self::screen_dialog)); `None` for one that draws
-    /// none.
-    pub fn unhooked_dialog_window(self) -> Option<std::time::Duration> {
-        match self {
-            Harness::ClaudeCode => Some(claude_code::screen::OPENS_WITHIN),
-            Harness::Codex | Harness::OpenCode | Harness::Antigravity => None,
-        }
-    }
-
-    /// The marker, between turns, for the dialog this harness's `screen`,
-    /// captured with its escape sequences, shows beside its input line;
-    /// `None` when it shows none.
-    pub fn screen_dialog(self, screen: &str) -> Option<Waiting> {
-        let shown = match self {
-            Harness::ClaudeCode => claude_code::screen::dialog(screen)?,
-            Harness::Codex | Harness::OpenCode | Harness::Antigravity => return None,
-        };
-        Some(Waiting {
-            between_turns: true,
-            ..Waiting::now(WaitingKind::Dialog, shown.title)
-        })
-    }
-
     /// Why this agent's never-idle loop stopped itself, if it did: pm's
     /// waiter records it, opencode's plugin in a file of its own.
     pub fn loop_stopped(self, project_root: &Path, scope: &str, agent: &str) -> Option<String> {
@@ -345,4 +326,14 @@ pub enum WaitingEvent {
     Clear,
     /// A subagent is working again: clear a marker it set, and only that.
     ClearSubagent(String),
+}
+
+/// A subagent's start or end, as the harness's hooks report it
+/// ([`Harness::subagent_event`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SubagentEvent {
+    /// The subagent with this conversation id runs.
+    Running(String),
+    /// It has finished.
+    Finished(String),
 }

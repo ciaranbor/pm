@@ -7,7 +7,8 @@
 //!
 //! A turn end of a conversation other than the agent's recorded session —
 //! a subagent's, whose hooks run with the agent's environment — is let
-//! end at once.
+//! end at once, recording the subagent finished when it says so
+//! ([`Harness::subagent_event`]).
 //!
 //! Until the session has an inbound channel to post to, the hook blocks
 //! instead ([`super::blocking`]), and so it does should the waiter fail to
@@ -52,7 +53,21 @@ pub(super) fn run(
         print!("{}", allow_decision());
         return 0;
     };
-    if !own_conversation(&project_root, &scope, &agent, harness, &payload) {
+    let session = recorded_session(&project_root, &scope, &agent);
+    if !own_conversation(&session, harness, &payload) {
+        let event = serde_json::from_str(&payload)
+            .ok()
+            .and_then(|raw| harness.subagent_event(&raw, &session));
+        if let Some(event) = event
+            && let Err(e) = runtime::record_subagent(&project_root, &scope, &agent, &event)
+        {
+            runtime::log_stop_hook(
+                &project_root,
+                &scope,
+                &agent,
+                &format!("could not record {event:?}: {e}"),
+            );
+        }
         print!("{}", allow_decision());
         return 0;
     }
@@ -82,24 +97,22 @@ pub(super) fn run(
     }
 }
 
-/// Whether `payload` is the turn end of the conversation recorded as
-/// `agent`'s session, or of one before any is: a subagent's runs the hook
-/// with the agent's environment, and must neither wait nor take its waiter.
-fn own_conversation(
-    project_root: &Path,
-    scope: &str,
-    agent: &str,
-    harness: Harness,
-    payload: &str,
-) -> bool {
+/// The session recorded for `agent`; empty before any is.
+fn recorded_session(project_root: &Path, scope: &str, agent: &str) -> String {
+    AgentRegistry::load(&paths::agents_dir(project_root), scope)
+        .ok()
+        .and_then(|r| r.get(agent).map(|e| e.session_id.clone()))
+        .unwrap_or_default()
+}
+
+/// Whether `payload` is the turn end of `recorded`, the agent's session, or
+/// of any conversation before one is: a subagent's runs the hook with the
+/// agent's environment, and must neither wait nor take its waiter.
+fn own_conversation(recorded: &str, harness: Harness, payload: &str) -> bool {
     let conversation = serde_json::from_str(payload)
         .ok()
         .map(|raw| harness.hook_payload(raw))
         .and_then(|p| p.get("session_id")?.as_str().map(str::to_string));
-    let recorded = AgentRegistry::load(&paths::agents_dir(project_root), scope)
-        .ok()
-        .and_then(|r| r.get(agent).map(|e| e.session_id.clone()))
-        .unwrap_or_default();
     match conversation {
         Some(conversation) => recorded.is_empty() || conversation == recorded,
         None => true,
@@ -146,7 +159,8 @@ mod tests {
         };
         let own = |conversation: &str| {
             let payload = serde_json::json!({"conversationId": conversation}).to_string();
-            own_conversation(root, "login", "qa", Harness::Antigravity, &payload)
+            let recorded = recorded_session(root, "login", "qa");
+            own_conversation(&recorded, Harness::Antigravity, &payload)
         };
         register("c1");
         assert!(own("c1"));

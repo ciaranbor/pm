@@ -8,20 +8,14 @@
 //! shows `-- INSERT --` in INSERT mode and nothing in NORMAL mode, where
 //! typed keys are commands; `i` enters INSERT mode. pm's spawn sets
 //! `vimInsertFirst`, so a session starts in INSERT mode and Enter submits.
-//!
-//! Input typed while a turn runs, or while a Stop hook blocks, is queued
-//! above the line as `▸ … (alt+m to send immediately)`.
 
 use std::path::Path;
 
-use crate::harness::screen::{plain_text, visible_text};
+use crate::harness::screen::visible_text;
 
 const PROMPT: char = '>';
 const PLACEHOLDER_COLOUR: &str = "\x1b[90m";
 const VIM_INSERT: &str = "-- INSERT --";
-const QUEUED: &str = "to send immediately)";
-const SUBAGENTS: &str = "subagent(s)";
-const TURN_RUNNING: &str = "esc to cancel";
 
 /// One Escape ends the turn; a second offers to rewind.
 pub(in crate::harness) const INTERRUPT_KEYS: &[&str] = &["Escape"];
@@ -40,27 +34,6 @@ pub(in crate::harness) fn text_mode_key(
     home: &Path,
 ) -> Option<(&'static str, &'static str)> {
     (vim_normal(screen, home) && line_empty(screen) == Some(true)).then_some(("i", "BSpace"))
-}
-
-/// Whether agy's footer shows subagents still running (`subagent(s)`,
-/// drawn dim), or a turn running (`esc to cancel`): the one agy starts
-/// with a subagent's result, whose end fires Stop again.
-pub(in crate::harness) fn subagents_or_turn_running(screen: &str) -> bool {
-    screen
-        .lines()
-        .rev()
-        .find(|line| !plain_text(line).trim().is_empty())
-        .is_some_and(|footer| {
-            let footer = plain_text(footer);
-            footer.contains(SUBAGENTS) || footer.trim_start().starts_with(TURN_RUNNING)
-        })
-}
-
-/// Whether input the user typed waits queued behind the running turn.
-pub(in crate::harness) fn queued(screen: &str) -> bool {
-    screen
-        .lines()
-        .any(|line| visible_text(line).trim_end().ends_with(QUEUED))
 }
 
 fn line_empty(screen: &str) -> Option<bool> {
@@ -149,29 +122,5 @@ mod tests {
         assert_eq!(text_mode_key(&screen(DRAFT, ""), home), None);
         assert_eq!(is_empty(&screen(EMPTY, INSERT), home), Some(true));
         assert_eq!(text_mode_key(&screen(EMPTY, INSERT), home), None);
-    }
-
-    #[test]
-    fn running_subagents_or_a_turn_show_in_the_footer() {
-        let footer = |hint: &str| {
-            format!(
-                "{RULE}\n\x1b[90m{hint}\x1b[39m   \x1b[33mauto\x1b[2m\x1b[39m · Gemini · low\n\n"
-            )
-        };
-        let running = subagents_or_turn_running;
-        assert!(running(&footer("? for shortcuts subagent(s)")));
-        let dim = "\x1b[90m? for shortcuts\x1b[39m \x1b[2msubagent(s)\x1b[22m   auto\n";
-        assert!(running(dim), "drawn dim");
-        assert!(running(&footer("esc to cancel")), "the follow-up turn runs");
-        assert!(!running(&footer("? for shortcuts")));
-        let replied = format!("  the subagent(s) said KIWI\n{}", footer("? for shortcuts"));
-        assert!(!running(&replied), "only the footer counts");
-    }
-
-    #[test]
-    fn queued_input_is_seen() {
-        let queued = "\x1b[90m▸ Say hi (alt+m to send immediately)\x1b[39m\n";
-        assert!(super::queued(queued));
-        assert!(!super::queued(&screen(EMPTY, "")));
     }
 }

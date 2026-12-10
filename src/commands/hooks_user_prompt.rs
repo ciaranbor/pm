@@ -19,8 +19,8 @@
 //!
 //! Any other prompt, pm's own included, means the agent is working again,
 //! so it closes the dialogs its harness drops on a prompt
-//! ([`hooks_dialog::close_typed`]), clears the agent's waiting marker
-//! ([`runtime`]), claims a turn end its transcript recorded (an interrupt),
+//! ([`hooks_dialog::close_typed`]), clears the agent's waiting marker and
+//! subagent set ([`runtime`]), claims a turn end its transcript recorded (an interrupt),
 //! stamps its activity, and has its window published busy and its session
 //! pushed. The interrupt is claimed
 //! rather than left for the harness to bury under the prompt: the push may
@@ -127,6 +127,7 @@ pub(crate) fn on_prompt(
     runtime::clear_waiting(project_root, scope, agent)?;
     runtime::clear_ended(project_root, scope, agent)?;
     runtime::clear_denial(project_root, scope, agent)?;
+    runtime::clear_subagents(project_root, scope, agent)?;
     if let Some(harness) = harness
         && let Some(ended) = running_agents::waiting(project_root, scope, agent, harness)
         && let Some(id) = ended.entry

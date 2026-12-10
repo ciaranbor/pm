@@ -18,8 +18,8 @@
 //! caller that types only into an empty box errs towards leaving it alone.
 //! So does a box with a dialog drawn right above it, its footer (`Enter to
 //! confirm · Esc to cancel`) on the box's upper rule: the dialog has the
-//! keyboard, and Enter there picks its option. A dialog drawn below the box
-//! has its own `❯` last ([`super::screen`] has both layouts).
+//! keyboard, and Enter there picks its option. A dialog drawn below the box,
+//! or in its place, has its own `❯` last.
 
 use std::path::Path;
 
