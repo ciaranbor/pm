@@ -10,6 +10,7 @@ import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -226,11 +227,12 @@ class PmClientTest {
         reply(404, """{"error":"no such endpoint"}""")
         reply(200, dialog.format("d1"))
 
-        assertEquals(
-            listOf("d1", "d2"),
-            client.dialogs("app", "login", "implementer").map { it.id },
-        )
-        assertEquals(listOf("d1"), client.dialogs("app", "login", "implementer").map { it.id })
+        val listed = client.openDialogs("app", "login", "implementer")
+        assertEquals(listOf("d1", "d2"), listed.dialogs.map { it.id })
+        assertTrue(listed.whole)
+        val oldest = client.openDialogs("app", "login", "implementer")
+        assertEquals(listOf("d1"), oldest.dialogs.map { it.id })
+        assertFalse(oldest.whole)
         assertEquals(
             listOf("dialogs", "dialogs", "dialog"),
             List(3) { server.takeRequest().url.encodedPath.substringAfterLast('/') },

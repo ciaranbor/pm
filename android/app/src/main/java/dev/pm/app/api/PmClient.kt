@@ -111,6 +111,9 @@ data class AgentMode(val mode: String? = null, val modes: List<ModeOption> = emp
 /** One server-sent event. */
 data class ServerEvent(val name: String, val data: String)
 
+/** An agent's open dialogs, oldest first; not `whole` when the server serves only the oldest. */
+data class OpenDialogs(val dialogs: List<Dialog>, val whole: Boolean)
+
 /** A client of `pm serve`'s API (docs/remote-api.md), as one paired device. */
 class PmClient(private val pairing: Pairing, base: OkHttpClient = OkHttpClient()) {
     private val _serverVersion = MutableStateFlow<String?>(null)
@@ -340,15 +343,19 @@ class PmClient(private val pairing: Pairing, base: OkHttpClient = OkHttpClient()
      * predates the list serves only the oldest.
      */
     suspend fun dialogs(project: String, scope: String, agent: String): List<Dialog> =
+        openDialogs(project, scope, agent).dialogs
+
+    /** [dialogs], saying whether the server served the whole list or only its oldest. */
+    suspend fun openDialogs(project: String, scope: String, agent: String): OpenDialogs =
         try {
-            json
-                .decodeFromString(
+            val list =
+                json.decodeFromString(
                     DialogList.serializer(),
                     get(url("agents", project, scope, agent, "dialogs")),
                 )
-                .dialogs
+            OpenDialogs(list.dialogs, whole = true)
         } catch (e: PmError.Unsupported) {
-            listOfNotNull(dialog(project, scope, agent))
+            OpenDialogs(listOfNotNull(dialog(project, scope, agent)), whole = false)
         }
 
     /**

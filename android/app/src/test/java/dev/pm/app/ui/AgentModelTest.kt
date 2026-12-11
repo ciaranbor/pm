@@ -7,6 +7,10 @@ import dev.pm.app.api.PmClient
 import dev.pm.app.eventually
 import dev.pm.app.model.Item
 import dev.pm.app.model.Pairing
+import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancel
@@ -16,11 +20,15 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestResult
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
+import mockwebserver3.Dispatcher
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
+import mockwebserver3.RecordedRequest
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -341,6 +349,159 @@ class AgentModelTest {
             "The dialog can no longer be answered here; answer it at the terminal",
             model.notice.value?.text,
         )
+    }
+
+    private fun failure() =
+        MockResponse.Builder().code(500).body("""{"error":"internal error"}""").build()
+
+    @Test
+    fun a_failed_read_of_the_named_dialog_says_so_and_is_tried_again() = modelTest {
+        server.enqueue(failure())
+        server.enqueue(dialogs(permission))
+        model.dialogNamed("d1")
+        eventually { model.dialogTrouble.value != null }
+        assertEquals(emptyList<String>(), open)
+        assertEquals(1, server.requestCount)
+
+        advanceTimeBy(1.seconds)
+        eventually { open == listOf("d1") }
+        assertEquals(2, server.requestCount)
+        assertNull(model.dialogTrouble.value)
+    }
+
+    @Test
+    fun a_list_without_the_named_dialog_is_read_again_until_it_has_it() = modelTest {
+        server.enqueue(dialogs(permission))
+        server.enqueue(dialogs(permission, plan))
+        model.dialogNamed("d2")
+        eventually { open == listOf("d1") && model.dialogTrouble.value != null }
+
+        advanceTimeBy(1.seconds)
+        eventually { open == listOf("d1", "d2") }
+        assertNull(model.dialogTrouble.value)
+    }
+
+    @Test
+    fun no_dialog_named_stops_the_reads() = modelTest {
+        server.enqueue(failure())
+        model.dialogNamed("d1")
+        eventually { model.dialogTrouble.value != null }
+        model.dialogNamed(null)
+        advanceTimeBy(1.minutes)
+        runCurrent()
+        assertEquals(1, server.requestCount)
+        assertNull(model.dialogTrouble.value)
+    }
+
+    @Test
+    fun naming_a_held_dialog_stops_the_reads_for_another() = modelTest {
+        server.enqueue(dialogs(permission))
+        model.dialogNamed("d2")
+        eventually { open == listOf("d1") && model.dialogTrouble.value != null }
+        model.dialogNamed("d1")
+        assertNull(model.dialogTrouble.value)
+        advanceTimeBy(1.minutes)
+        runCurrent()
+        assertEquals(1, server.requestCount)
+    }
+
+    @Test
+    fun a_failed_read_after_a_refusal_is_not_retried() = modelTest {
+        server.enqueue(dialogs(permission))
+        model.dialogNamed("d1")
+        eventually { open == listOf("d1") }
+
+        server.enqueue(
+            MockResponse.Builder()
+                .code(409)
+                .body("""{"error":"the dialog's hook is gone","refused":"gone"}""")
+                .build()
+        )
+        server.enqueue(failure())
+        model.answer(model.dialogs.value[0], "allow")
+        eventually { server.requestCount == 3 && model.answering.value == null }
+        advanceTimeBy(1.minutes)
+        runCurrent()
+        assertEquals(3, server.requestCount)
+        assertNull(model.dialogTrouble.value)
+    }
+
+    private fun preList(vararg reads: MockResponse) {
+        reads.forEach {
+            server.enqueue(
+                MockResponse.Builder().code(404).body("""{"error":"no such endpoint"}""").build()
+            )
+            server.enqueue(it)
+        }
+    }
+
+    @Test
+    fun a_server_without_the_list_is_read_until_it_serves_a_dialog_not_answered_here() = modelTest {
+        preList(MockResponse.Builder().body(permission).build())
+        model.dialogNamed("d1")
+        eventually { open == listOf("d1") }
+        server.enqueue(MockResponse.Builder().body("""{"answered":true}""").build())
+        model.answer(model.dialogs.value[0], "allow")
+        eventually { open.isEmpty() && model.answering.value == null }
+
+        // Its oldest is still the dialog answered here until the hook lets it go.
+        preList(
+            MockResponse.Builder().body(permission).build(),
+            MockResponse.Builder().body(plan).build(),
+        )
+        model.dialogNamed("d3")
+        eventually { server.requestCount == 5 && model.dialogTrouble.value != null }
+        advanceTimeBy(1.seconds)
+        eventually { open == listOf("d2") }
+        assertNull("an older server's oldest is all it serves", model.dialogTrouble.value)
+        advanceTimeBy(1.minutes)
+        runCurrent()
+        assertEquals(7, server.requestCount)
+    }
+
+    /**
+     * Serves the dialog list from `reads`, in turn, and fails everything else, so that a started
+     * model's watch can't take a dialog read's reply; returns how many reads were made.
+     */
+    private fun routeDialogReads(vararg reads: MockResponse): AtomicInteger {
+        val made = AtomicInteger()
+        val queue = ConcurrentLinkedQueue(reads.toList())
+        server.dispatcher =
+            object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse =
+                    if (request.url.encodedPath.endsWith("/dialogs")) {
+                        made.incrementAndGet()
+                        queue.poll() ?: failure()
+                    } else MockResponse.Builder().code(503).body("{}").build()
+            }
+        return made
+    }
+
+    @Test
+    fun a_stopped_view_stops_the_reads_and_a_started_one_reads_at_once() = modelTest {
+        val reads = routeDialogReads(failure(), dialogs(permission))
+        model.dialogNamed("d1")
+        eventually { model.dialogTrouble.value != null }
+        model.stop()
+        advanceTimeBy(1.minutes)
+        runCurrent()
+        assertEquals(1, reads.get())
+
+        model.start()
+        eventually { open == listOf("d1") }
+        assertNull(model.dialogTrouble.value)
+    }
+
+    @Test
+    fun a_network_change_reads_the_named_dialog_at_once() = modelTest {
+        val reads = routeDialogReads(failure(), dialogs(permission))
+        model.start()
+        model.dialogNamed("d1")
+        eventually { model.dialogTrouble.value != null }
+
+        network.tryEmit(Unit)
+        eventually { open == listOf("d1") }
+        assertEquals(2, reads.get())
     }
 
     @Test

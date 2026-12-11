@@ -89,6 +89,7 @@ fun AgentScreen(
     LaunchedEffect(dialogId) { model.dialogNamed(dialogId) }
     val outbox by model.outbox.collectAsStateWithLifecycle()
     val notice by model.notice.collectAsStateWithLifecycle()
+    val dialogTrouble by model.dialogTrouble.collectAsStateWithLifecycle()
     val dialogs by model.dialogs.collectAsStateWithLifecycle()
     val answering by model.answering.collectAsStateWithLifecycle()
     val answered by model.answered.collectAsStateWithLifecycle()
@@ -142,7 +143,7 @@ fun AgentScreen(
                     shownState,
                     waiting,
                     sending = outbox is Outbox.Sending,
-                    notice?.text,
+                    notice?.text ?: dialogTrouble,
                     interrupting,
                     drafts,
                     draftKey,

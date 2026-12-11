@@ -12,6 +12,7 @@ import dev.pm.app.model.DialogAnswer
 import dev.pm.app.model.Item
 import dev.pm.app.model.TranscriptEvent
 import dev.pm.app.model.Transcripts
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
@@ -133,6 +134,16 @@ class AgentModel(
     private val _notice = MutableStateFlow<DialogNotice?>(null)
     val notice: StateFlow<DialogNotice?> = _notice.asStateFlow()
 
+    /** Why the dialog the snapshot names isn't held yet, while it is read again. */
+    private val _dialogTrouble = MutableStateFlow<String?>(null)
+    val dialogTrouble: StateFlow<String?> = _dialogTrouble.asStateFlow()
+
+    /** The dialog the snapshot names. */
+    private var named: String? = null
+
+    /** The reads for [named] haven't finished; [start] and a network change begin them again. */
+    private var unsettled = false
+
     /**
      * Items the stream appended since the last send began: only these can be what was sent. A page
      * read, or a reset, may hold the same words said before ("yes").
@@ -151,6 +162,7 @@ class AgentModel(
     private val backoff = Backoff()
     private var reconnecting: Job? = null
     private var fetchingDialogs: Job? = null
+    private val dialogBackoff = Backoff(first = 1.seconds, max = 15.seconds)
     private var paging = false
 
     private val conversation
@@ -164,9 +176,11 @@ class AgentModel(
                 networkChanges.collect {
                     watching?.cancel()
                     watching = viewModelScope.launch { follow() }
+                    if (unsettled) fetchDialogs()
                 }
             }
         }
+        if (unsettled && fetchingDialogs?.isActive != true) fetchDialogs()
     }
 
     private suspend fun follow() {
@@ -315,32 +329,68 @@ class AgentModel(
 
     /**
      * The snapshot names the agent's latest answerable dialog by `id`, null for none: read the list
-     * again when it is one not held.
+     * again when it is one not held, and keep reading it, with backoff, until it holds that dialog.
      */
     fun dialogNamed(id: String?) {
+        named = id
         if (id == null) {
-            fetchingDialogs?.cancel()
+            settleDialogs()
             _dialogs.value = emptyList()
             _notice.value = null
             return
         }
-        if (_dialogs.value.any { it.id == id } || id in _answeredIds.value) return
+        if (_dialogs.value.any { it.id == id } || id in _answeredIds.value) {
+            settleDialogs()
+            return
+        }
         _notice.value = null
+        _dialogTrouble.value = null
         fetchDialogs()
     }
 
+    /**
+     * Read the list until it holds the dialog [named], or that dialog was answered or refused here.
+     * A server that serves only its oldest dialog is read until it serves one not answered here.
+     */
     private fun fetchDialogs() {
         fetchingDialogs?.cancel()
+        dialogBackoff.reset()
+        unsettled = true
         fetchingDialogs = viewModelScope.launch {
-            _dialogs.value =
-                try {
-                    client.dialogs(project, scope, agent).filter { it.id !in _answeredIds.value }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    emptyList()
-                }
+            while (true) {
+                val why =
+                    try {
+                        val open = client.openDialogs(project, scope, agent)
+                        _dialogs.value = open.dialogs.filter { it.id !in _answeredIds.value }
+                        if (!open.whole && _dialogs.value.isNotEmpty()) break
+                        "the server doesn't list it"
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        _dialogs.value = emptyList()
+                        e.reason()
+                    }
+                if (!wantsNamed()) break
+                _dialogTrouble.value = "Couldn't load the dialog: $why. Retrying…"
+                delay(dialogBackoff.next())
+            }
+            unsettled = false
+            _dialogTrouble.value = null
         }
+    }
+
+    private fun settleDialogs() {
+        fetchingDialogs?.cancel()
+        fetchingDialogs = null
+        unsettled = false
+        _dialogTrouble.value = null
+    }
+
+    private fun wantsNamed(): Boolean {
+        val id = named ?: return false
+        return _dialogs.value.none { it.id == id } &&
+            id !in _answeredIds.value &&
+            _notice.value?.id != id
     }
 
     /**
@@ -417,6 +467,8 @@ class AgentModel(
     }
 
     fun stop() {
+        fetchingDialogs?.cancel()
+        fetchingDialogs = null
         watching?.cancel()
         watching = null
         reconnecting?.cancel()
