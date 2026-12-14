@@ -1,5 +1,14 @@
-use std::path::Path;
+//! `pm close`: kill a project's tmux sessions, or every registered
+//! project's, once their agents are ready ([`clean_stop`]). All the agents
+//! of every session to close are waited for under one deadline; a session
+//! with an agent still busy, or asking, is left open and reported, unless
+//! `force`. The agent this process runs in is not waited for, and its
+//! session, if closed, is left to the caller ([`Closed::own`]).
 
+use std::path::Path;
+use std::time::Duration;
+
+use crate::commands::clean_stop::{self, Settled, Target};
 use crate::error::Result;
 use crate::state::project::{ProjectConfig, ProjectEntry};
 use crate::state::{paths, scope};
@@ -12,96 +21,184 @@ pub struct Closed {
     pub killed: usize,
     /// The session this process runs in, when it was one of the project's.
     pub own: Option<tmux::OwnSession>,
+    /// A line for each session left open, naming its busy agents.
+    pub left: Vec<String>,
 }
 
-/// Close a project by killing all its tmux sessions (main + features).
-///
-/// This is the counterpart to `pm open`. No state or files are deleted.
-/// Idempotent — sessions that are already gone are silently skipped.
-pub fn close(project_root: &Path, tmux_server: Option<&str>) -> Result<Closed> {
-    let pm_dir = paths::pm_dir(project_root);
-    let config = ProjectConfig::load(&pm_dir)?;
-    let project_name = &config.project.name;
+/// A project's live sessions, and the agents running in them.
+struct Doomed {
+    project: String,
+    /// Each live session, by scope.
+    sessions: Vec<(String, String)>,
+    /// The active agents of those sessions but the caller.
+    targets: Vec<Target>,
+}
 
-    let mut doomed = Vec::new();
+fn doomed(project_root: &Path, tmux_server: Option<&str>) -> Result<Doomed> {
+    let config = ProjectConfig::load(&paths::pm_dir(project_root))?;
+    let project = config.project.name;
+    let mut sessions = Vec::new();
+    let mut targets = Vec::new();
     for scope in scope::names(project_root)? {
-        let session = tmux::session_name(project_name, &scope);
-        if tmux::has_session(tmux_server, &session)? {
-            doomed.push(session);
+        let session = tmux::session_name(&project, &scope);
+        if !tmux::has_session(tmux_server, &session)? {
+            continue;
+        }
+        targets.extend(clean_stop::scope_targets(
+            project_root,
+            &scope,
+            tmux_server,
+        )?);
+        sessions.push((scope, session));
+    }
+    Ok(Doomed {
+        project,
+        sessions,
+        targets,
+    })
+}
+
+/// Kill each of `doomed`'s sessions none of whose agents `settled` left
+/// running.
+fn kill(doomed: Doomed, settled: &Settled, tmux_server: Option<&str>) -> Result<Closed> {
+    let mut left = Vec::new();
+    let mut killing = Vec::new();
+    for (scope, session) in doomed.sessions {
+        let busy: Vec<String> = doomed
+            .targets
+            .iter()
+            .filter(|t| t.scope == scope)
+            .filter_map(|t| Some(format!("agent '{}': {}", t.agent, settled.left(t)?)))
+            .collect();
+        if busy.is_empty() {
+            killing.push(session);
+        } else {
+            left.push(format!(
+                "{session} left open: {}; `pm close --force --project {}` interrupts {}",
+                busy.join(", "),
+                doomed.project,
+                if busy.len() == 1 { "it" } else { "them" }
+            ));
         }
     }
-
-    let killed = doomed.len();
+    let killed = killing.len();
     let own = tmux::own_session(tmux_server);
-    let own = doomed
+    let own = killing
         .iter()
         .position(|s| Some(s) == own.as_ref())
         .map(|at| tmux::OwnSession {
-            name: doomed.remove(at),
+            name: killing.remove(at),
             preferred: None,
         });
 
-    tmux::clients::move_off(tmux_server, &doomed, None)?;
-    for session in &doomed {
+    tmux::clients::move_off(tmux_server, &killing, None)?;
+    for session in &killing {
         tmux::kill_session(tmux_server, session)?;
     }
-
     Ok(Closed {
-        project: project_name.clone(),
+        project: doomed.project,
         killed,
         own,
+        left,
     })
+}
+
+/// Close a project by killing all its tmux sessions (main + features),
+/// waiting up to `timeout` for their busy agents unless `force` (module
+/// docs).
+///
+/// This is the counterpart to `pm open`. No state or files are deleted.
+/// Idempotent — sessions that are already gone are silently skipped.
+pub fn close(
+    project_root: &Path,
+    force: bool,
+    timeout: Duration,
+    tmux_server: Option<&str>,
+) -> Result<Closed> {
+    let doomed = doomed(project_root, tmux_server)?;
+    let deadline = clean_stop::deadline(timeout);
+    let settled = clean_stop::settle(&doomed.targets, force, deadline, tmux_server);
+    kill(doomed, &settled, tmux_server)
+}
+
+/// What [`close_all`] did.
+pub struct ClosedAll {
+    /// A status line per project.
+    pub lines: Vec<String>,
+    /// The session this process runs in, as [`Closed::own`].
+    pub own: Option<tmux::OwnSession>,
+    /// A line for each session left open, as [`Closed::left`].
+    pub left: Vec<String>,
 }
 
 /// Close every project in the global registry by killing their tmux sessions.
 ///
 /// Iterates over all registered projects, running the same non-destructive
-/// close as the single-project path. A project with no live sessions is a
-/// no-op; per-project failures are reported but never abort the sweep. No
-/// state or files are deleted.
-///
-/// Returns one human-readable status line per project, and the session
-/// this process runs in, as [`Closed::own`].
-pub fn close_all(tmux_server: Option<&str>) -> Result<(Vec<String>, Option<tmux::OwnSession>)> {
+/// close as the single-project path, every project's agents waited for
+/// under one deadline. A project with no live sessions is a no-op;
+/// per-project failures are reported but never abort the sweep. No state
+/// or files are deleted.
+pub fn close_all(force: bool, timeout: Duration, tmux_server: Option<&str>) -> Result<ClosedAll> {
     let projects_dir = paths::global_projects_dir()?;
-    close_all_with_dir(&projects_dir, tmux_server)
+    close_all_with_dir(&projects_dir, force, timeout, tmux_server)
 }
 
 /// `close_all` with an injectable registry dir (for tests).
 pub fn close_all_with_dir(
     projects_dir: &Path,
+    force: bool,
+    timeout: Duration,
     tmux_server: Option<&str>,
-) -> Result<(Vec<String>, Option<tmux::OwnSession>)> {
+) -> Result<ClosedAll> {
     let projects = ProjectEntry::list(projects_dir)?;
+    let mut all = ClosedAll {
+        lines: Vec::new(),
+        own: None,
+        left: Vec::new(),
+    };
     if projects.is_empty() {
-        return Ok((vec!["No projects in registry".to_string()], None));
+        all.lines.push("No projects in registry".to_string());
+        return Ok(all);
     }
 
-    let mut messages = Vec::new();
-    let mut own = None;
+    let mut found = Vec::new();
     for (name, entry) in &projects {
         if !entry.presence().is_here() {
-            messages.push(format!("{name}: skipped (not on this machine)"));
+            found.push(Err(format!("{name}: skipped (not on this machine)")));
             continue;
         }
-        let root = entry.root_path();
-        match close(&root, tmux_server) {
+        found.push(
+            doomed(&entry.root_path(), tmux_server).map_err(|e| format!("{name}: error: {e}")),
+        );
+    }
+    let targets: Vec<Target> = found
+        .iter()
+        .filter_map(|d| d.as_ref().ok())
+        .flat_map(|d| d.targets.iter().cloned())
+        .collect();
+    let deadline = clean_stop::deadline(timeout);
+    let settled = clean_stop::settle(&targets, force, deadline, tmux_server);
+    for doomed in found {
+        let closed = doomed.and_then(|d| {
+            let name = d.project.clone();
+            kill(d, &settled, tmux_server).map_err(|e| format!("{name}: error: {e}"))
+        });
+        match closed {
             Ok(closed) => {
-                messages.push(format!(
+                all.lines.push(format!(
                     "{}: closed (killed {} session{})",
                     closed.project,
                     closed.killed,
                     if closed.killed == 1 { "" } else { "s" }
                 ));
-                own = own.or(closed.own);
+                all.left.extend(closed.left);
+                all.own = all.own.or(closed.own);
             }
-            Err(e) => {
-                messages.push(format!("{name}: error: {e}"));
-            }
+            Err(line) => all.lines.push(line),
         }
     }
 
-    Ok((messages, own))
+    Ok(all)
 }
 
 #[cfg(test)]
@@ -133,13 +230,41 @@ mod tests {
         let bystander = clients.iter().find(|c| c.session == "elsewhere").unwrap();
         let bystander = bystander.name.clone();
 
-        close(&project, own.name()).unwrap();
+        close(&project, false, Duration::ZERO, own.name()).unwrap();
 
         let clients = tmux::clients::list(own.name()).unwrap();
         assert_eq!(clients.len(), 2, "a client was detached: {clients:?}");
         let stayed = clients.iter().find(|c| c.name == bystander).unwrap();
         assert_eq!(stayed.session, "elsewhere");
         assert!(clients.iter().all(|c| !c.session.starts_with(&name)));
+    }
+
+    #[test]
+    fn close_leaves_open_only_the_session_whose_agent_stays_busy() {
+        let dir = tempdir().unwrap();
+        let server = TestServer::new();
+        let (project, _, name) = server.setup_project_with_feature(dir.path(), "login");
+        let login = tmux::session_name(&name, "login");
+        let main = tmux::session_name(&name, "main");
+        server.spawn_fake_agent(&project, &login, "login", "implementer");
+        server.spawn_idle_fake_agent(&project, &main, "main", "main");
+
+        let closed = close(&project, false, Duration::from_secs(1), server.name()).unwrap();
+
+        assert_eq!(closed.killed, 1);
+        assert_eq!(
+            closed.left,
+            [format!(
+                "{login} left open: agent 'implementer': it is still mid-turn after 1s; \
+                 `pm close --force --project {name}` interrupts it"
+            )]
+        );
+        assert!(tmux::has_session(server.name(), &login).unwrap());
+        assert!(!tmux::has_session(server.name(), &main).unwrap());
+
+        let closed = close(&project, true, Duration::from_secs(60), server.name()).unwrap();
+        assert!(closed.left.is_empty());
+        assert!(!tmux::has_session(server.name(), &login).unwrap());
     }
 
     #[test]
@@ -172,7 +297,7 @@ mod tests {
             project: name,
             killed,
             ..
-        } = close(&project_path, server.name()).unwrap();
+        } = close(&project_path, false, Duration::ZERO, server.name()).unwrap();
 
         assert_eq!(name, project_name);
         assert_eq!(killed, 3);
@@ -195,7 +320,7 @@ mod tests {
         ))
         .unwrap();
 
-        close(&project_path, server.name()).unwrap();
+        close(&project_path, false, Duration::ZERO, server.name()).unwrap();
 
         // State files should still exist
         assert!(paths::pm_dir(&project_path).exists());
@@ -221,7 +346,7 @@ mod tests {
             project: name,
             killed,
             ..
-        } = close(&project_path, server.name()).unwrap();
+        } = close(&project_path, false, Duration::ZERO, server.name()).unwrap();
         assert_eq!(name, project_name);
         assert_eq!(killed, 0);
     }
@@ -236,7 +361,7 @@ mod tests {
             project: name,
             killed,
             ..
-        } = close(&project_path, server.name()).unwrap();
+        } = close(&project_path, false, Duration::ZERO, server.name()).unwrap();
         assert_eq!(name, project_name);
         assert_eq!(killed, 1);
         assert!(!tmux::has_session(server.name(), &format!("{project_name}/main")).unwrap());
@@ -260,7 +385,9 @@ mod tests {
         assert!(tmux::has_session(server.name(), &format!("{name_a}/main")).unwrap());
         assert!(tmux::has_session(server.name(), &format!("{name_b}/main")).unwrap());
 
-        let (msgs, _) = close_all_with_dir(&projects_dir, server.name()).unwrap();
+        let msgs = close_all_with_dir(&projects_dir, false, Duration::ZERO, server.name())
+            .unwrap()
+            .lines;
 
         assert!(msgs.iter().any(|m| m.contains(&name_a)), "{msgs:?}");
         assert!(msgs.iter().any(|m| m.contains(&name_b)), "{msgs:?}");
@@ -279,7 +406,9 @@ mod tests {
         let server = TestServer::new();
         let (_, projects_dir, project_name) = server.setup_project_no_tmux(dir.path());
 
-        let (msgs, _) = close_all_with_dir(&projects_dir, server.name()).unwrap();
+        let msgs = close_all_with_dir(&projects_dir, false, Duration::ZERO, server.name())
+            .unwrap()
+            .lines;
         assert!(
             msgs.iter()
                 .any(|m| m.contains(&project_name) && m.contains("killed 0 sessions")),
@@ -294,7 +423,9 @@ mod tests {
         let projects_dir = dir.path().join("registry");
         std::fs::create_dir_all(&projects_dir).unwrap();
 
-        let (msgs, _) = close_all_with_dir(&projects_dir, server.name()).unwrap();
+        let msgs = close_all_with_dir(&projects_dir, false, Duration::ZERO, server.name())
+            .unwrap()
+            .lines;
         assert!(msgs.iter().any(|m| m.contains("No projects")), "{msgs:?}");
     }
 
@@ -307,7 +438,9 @@ mod tests {
         let entry = project_entry(dir.path().join("gone"));
         entry.save(&projects_dir, "ghost").unwrap();
 
-        let (msgs, _) = close_all_with_dir(&projects_dir, server.name()).unwrap();
+        let msgs = close_all_with_dir(&projects_dir, false, Duration::ZERO, server.name())
+            .unwrap()
+            .lines;
         assert!(
             msgs.iter()
                 .any(|m| m.contains("ghost") && m.contains("not on this machine")),
@@ -334,7 +467,9 @@ mod tests {
         let path_ok = dir.path().join(&name_ok);
         crate::commands::init::init(&path_ok, &projects_dir, None, server.name()).unwrap();
 
-        let (msgs, _) = close_all_with_dir(&projects_dir, server.name()).unwrap();
+        let msgs = close_all_with_dir(&projects_dir, false, Duration::ZERO, server.name())
+            .unwrap()
+            .lines;
 
         assert!(
             msgs.iter()
@@ -356,7 +491,7 @@ mod tests {
         let other_session = format!("{}-other/main", server.scope(""));
         tmux::create_session(server.name(), &other_session, dir.path()).unwrap();
 
-        close(&project_path, server.name()).unwrap();
+        close(&project_path, false, Duration::ZERO, server.name()).unwrap();
 
         // Our sessions are gone
         assert!(!tmux::has_session(server.name(), &format!("{project_name}/main")).unwrap());

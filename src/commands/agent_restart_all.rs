@@ -7,9 +7,11 @@
 //! ([`plan()`]); each scope's restart reads its agents again, so
 //! one that turned mid-turn since is still refused. Idle, unarmed and dead
 //! agents restart — a dead one is healed by the respawn, and one at a
-//! startup dialog has no turn to lose. An agent mid-turn, asking, or
-//! running background work is skipped unless `force`, which interrupts it
-//! and has it resume. An agent whose scope's session is
+//! startup dialog has no turn to lose. Agents mid-turn or running
+//! background work are waited for, all under one deadline
+//! ([`clean_stop`]), before any restarts; those still
+//! so, and those asking, are skipped unless `force`, which interrupts them
+//! and has them resume. An agent whose scope's session is
 //! closed — a closed feature, or a project not opened — is skipped:
 //! restarting it would open the session. Stopped agents aren't active and
 //! aren't listed. The agent this process runs in is never skipped as busy
@@ -25,6 +27,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use crate::error::{PmError, Result};
 use crate::harness::Harness;
@@ -36,6 +39,7 @@ use crate::state::scope;
 use crate::tmux;
 
 use super::agent_restart::{Restarted, callers_agent};
+use super::clean_stop::{self, Target};
 use super::launch_check::{self, FailedLaunch, Launch};
 
 pub mod canary;
@@ -335,26 +339,30 @@ pub(super) fn harnesses_of(
         .collect()
 }
 
-/// Restart the agents of `scopes` that `select` picks (module docs).
+/// Restart the agents of `scopes` that `select` picks (module docs),
+/// waiting up to `timeout` for those mid-turn.
 pub fn restart_all(
     scopes: &[Scope],
     select: Select,
     force: bool,
+    timeout: Duration,
     tmux_server: Option<&str>,
 ) -> Result<RestartAll> {
     let plan = plan(scopes, select, force, tmux_server)?;
-    Ok(restart_plan(plan, select, force, tmux_server))
+    Ok(restart_plan(plan, select, force, timeout, tmux_server))
 }
 
-/// Restart what `plan`, made by [`plan()`] with `select` and `force`, holds.
+/// Restart what `plan`, made by [`plan()`] with `select` and `force`, holds,
+/// waiting up to `timeout` for its agents mid-turn.
 pub fn restart_plan(
     plan: Plan,
     select: Select,
     force: bool,
+    timeout: Duration,
     tmux_server: Option<&str>,
 ) -> RestartAll {
     let confirm = |launches: &[Launch]| launch_check::confirm_all(launches, tmux_server);
-    restart_confirming(plan, select, force, tmux_server, &confirm)
+    restart_confirming(plan, select, force, timeout, tmux_server, &confirm)
 }
 
 /// [`restart_plan`], its canaries' launches confirmed by `confirm`.
@@ -362,9 +370,44 @@ fn restart_confirming(
     mut plan: Plan,
     select: Select,
     force: bool,
+    timeout: Duration,
     tmux_server: Option<&str>,
     confirm: Confirm,
 ) -> RestartAll {
+    let targets: Vec<Target> = plan
+        .planned
+        .iter()
+        .flat_map(|(scope, names, _)| {
+            let caller = callers_agent(&scope.root, &scope.name, names, tmux_server);
+            names
+                .iter()
+                .filter(move |n| Some(*n) != caller)
+                .map(|n| Target::new(&scope.root, &scope.name, n))
+        })
+        .collect();
+    // A stale sweep defers what is busy rather than wait for it.
+    let timeout = match select {
+        Select::All => timeout,
+        Select::Stale => Duration::ZERO,
+    };
+    // Held until every restart has run.
+    let settled = clean_stop::settle(&targets, force, clean_stop::deadline(timeout), tmux_server);
+    for (scope, names, _) in &mut plan.planned {
+        names.retain(|name| {
+            let Some(why) = settled.left(&Target::new(&scope.root, &scope.name, name)) else {
+                return true;
+            };
+            plan.unrestarted.push(Report {
+                target: scope.label(),
+                outcome: Outcome::Skipped(format!(
+                    "Skipped agent '{name}': {why}; {}",
+                    select.hint(scope, name)
+                )),
+            });
+            false
+        });
+    }
+    plan.planned.retain(|(_, names, _)| !names.is_empty());
     for (scope, agent, why) in std::mem::take(&mut plan.deferred) {
         let outcome = match runtime::mark_restart_at_idle(&scope.root, &scope.name, &agent) {
             Ok(()) => Outcome::Deferred(format!(
@@ -382,6 +425,7 @@ fn restart_confirming(
         });
     }
     let (batches, held) = canary::restart_planned(plan.planned, force, tmux_server, confirm);
+    drop(settled);
     plan.unrestarted.extend(held);
     RestartAll {
         unrestarted: plan.unrestarted,
@@ -412,7 +456,7 @@ mod tests {
         server.spawn_dead_fake_agent(&project, &session, "login", "qa");
 
         let scope = Scope::of(&project, "login").unwrap();
-        let sweep = restart_all(&[scope], Select::All, false, server.name())
+        let sweep = restart_all(&[scope], Select::All, false, Duration::ZERO, server.name())
             .unwrap()
             .sweep();
 
@@ -442,6 +486,36 @@ mod tests {
     }
 
     #[test]
+    fn all_waits_for_a_busy_agent_and_skips_one_still_busy_at_the_deadline() {
+        let server = TestServer::new();
+        let dir = tempdir().unwrap();
+        let (project, _, project_name) = server.setup_project_with_feature(dir.path(), "login");
+        let session = tmux::session_name(&project_name, "login");
+        server.spawn_fake_agent_busy_for(&project, &session, "login", "reviewer", 1);
+        server.spawn_fake_agent(&project, &session, "login", "implementer");
+
+        let scope = Scope::of(&project, "login").unwrap();
+        let timeout = Duration::from_secs(3);
+        let sweep = restart_all(&[scope], Select::All, false, timeout, server.name())
+            .unwrap()
+            .sweep();
+
+        let lines = lines(&sweep);
+        assert_eq!(
+            lines[0],
+            format!(
+                "{session}: Skipped agent 'implementer': it is still mid-turn after 3s; --force \
+                 interrupts it and has it resume"
+            )
+        );
+        assert!(
+            lines[1].starts_with(&format!("{session}: Restarted agent 'reviewer'")),
+            "{lines:#?}"
+        );
+        assert_eq!(sweep.summary(), "Restarted 1, skipped 1, failed 0");
+    }
+
+    #[test]
     fn stale_restarts_running_stale_agents_and_one_at_a_startup_dialog_and_defers_a_busy_one() {
         let server = TestServer::new();
         let dir = tempdir().unwrap();
@@ -467,7 +541,14 @@ mod tests {
         };
 
         let scope = Scope::of(&project, "login").unwrap();
-        let mut done = restart_all(&[scope], Select::Stale, false, server.name()).unwrap();
+        let mut done = restart_all(
+            &[scope],
+            Select::Stale,
+            false,
+            Duration::ZERO,
+            server.name(),
+        )
+        .unwrap();
         let sweep = done.sweep();
 
         let lines = lines(&sweep);
@@ -552,9 +633,15 @@ mod tests {
         }
 
         let scope = Scope::of(&project, "login").unwrap();
-        let sweep = restart_all(&[scope], Select::Stale, false, server.name())
-            .unwrap()
-            .sweep();
+        let sweep = restart_all(
+            &[scope],
+            Select::Stale,
+            false,
+            Duration::ZERO,
+            server.name(),
+        )
+        .unwrap()
+        .sweep();
 
         let lines = lines(&sweep);
         assert_eq!(
@@ -603,7 +690,7 @@ mod tests {
         server.spawn_idle_fake_agent(&project, &session, "login", "reviewer");
 
         let scope = Scope::of(&project, "login").unwrap();
-        let sweep = restart_all(&[scope], Select::All, true, server.name())
+        let sweep = restart_all(&[scope], Select::All, true, Duration::ZERO, server.name())
             .unwrap()
             .sweep();
 
@@ -664,7 +751,7 @@ mod tests {
 
         let (scopes, unread) = global_scopes(&projects_dir).unwrap();
         assert!(unread.is_empty(), "{unread:?}");
-        let sweep = restart_all(&scopes, Select::All, false, server.name())
+        let sweep = restart_all(&scopes, Select::All, false, Duration::ZERO, server.name())
             .unwrap()
             .sweep();
 
@@ -718,7 +805,14 @@ mod tests {
 
         let scope = Scope::of(&project, "login").unwrap();
         let plan = plan(&[scope], Select::All, false, server.name()).unwrap();
-        let mut done = restart_confirming(plan, Select::All, false, server.name(), &confirm);
+        let mut done = restart_confirming(
+            plan,
+            Select::All,
+            false,
+            Duration::ZERO,
+            server.name(),
+            &confirm,
+        );
         done.confirm_launches(server.name());
         let sweep = done.sweep();
 

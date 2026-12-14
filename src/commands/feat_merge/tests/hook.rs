@@ -16,7 +16,15 @@ fn merge_runs_default_post_merge_hook_in_main_session() {
         tmux::list_windows(server.name(), &tmux::session_name(&project_name, "main")).unwrap();
     assert_eq!(before, 1);
 
-    feat_merge(&project_path, &projects_dir, "login", true, server.name()).unwrap();
+    feat_merge(
+        &project_path,
+        &projects_dir,
+        "login",
+        true,
+        std::time::Duration::ZERO,
+        server.name(),
+    )
+    .unwrap();
 
     // Main session should now have 2 windows: original + hook window
     let after =
@@ -40,7 +48,15 @@ fn merge_reuses_existing_hook_window() {
         server.setup_project_with_feature(dir.path(), "login");
 
     TestServer::add_feature_commit(&project_path, "login");
-    feat_merge(&project_path, &projects_dir, "login", true, server.name()).unwrap();
+    feat_merge(
+        &project_path,
+        &projects_dir,
+        "login",
+        true,
+        std::time::Duration::ZERO,
+        server.name(),
+    )
+    .unwrap();
 
     // Create a second feature and merge it too
     feat_new::feat_new(&feat_new::FeatNewParams::with_defaults(
@@ -54,7 +70,15 @@ fn merge_reuses_existing_hook_window() {
     std::fs::write(worktree.join("api.txt"), "api work").unwrap();
     git::stage_file(&worktree, "api.txt").unwrap();
     git::commit(&worktree, "api work").unwrap();
-    feat_merge(&project_path, &projects_dir, "api", true, server.name()).unwrap();
+    feat_merge(
+        &project_path,
+        &projects_dir,
+        "api",
+        true,
+        std::time::Duration::ZERO,
+        server.name(),
+    )
+    .unwrap();
 
     // Should still have just 2 windows — the hook window was reused, not duplicated
     let windows =
@@ -73,7 +97,15 @@ fn merge_skips_hook_when_script_removed() {
     std::fs::remove_file(project_path.join(hooks::POST_MERGE_PATH)).unwrap();
 
     TestServer::add_feature_commit(&project_path, "login");
-    feat_merge(&project_path, &projects_dir, "login", true, server.name()).unwrap();
+    feat_merge(
+        &project_path,
+        &projects_dir,
+        "login",
+        true,
+        std::time::Duration::ZERO,
+        server.name(),
+    )
+    .unwrap();
 
     // Main session should still have just 1 window
     let windows =
@@ -94,7 +126,15 @@ fn merge_hook_succeeds_when_main_session_absent() {
     tmux::kill_session(server.name(), &tmux::session_name(&project_name, "main")).unwrap();
 
     // Merge should still succeed — hook skip is non-fatal
-    feat_merge(&project_path, &projects_dir, "login", true, server.name()).unwrap();
+    feat_merge(
+        &project_path,
+        &projects_dir,
+        "login",
+        true,
+        std::time::Duration::ZERO,
+        server.name(),
+    )
+    .unwrap();
 
     // Verify the merge itself worked
     let features_dir = paths::features_dir(&project_path);

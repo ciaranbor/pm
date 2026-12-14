@@ -4,6 +4,7 @@
 //! only when nothing else is in it.
 
 use std::path::Path;
+use std::time::Duration;
 
 use crate::error::Result;
 use crate::state::paths;
@@ -17,13 +18,14 @@ pub fn delete_named(
     projects_dir: &Path,
     name: &str,
     force: bool,
+    timeout: Duration,
     tmux_server: Option<&str>,
     confirm: impl FnOnce(&Pending) -> Result<bool>,
 ) -> Result<Option<Deleted>> {
     let entry = ProjectEntry::load(projects_dir, name)?;
     let root = entry.root_path();
     if entry.presence().is_here() {
-        return delete(&root, projects_dir, force, tmux_server, confirm);
+        return delete(&root, projects_dir, force, timeout, tmux_server, confirm);
     }
     let pm_dir = paths::pm_dir(&root);
     let pending_warnings: Vec<String> = pm_dir
@@ -79,11 +81,18 @@ mod tests {
         crate::git::init_repo(&paths::pm_dir(&husk)).unwrap();
         register_project(&projects_dir, "husk", &husk);
 
-        let deleted = delete_named(&projects_dir, "husk", false, None, |pending| {
-            assert_eq!((pending.project, pending.main), ("husk", None));
-            assert_eq!(pending.warnings.len(), 1, "{:?}", pending.warnings);
-            Ok(true)
-        })
+        let deleted = delete_named(
+            &projects_dir,
+            "husk",
+            false,
+            Duration::ZERO,
+            None,
+            |pending| {
+                assert_eq!((pending.project, pending.main), ("husk", None));
+                assert_eq!(pending.warnings.len(), 1, "{:?}", pending.warnings);
+                Ok(true)
+            },
+        )
         .unwrap()
         .unwrap();
 
@@ -105,17 +114,26 @@ mod tests {
         register_project(&projects_dir, "mixed", &root);
         register_project(&projects_dir, "gone", &dir.path().join("gone"));
 
-        let deleted = delete_named(&projects_dir, "mixed", false, None, |_| Ok(true))
-            .unwrap()
-            .unwrap();
+        let deleted = delete_named(&projects_dir, "mixed", false, Duration::ZERO, None, |_| {
+            Ok(true)
+        })
+        .unwrap()
+        .unwrap();
         assert_eq!(deleted.warnings.len(), 1, "{:?}", deleted.warnings);
         assert!(root.join("notes.txt").exists());
         assert!(!paths::pm_dir(&root).exists());
 
-        delete_named(&projects_dir, "gone", false, None, |pending| {
-            assert!(pending.warnings.is_empty());
-            Ok(true)
-        })
+        delete_named(
+            &projects_dir,
+            "gone",
+            false,
+            Duration::ZERO,
+            None,
+            |pending| {
+                assert!(pending.warnings.is_empty());
+                Ok(true)
+            },
+        )
         .unwrap()
         .unwrap();
         assert!(ProjectEntry::list(&projects_dir).unwrap().is_empty());
@@ -129,7 +147,10 @@ mod tests {
         std::fs::create_dir_all(paths::pm_dir(&husk)).unwrap();
         register_project(&projects_dir, "husk", &husk);
 
-        let deleted = delete_named(&projects_dir, "husk", false, None, |_| Ok(false)).unwrap();
+        let deleted = delete_named(&projects_dir, "husk", false, Duration::ZERO, None, |_| {
+            Ok(false)
+        })
+        .unwrap();
 
         assert!(deleted.is_none());
         assert!(paths::pm_dir(&husk).is_dir());

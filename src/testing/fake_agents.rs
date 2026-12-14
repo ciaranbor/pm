@@ -15,11 +15,24 @@ impl TestServer {
         feature: &str,
         agent_name: &str,
     ) -> String {
+        self.spawn_fake_agent_busy_for(project_root, session_name, feature, agent_name, 999)
+    }
+
+    /// [`Self::spawn_fake_agent`] whose harness exits after `secs`, leaving
+    /// the agent dead: its turn no longer runs.
+    pub fn spawn_fake_agent_busy_for(
+        &self,
+        project_root: &std::path::Path,
+        session_name: &str,
+        feature: &str,
+        agent_name: &str,
+        secs: u32,
+    ) -> String {
         let target = self.fake_agent_window(project_root, session_name, feature, agent_name);
         crate::tmux::send_line(
             self.name(),
             &target,
-            &format!("{} 999", fake_claude().display()),
+            &format!("{} {secs}", fake_claude().display()),
         )
         .unwrap();
         self.await_liveness(

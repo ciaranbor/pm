@@ -11,10 +11,10 @@
 //! failed partway only cleans up.
 
 use std::path::Path;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use crate::commands::feat_delete::{
-    CleanupParams, Ended, Ending, TimingLog, cleanup_feature_with_timing,
+    CleanupParams, Ended, Ending, TimingLog, cleanup_feature_with_timing, feature_settled,
 };
 use crate::error::{PmError, Result};
 use crate::git;
@@ -28,18 +28,23 @@ use check::Plan;
 
 /// Merge a feature branch into its base branch from the base's checkout.
 /// By default, cleans up the feature afterwards (remove worktree, delete branch, remove state, kill session).
-/// With `keep`, preserve the feature instead.
+/// With `keep`, preserve the feature instead; without it, the feature's
+/// agents are first waited for, up to `timeout`, and nothing is merged
+/// while any stays busy
+/// ([`feature_settled`]).
 pub fn feat_merge(
     project_root: &Path,
     projects_dir: &Path,
     name: &str,
     keep: bool,
+    timeout: Duration,
     tmux_server: Option<&str>,
 ) -> Result<Ended> {
     let features_dir = paths::features_dir(project_root);
     let pm_dir = paths::pm_dir(project_root);
     let plan = Plan::load(project_root, projects_dir, name)?;
     let checkout = plan.check(keep)?.map_err(|refusal| plan.refuse(refusal))?;
+    let _settled = feature_settled(project_root, name, keep, timeout, "merge", tmux_server)?;
     let Plan {
         state,
         project_name,

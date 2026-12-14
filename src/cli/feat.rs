@@ -1,7 +1,7 @@
 use clap::{ArgGroup, Subcommand};
 use std::path::PathBuf;
 
-use super::ProjectFlag;
+use super::{ProjectFlag, WaitFlag};
 
 #[derive(Subcommand)]
 pub enum FeatCommands {
@@ -72,18 +72,22 @@ pub enum FeatCommands {
         #[command(flatten)]
         target: ProjectFlag,
     },
-    /// Delete a feature (with safety checks)
+    /// Delete a feature (with safety checks). Its busy agents are waited
+    /// for first; if any stay busy, nothing is deleted
     Delete {
         /// Feature name (detected from CWD if omitted)
         name: Option<String>,
-        /// Skip safety checks
+        /// Skip safety checks and the wait for busy agents
         #[arg(long)]
         force: bool,
+        #[command(flatten)]
+        wait: WaitFlag,
         #[command(flatten)]
         target: ProjectFlag,
     },
     /// Merge a feature branch into the base branch; a feature with a PR
-    /// merges it on GitHub, by `[github] merge_method`
+    /// merges it on GitHub, by `[github] merge_method`. Without --keep, its
+    /// busy agents are waited for first; if any stay busy, nothing is merged
     Merge {
         /// Feature name (detected from CWD if omitted)
         name: Option<String>,
@@ -91,6 +95,8 @@ pub enum FeatCommands {
         /// merge takes any commits made since
         #[arg(long)]
         keep: bool,
+        #[command(flatten)]
+        wait: WaitFlag,
         #[command(flatten)]
         target: ProjectFlag,
     },

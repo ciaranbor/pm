@@ -36,7 +36,8 @@ pub const SPAWN_PROMPT: &str = "Stand by.";
 /// work in its conversation carries on after a crash or reboot; on a
 /// harness that needs no launch prompt, only when no message is unread to
 /// wake it instead. "Stand by." there would read as the user calling that
-/// work off.
+/// work off. A session known idle before it stopped has none to carry on
+/// ([`SpawnParams::idle`]).
 pub const RESUME_PROMPT: &str = "pm resumed this session. This is not a message from the user \
      and changes nothing: carry on as your messages direct.";
 
@@ -69,6 +70,11 @@ pub struct SpawnParams<'a> {
     /// pane, or a pane by id — runs the agent and its window is renamed,
     /// instead of a new window being made.
     pub reuse_window: Option<&'a str>,
+    /// Whether the session resumed was known idle when its last harness
+    /// stopped, so it has no work to carry on: it then gets a launch
+    /// prompt only if its harness needs one, and that one is
+    /// [`SPAWN_PROMPT`].
+    pub idle: bool,
     pub tmux_server: Option<&'a str>,
 }
 
@@ -135,6 +141,7 @@ pub(super) fn spawn_session_with_config(
     };
     let effective_prompt = match params.prompt {
         Some(p) => Some(p),
+        None if resumed && params.idle => needs_prompt.then_some(SPAWN_PROMPT),
         None if resumed && (needs_prompt || nothing_unread()) => Some(RESUME_PROMPT),
         None if needs_prompt => Some(SPAWN_PROMPT),
         None => None,
@@ -245,6 +252,7 @@ pub(super) fn spawn_session_with_config(
         crate::commands::launch_stamp::stamp(params.project_root, effective_definition, &launch)?;
     runtime::write_launch_stamp(params.project_root, params.feature, name, &stamp)?;
     runtime::clear_restart_at_idle(params.project_root, params.feature, name)?;
+    runtime::clear_stop_pending(params.project_root, params.feature, name)?;
     for which in [
         runtime::SessionPath::Transcript,
         runtime::SessionPath::ConfigDir,
@@ -470,6 +478,7 @@ mod tests {
                 resume_session: None,
                 fork_session: false,
                 reuse_window: None,
+                idle: false,
                 tmux_server: server.name(),
             },
             &config,
@@ -702,6 +711,7 @@ package = "second-pkg"
                 resume_session: None,
                 fork_session: false,
                 reuse_window: None,
+                idle: false,
                 tmux_server: server.name(),
             },
             &ProjectConfig::load(&pm_dir).unwrap(),

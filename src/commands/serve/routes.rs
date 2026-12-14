@@ -197,7 +197,7 @@ fn post(config: &Config, path: &str, body: &str) -> Result<input::Written> {
             };
             match action {
                 "restart" => lifecycle::restart(config, &agent, body),
-                "stop" | "delete" => agents::end(config, &agent, action),
+                "stop" | "delete" => agents::end(config, &agent, action, body),
                 "fork" => agents::fork(config, &agent, body),
                 _ => input::post(&agent, action, body, config.tmux_server.as_deref()),
             }

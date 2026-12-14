@@ -121,6 +121,7 @@ pub fn agent_fork(
         resume_session: Some(&source_session_id),
         fork_session: true,
         reuse_window: None,
+        idle: false,
         tmux_server,
     })?;
 

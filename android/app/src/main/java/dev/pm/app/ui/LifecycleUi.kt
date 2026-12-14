@@ -229,26 +229,36 @@ private fun Confirmation(
             is Action.Restart ->
                 Triple(
                     "Restart ${action.agent} anyway?",
-                    "${action.agent} is working, asking, or waiting on background " +
+                    "${action.agent} is still working, asking, or waiting on background " +
                         "work. Restarting interrupts it; once back, it is told to resume.",
                     "Restart anyway",
                 )
             is Action.Stop ->
-                Triple(
-                    "Stop ${action.agent}?",
-                    "Ends ${action.agent}'s session. Start brings it back on the same " +
-                        "conversation." +
-                        if (action.working)
-                            "\n\n${action.agent} is working, asking, or waiting on background " +
-                                "work; stopping interrupts it."
-                        else "",
-                    "Stop",
-                )
+                if (action.force)
+                    Triple(
+                        "Stop ${action.agent} anyway?",
+                        "${action.agent} is still working, asking, or waiting on background " +
+                            "work. Stopping interrupts it.",
+                        "Stop anyway",
+                    )
+                else
+                    Triple(
+                        "Stop ${action.agent}?",
+                        "Ends ${action.agent}'s session. Start brings it back on the same " +
+                            "conversation." +
+                            if (action.working)
+                                "\n\n${action.agent} is working, asking, or waiting on " +
+                                    "background work; pm waits up to a minute for its turn " +
+                                    "to end first."
+                            else "",
+                        "Stop",
+                    )
             is Action.DeleteAgent ->
                 Triple(
                     "Delete ${action.agent}?",
                     "Deletes ${action.agent}: its registry entry, queued messages and window. " +
-                        "Its conversation stays in its harness but pm can't resume it.",
+                        "Its conversation stays in its harness but pm can't resume it. If it " +
+                        "is working, pm waits up to a minute for its turn to end first.",
                     "Delete",
                 )
             is Action.CloseProject ->

@@ -13,7 +13,9 @@ pub use safety::{SafetyReport, check_safety, merged_pr_head, unshipped};
 pub use timing::TimingLog;
 
 use std::path::Path;
+use std::time::Duration;
 
+use crate::commands::clean_stop::{self, Settled};
 use crate::error::{PmError, Result};
 use crate::state::feature::{BaseCheckout, FeatureState, FeatureStatus, base_checkout};
 use crate::state::paths;
@@ -21,12 +23,15 @@ use crate::state::project::{ProjectConfig, ProjectEntry};
 use crate::{git, hooks};
 use safety::evaluate_safety;
 
-/// Delete a feature: kill session, remove worktree, delete branch, remove state.
+/// Delete a feature: kill session, remove worktree, delete branch, remove
+/// state. Once the safety checks pass, its agents are waited for, up to
+/// `timeout` ([`feature_settled`]); `force` skips both.
 pub fn feat_delete(
     project_root: &Path,
     projects_dir: &Path,
     name: &str,
     force: bool,
+    timeout: Duration,
     tmux_server: Option<&str>,
 ) -> Result<Ended> {
     let features_dir = paths::features_dir(project_root);
@@ -116,6 +121,7 @@ pub fn feat_delete(
     // already warned the user about them in the safety checks above)
     let force_worktree = force || has_untracked;
 
+    let _settled = feature_settled(project_root, name, force, timeout, "delete", tmux_server)?;
     let own = Ended::own_session(tmux_server, project_name, name, &checkout.scope);
     warnings.extend(cleanup_feature(&CleanupParams {
         repo: base_repo,
@@ -145,6 +151,47 @@ pub fn feat_delete(
     }
 
     Ok(Ended { warnings, own })
+}
+
+/// Wait up to `timeout` for the agents of feature `name` to be ready to
+/// stop ([`clean_stop`]), unless `force`; an error naming those still busy
+/// if any is, before anything is touched. The [`Settled`] holds their
+/// wakes until it is dropped. `verb` names the command, as `delete`.
+pub fn feature_settled(
+    project_root: &Path,
+    name: &str,
+    force: bool,
+    timeout: Duration,
+    verb: &str,
+    tmux_server: Option<&str>,
+) -> Result<Option<Settled>> {
+    if force {
+        return Ok(None);
+    }
+    let targets = clean_stop::scope_targets(project_root, name, tmux_server)?;
+    let settled = clean_stop::settle(&targets, false, clean_stop::deadline(timeout), tmux_server);
+    if settled.left.is_empty() {
+        return Ok(Some(settled));
+    }
+    let busy: Vec<String> = settled
+        .left
+        .iter()
+        .map(|(t, why)| format!("agent '{}': {why}", t.agent))
+        .collect();
+    Err(PmError::SafetyCheck(format!(
+        "feature '{name}' was not {verb}d: {}. Retry once {} idle, or stop {} first with `pm \
+         agent stop {} --force --scope {name} --project {}`",
+        busy.join(", "),
+        if busy.len() == 1 { "it is" } else { "they are" },
+        if busy.len() == 1 { "it" } else { "them" },
+        settled
+            .left
+            .iter()
+            .map(|(t, _)| t.agent.as_str())
+            .collect::<Vec<_>>()
+            .join(" "),
+        paths::project_name(project_root)
+    )))
 }
 
 #[cfg(test)]

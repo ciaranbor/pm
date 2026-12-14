@@ -12,7 +12,9 @@
 
 use std::path::Path;
 
-use crate::commands::{agent_delete, agent_fork, agent_input, agent_spawn, launch_check};
+use crate::commands::{
+    agent_delete, agent_fork, agent_input, agent_spawn, agent_stop, clean_stop, launch_check,
+};
 use crate::error::{PmError, Result};
 use crate::state::project::{GlobalConfig, ProjectConfig, resolve_agent_settings};
 use crate::state::{paths, workflow};
@@ -113,19 +115,48 @@ pub(super) fn spawn(
     finish(config, detail, done, |e| refusal(scope, e))
 }
 
-/// `POST agents/{project}/{scope}/{agent}/{stop|delete}`.
-pub(super) fn end(config: &Config, agent: &Agent, action: &str) -> Result<Written> {
-    let server = config.tmux_server.as_deref();
-    let (root, scope, name) = (&agent.root, agent.scope.as_str(), agent.name.as_str());
-    let done = match action {
-        "stop" => crate::commands::agent_stop::agent_stop(root, scope, name, server)
-            .map(|line| serde_json::json!({ "stopped": line })),
-        _ => agent_delete::agent_delete(root, scope, name, server)
-            .map(|line| serde_json::json!({ "deleted": line })),
+/// A stop's or delete's body; an empty one is `{}`.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EndBody {
+    #[serde(default)]
+    force: bool,
+}
+
+/// `POST agents/{project}/{scope}/{agent}/{stop|delete}`, `{"force"}`
+/// optional: an agent still mid-turn once the wait for it ends
+/// ([`clean_stop`]) is refused with `mid-turn` unless `force`.
+pub(super) fn end(config: &Config, agent: &Agent, action: &str, body: &str) -> Result<Written> {
+    let body = if body.trim().is_empty() { "{}" } else { body };
+    let Ok(EndBody { force }) = serde_json::from_str(body) else {
+        return Ok(bad("the body is {\"force\": true|false} or empty"));
     };
-    finish(config, format!("{action} {name}"), done, |e| {
-        refusal(scope, e)
-    })
+    let server = config.tmux_server.as_deref();
+    let (root, scope) = (&agent.root, agent.scope.as_str());
+    let names = [agent.name.clone()];
+    let deadline = clean_stop::deadline(config.stop_timeout);
+    let mut ended = match action {
+        "stop" => agent_stop::agent_stop_many(root, scope, &names, force, deadline, server),
+        _ => agent_delete::agent_delete_many(root, scope, &names, force, deadline, server),
+    };
+    let mut results = std::mem::take(&mut ended.results);
+    // A server run by hand in the agent's window outlives it.
+    ended.finish(server);
+    let key = if action == "stop" {
+        "stopped"
+    } else {
+        "deleted"
+    };
+    let done = results
+        .pop()
+        .unwrap_or_else(|| Err(PmError::Agent(format!("nothing was {key}"))))
+        .map(|line| serde_json::json!({ key: line }));
+    let detail = if force {
+        format!("{action} --force {}", agent.name)
+    } else {
+        format!("{action} {}", agent.name)
+    };
+    finish(config, detail, done, |e| refusal(scope, e))
 }
 
 #[derive(serde::Deserialize)]
@@ -171,6 +202,7 @@ fn refusal(scope: &str, e: &PmError) -> Option<(&'static str, String)> {
         | PmError::UnmigratedVanillaAgent
         | PmError::BundledDisabled { .. } => ("definition", e.to_string()),
         PmError::Unforkable(why) => ("fork", why.clone()),
+        PmError::SafetyCheck(why) => ("mid-turn", why.clone()),
         _ => return None,
     })
 }

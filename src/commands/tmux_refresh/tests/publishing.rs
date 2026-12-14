@@ -216,7 +216,15 @@ fn a_feature_that_goes_takes_its_session_options_with_it() {
         ["1", "#[fg=colour245]\u{f00e2} 1 cleanup#[default]"]
     );
 
-    feat_delete(&project, &projects_dir, "search", true, server.name()).unwrap();
+    feat_delete(
+        &project,
+        &projects_dir,
+        "search",
+        true,
+        std::time::Duration::ZERO,
+        server.name(),
+    )
+    .unwrap();
     // State gone, session left open.
     std::fs::remove_file(features_dir.join("login.toml")).unwrap();
     refresh(&projects_dir, server.name()).unwrap();

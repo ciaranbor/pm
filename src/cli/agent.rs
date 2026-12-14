@@ -1,6 +1,6 @@
 use clap::Subcommand;
 
-use super::ProjectFlag;
+use super::{ProjectFlag, WaitFlag};
 
 #[derive(Subcommand)]
 pub enum AgentCommands {
@@ -37,36 +37,52 @@ pub enum AgentCommands {
         #[command(flatten)]
         target: ProjectFlag,
     },
-    /// Stop one or more running agents (kill window, mark inactive)
+    /// Stop one or more running agents (kill window, mark inactive). An
+    /// agent mid-turn or running background work is waited for; one still
+    /// busy, or asking, is left running and reported
     Stop {
         /// Agent name(s)
         #[arg(required = true)]
         names: Vec<String>,
+        /// Stop without waiting, interrupting an agent mid-turn
+        #[arg(long)]
+        force: bool,
+        #[command(flatten)]
+        wait: WaitFlag,
         /// Target scope (feature name or "main"; defaults to current scope)
         #[arg(long)]
         scope: Option<String>,
         #[command(flatten)]
         target: ProjectFlag,
     },
-    /// Delete one or more agents (kill window and remove registry entry entirely; cannot be respawned)
+    /// Delete one or more agents (kill window and remove registry entry entirely; cannot be respawned).
+    /// Busy agents are waited for, as by `stop`
     Delete {
         /// Agent name(s)
         #[arg(required = true)]
         names: Vec<String>,
+        /// Delete without waiting, interrupting an agent mid-turn
+        #[arg(long)]
+        force: bool,
+        #[command(flatten)]
+        wait: WaitFlag,
         /// Target scope (feature name or "main"; defaults to current scope)
         #[arg(long)]
         scope: Option<String>,
         #[command(flatten)]
         target: ProjectFlag,
     },
-    /// Restart one or more agents (stop then respawn, preserving active flag and session)
+    /// Restart one or more agents (stop then respawn, preserving active flag and session).
+    /// An agent mid-turn or running background work is waited for; one
+    /// still busy, or asking, is left running and reported
     Restart {
         /// Agent name(s)
         #[arg(required_unless_present = "all", conflicts_with = "all")]
         names: Vec<String>,
-        /// Restart every active agent of the scope; agents that are
-        /// mid-turn, asking, or running background work, and those of a
-        /// closed feature, are skipped and reported
+        /// Restart every active agent of the scope; agents mid-turn or
+        /// running background work are waited for, then skipped and
+        /// reported if still busy, as are those asking and those of a
+        /// closed feature
         #[arg(long)]
         all: bool,
         /// With --all: every scope of every registered project
@@ -74,14 +90,16 @@ pub enum AgentCommands {
         global: bool,
         /// With --all: only running agents that would launch differently
         /// now; the agent running the command, and any mid-turn, restart at
-        /// their next idle instead
+        /// their next idle instead, so it never waits
         #[arg(long, requires = "all")]
         stale: bool,
-        /// Restart an agent that is mid-turn, asking, or running background
-        /// work; it is sent a message telling it to resume. With --all, every
-        /// such agent is interrupted
+        /// Restart without waiting, interrupting an agent that is mid-turn,
+        /// asking, or running background work; it is sent a message telling
+        /// it to resume. With --all, every such agent is interrupted
         #[arg(long)]
         force: bool,
+        #[command(flatten)]
+        wait: WaitFlag,
         /// Target scope (feature name or "main"; defaults to current scope)
         #[arg(long)]
         scope: Option<String>,

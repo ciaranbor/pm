@@ -48,10 +48,12 @@ pub(super) fn report_restart_all(
     unread: Vec<commands::agent_restart_all::Report>,
     select: commands::agent_restart_all::Select,
     force: bool,
+    timeout: std::time::Duration,
     server: Option<&str>,
 ) -> Result<()> {
     use commands::agent_restart_all::Outcome;
-    let mut done = commands::agent_restart_all::restart_all(scopes, select, force, server)?;
+    let mut done =
+        commands::agent_restart_all::restart_all(scopes, select, force, timeout, server)?;
     done.confirm_launches(server);
     let mut sweep = done.sweep();
     sweep.reports.splice(0..0, unread);

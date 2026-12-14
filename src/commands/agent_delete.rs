@@ -1,5 +1,7 @@
 use std::path::Path;
+use std::time::Instant;
 
+use crate::commands::agent_stop::{Ended, end_many};
 use crate::error::Result;
 use crate::state::agent::AgentRegistry;
 use crate::state::paths;
@@ -10,7 +12,7 @@ use crate::tmux;
 /// tmux window (if any). Unlike `agent stop`, this is terminal — the
 /// entry is gone for good and the agent's queued messages, cursors, and
 /// last-read metadata are wiped, so a future agent of the same name
-/// starts from a clean slate.
+/// starts from a clean slate. It does not wait: [`agent_delete_many`] does.
 ///
 /// On-disk state (registry + inbox) is fully consistent before the tmux
 /// window is torn down, so we never leave a registry entry or inbox
@@ -21,6 +23,22 @@ pub fn agent_delete(
     agent_name: &str,
     tmux_server: Option<&str>,
 ) -> Result<String> {
+    let (line, window) = delete_entry(project_root, feature, agent_name, tmux_server)?;
+    // Idempotent, and last, so on-disk state is consistent first.
+    if let Some(target) = window {
+        let _ = tmux::panes::end_agent(tmux_server, &target);
+    }
+    Ok(line)
+}
+
+/// Remove the agent's entry, inbox and runtime files; its report line, and
+/// its window, left running.
+fn delete_entry(
+    project_root: &Path,
+    feature: &str,
+    agent_name: &str,
+    tmux_server: Option<&str>,
+) -> Result<(String, Option<String>)> {
     crate::messages::validate_name(agent_name, "agent")?;
 
     let pm_dir = paths::pm_dir(project_root);
@@ -41,26 +59,33 @@ pub fn agent_delete(
     crate::messages::delete_inbox(&messages_dir, feature, agent_name)?;
     crate::state::runtime::remove_agent(project_root, feature, agent_name)?;
 
-    // Kill the tmux window if it exists (idempotent, must be last so
-    // that on-disk state is fully consistent first).
-    if let Some(target) = tmux::find_window(tmux_server, &session_name, agent_name)? {
-        let _ = tmux::panes::end_agent(tmux_server, &target);
-    }
-
-    Ok(format!("Deleted agent '{agent_name}' from {feature}"))
+    let window = tmux::find_window(tmux_server, &session_name, agent_name)?;
+    Ok((
+        format!("Deleted agent '{agent_name}' from {feature}"),
+        window,
+    ))
 }
 
-/// Delete multiple agents. Continues on error, returns all results.
+/// Delete multiple agents, each once it is ready
+/// ([`end_many`]).
 pub fn agent_delete_many(
     project_root: &Path,
     feature: &str,
     names: &[String],
+    force: bool,
+    deadline: Instant,
     tmux_server: Option<&str>,
-) -> Vec<Result<String>> {
-    names
-        .iter()
-        .map(|name| agent_delete(project_root, feature, name, tmux_server))
-        .collect()
+) -> Ended {
+    end_many(
+        project_root,
+        feature,
+        names,
+        force,
+        deadline,
+        tmux_server,
+        "delete",
+        |name| delete_entry(project_root, feature, name, tmux_server),
+    )
 }
 
 #[cfg(test)]
@@ -228,8 +253,11 @@ mod tests {
             dir.path(),
             &feature,
             &["reviewer".to_string(), "nonexistent".to_string()],
+            false,
+            Instant::now(),
             server.name(),
-        );
+        )
+        .results;
         assert_eq!(results.len(), 2);
         assert!(results[0].is_ok());
         assert!(results[1].is_err());

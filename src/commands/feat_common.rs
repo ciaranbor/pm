@@ -181,6 +181,7 @@ pub fn spawn_team(
             resume_session: None,
             fork_session: false,
             reuse_window: reuse,
+            idle: false,
             tmux_server,
         })?;
         for note in &spawned.notes {

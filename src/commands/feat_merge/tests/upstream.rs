@@ -20,7 +20,15 @@ fn merge_skips_local_merge_when_already_merged_upstream() {
     git::merge_no_ff(&main_repo, "login").unwrap();
 
     // Now pm feat merge should succeed without attempting a redundant merge
-    feat_merge(&project_path, &projects_dir, "login", false, server.name()).unwrap();
+    feat_merge(
+        &project_path,
+        &projects_dir,
+        "login",
+        false,
+        std::time::Duration::ZERO,
+        server.name(),
+    )
+    .unwrap();
 
     // Cleanup should have happened
     assert!(!project_path.join("login").exists());
@@ -66,7 +74,15 @@ fn merge_detects_remote_merge_and_pulls() {
     assert!(!main_repo.join("feature.txt").exists());
 
     // pm feat merge should fetch, detect the remote merge, pull, and clean up
-    feat_merge(&project_path, &projects_dir, "login", false, server.name()).unwrap();
+    feat_merge(
+        &project_path,
+        &projects_dir,
+        "login",
+        false,
+        std::time::Duration::ZERO,
+        server.name(),
+    )
+    .unwrap();
 
     // Verify pull brought in the merged changes
     assert!(main_repo.join("feature.txt").exists());

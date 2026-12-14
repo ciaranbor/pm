@@ -57,7 +57,8 @@
 //! out by pm's guard hook ([`guard`]), not at launch.
 //!
 //! The waiter starts only as a turn ends, so a spawn launches codex with a
-//! prompt (`agent_spawn`'s `SPAWN_PROMPT`, or `RESUME_PROMPT` on a resume),
+//! prompt (`agent_spawn`'s `SPAWN_PROMPT`, or `RESUME_PROMPT` on a resume
+//! of a session not known idle),
 //! which [`host`] gives with `turn/start`. SessionStart runs only as the
 //! first turn starts, and an async SessionStart's exit 2 is ignored, so
 //! no hook arms a session that has had no turn.

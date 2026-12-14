@@ -31,7 +31,15 @@ fn delete_cleans_up_all_artifacts() {
         tmux_mod::has_session(server.name(), &tmux::session_name(&scoped_name, "login")).unwrap()
     );
 
-    feat_delete(&project_path, &projects_dir, "login", false, server.name()).unwrap();
+    feat_delete(
+        &project_path,
+        &projects_dir,
+        "login",
+        false,
+        std::time::Duration::ZERO,
+        server.name(),
+    )
+    .unwrap();
 
     // State file removed
     let features_dir = paths::features_dir(&project_path);
@@ -67,7 +75,15 @@ fn feat_delete_moves_only_the_clients_viewing_the_feature_to_its_base() {
     let _viewer = ControlClient::attach(own.name(), &tmux::session_name(&name, "login"));
     let _bystander = ControlClient::attach(own.name(), &tmux::session_name(&name, "other"));
 
-    feat_delete(&project, &projects_dir, "login", false, own.name()).unwrap();
+    feat_delete(
+        &project,
+        &projects_dir,
+        "login",
+        false,
+        std::time::Duration::ZERO,
+        own.name(),
+    )
+    .unwrap();
 
     let mut viewing: Vec<String> = tmux_mod::clients::list(own.name())
         .unwrap()
@@ -93,8 +109,15 @@ fn a_worktree_that_cannot_be_removed_is_reported_and_the_rest_still_goes() {
     let worktree = project_path.join("login");
     let locked = crate::testing::lock_in(&worktree);
 
-    let Ended { warnings, .. } =
-        feat_delete(&project_path, &projects_dir, "login", false, server.name()).unwrap();
+    let Ended { warnings, .. } = feat_delete(
+        &project_path,
+        &projects_dir,
+        "login",
+        false,
+        std::time::Duration::ZERO,
+        server.name(),
+    )
+    .unwrap();
 
     assert!(
         warnings
@@ -125,8 +148,15 @@ fn a_feature_whose_worktree_git_dropped_is_deleted_with_what_is_left_of_it() {
     git::prune_worktrees(&main).unwrap();
     std::fs::write(worktree.join("left.txt"), "left behind").unwrap();
 
-    let Ended { warnings, .. } =
-        feat_delete(&project_path, &projects_dir, "login", false, server.name()).unwrap();
+    let Ended { warnings, .. } = feat_delete(
+        &project_path,
+        &projects_dir,
+        "login",
+        false,
+        std::time::Duration::ZERO,
+        server.name(),
+    )
+    .unwrap();
 
     assert!(
         warnings
@@ -152,7 +182,15 @@ fn a_feature_whose_worktree_directory_is_gone_still_loses_its_branch() {
     let main = paths::main_worktree(&project_path);
     std::fs::remove_dir_all(project_path.join("login")).unwrap();
 
-    feat_delete(&project_path, &projects_dir, "login", false, server.name()).unwrap();
+    feat_delete(
+        &project_path,
+        &projects_dir,
+        "login",
+        false,
+        std::time::Duration::ZERO,
+        server.name(),
+    )
+    .unwrap();
 
     assert!(!git::branch_exists(&main, "login").unwrap());
     assert!(

@@ -13,9 +13,16 @@ fn a_device_is_told_why_merge_is_off_whenever_the_cli_would_refuse_or_the_branch
     let main = paths::main_worktree(&project);
     let blocker = || super::blocker(&project, &registry, "login").unwrap();
     let refusal = || {
-        feat_merge(&project, &registry, "login", true, server.name())
-            .unwrap_err()
-            .to_string()
+        feat_merge(
+            &project,
+            &registry,
+            "login",
+            true,
+            std::time::Duration::ZERO,
+            server.name(),
+        )
+        .unwrap_err()
+        .to_string()
     };
     TestServer::add_feature_commit(&project, "login");
     assert_eq!(blocker(), None);
@@ -95,7 +102,15 @@ fn a_feature_kept_after_its_merge_and_committed_to_since_is_not_behind() {
     let server = TestServer::new();
     let (project, registry, _) = server.setup_project_with_feature_no_tmux(dir.path(), "login");
     TestServer::add_feature_commit(&project, "login");
-    feat_merge(&project, &registry, "login", true, server.name()).unwrap();
+    feat_merge(
+        &project,
+        &registry,
+        "login",
+        true,
+        std::time::Duration::ZERO,
+        server.name(),
+    )
+    .unwrap();
     commit(&project.join("login"), "later.txt");
 
     assert_eq!(super::blocker(&project, &registry, "login").unwrap(), None);

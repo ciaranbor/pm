@@ -51,6 +51,7 @@ pub(super) fn fixture() -> Fixture {
     config.watched_poll = Duration::from_millis(100);
     config.min_gap = Duration::ZERO;
     config.push_grace = Duration::ZERO;
+    config.stop_timeout = Duration::ZERO;
     Fixture {
         _dir: dir,
         server,

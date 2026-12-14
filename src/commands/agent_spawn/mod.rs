@@ -117,18 +117,21 @@ pub fn agent_spawn(
         agent_definition,
         context,
         None,
+        false,
         tmux_server,
     )
 }
 
 /// [`agent_spawn`] into `pane`, a shell ready for the agent, whose window
-/// takes its name, instead of a window of its own.
+/// takes its name, instead of a window of its own. `idle` says the session
+/// it resumes was known idle as it stopped ([`SpawnParams::idle`]).
 pub fn agent_spawn_in(
     project_root: &Path,
     feature: &str,
     agent_name: &str,
     context: Option<&str>,
     pane: &str,
+    idle: bool,
     tmux_server: Option<&str>,
 ) -> Result<(SpawnOutcome, String, Vec<String>)> {
     spawn_agent(
@@ -138,10 +141,12 @@ pub fn agent_spawn_in(
         None,
         context,
         Some(pane),
+        idle,
         tmux_server,
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn spawn_agent(
     project_root: &Path,
     feature: &str,
@@ -149,6 +154,7 @@ fn spawn_agent(
     agent_definition: Option<&str>,
     context: Option<&str>,
     pane: Option<&str>,
+    idle: bool,
     tmux_server: Option<&str>,
 ) -> Result<(SpawnOutcome, String, Vec<String>)> {
     crate::messages::validate_name(agent_name, "agent")?;
@@ -210,6 +216,7 @@ fn spawn_agent(
                 resume_session: resume,
                 fork_session: false,
                 reuse_window,
+                idle,
                 tmux_server,
             },
             &config,

@@ -233,6 +233,7 @@ pub fn spawn_main(project_root: &Path, tmux_server: Option<&str>) -> Result<Stri
             &orchestrator,
             None,
             &first,
+            false,
             tmux_server,
         )?
     };
