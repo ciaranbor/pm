@@ -68,7 +68,15 @@ impl TestServer {
         std::fs::write(child.join("child.txt"), "child work").unwrap();
         crate::git::stage_file(&child, "child.txt").unwrap();
         crate::git::commit(&child, "child work").unwrap();
-        feat_merge::feat_merge(project_path, projects_dir, "parent", false, self.name()).unwrap();
+        feat_merge::feat_merge(
+            project_path,
+            projects_dir,
+            "parent",
+            false,
+            std::time::Duration::ZERO,
+            self.name(),
+        )
+        .unwrap();
         assert!(
             !crate::git::branch_exists(&crate::state::paths::main_worktree(project_path), "parent")
                 .unwrap()

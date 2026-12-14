@@ -17,6 +17,7 @@
 
 use std::collections::HashMap;
 use std::path::Path;
+use std::time::Duration;
 
 use crate::harness::Harness;
 use crate::keychain::{self, Answer};
@@ -108,7 +109,7 @@ fn restart_stale_asking(
         lines.extend(plan.unrestarted.iter().map(ToString::to_string));
         return lines;
     }
-    let mut done = restart_plan(plan, Select::Stale, false, tmux_server);
+    let mut done = restart_plan(plan, Select::Stale, false, Duration::ZERO, tmux_server);
     done.confirm_launches(tmux_server);
     let sweep = done.sweep();
     done.finish(tmux_server);

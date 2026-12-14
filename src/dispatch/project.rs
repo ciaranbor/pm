@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 
 use pm::commands;
-use pm::error::Result;
+use pm::error::{PmError, Result};
 use pm::state::paths;
 use pm::state::scope;
 use pm::tmux;
@@ -141,25 +141,45 @@ pub(super) fn open(project: Option<String>, server: Option<&str>) -> Result<()> 
     Ok(())
 }
 
-pub(super) fn close(project: Option<String>, all: bool, server: Option<&str>) -> Result<()> {
-    let own = if all {
-        let (messages, own) = commands::close::close_all(server)?;
-        for m in messages {
+pub(super) fn close(
+    project: Option<String>,
+    all: bool,
+    force: bool,
+    timeout: std::time::Duration,
+    server: Option<&str>,
+) -> Result<()> {
+    let (own, left) = if all {
+        let closed = commands::close::close_all(force, timeout, server)?;
+        for m in closed.lines {
             println!("{m}");
         }
-        own
+        for line in &closed.left {
+            eprintln!("{line}");
+        }
+        (closed.own, closed.left.len())
     } else {
         let projects_dir = paths::global_projects_dir()?;
         let project_root = project_root(&projects_dir, project.as_deref())?;
-        let closed = commands::close::close(&project_root, server)?;
+        let closed = commands::close::close(&project_root, force, timeout, server)?;
         println!(
             "Closed project {} (killed {} session{})",
             closed.project,
             closed.killed,
             if closed.killed == 1 { "" } else { "s" }
         );
-        closed.own
+        for line in &closed.left {
+            eprintln!("{line}");
+        }
+        (closed.own, closed.left.len())
     };
+    std::io::Write::flush(&mut std::io::stdout())?;
+    if left > 0 {
+        finish_in_own_session(server, own)?;
+        return Err(PmError::Agent(format!(
+            "{left} session{} left open: agents still busy",
+            if left == 1 { " was" } else { "s were" }
+        )));
+    }
     finish_in_own_session(server, own)
 }
 
@@ -167,6 +187,7 @@ pub(super) fn delete(
     project: Option<String>,
     force: bool,
     yes: bool,
+    timeout: std::time::Duration,
     server: Option<&str>,
 ) -> Result<()> {
     let projects_dir = paths::global_projects_dir()?;
@@ -196,10 +217,12 @@ pub(super) fn delete(
         Ok(confirmed)
     };
     let deleted = match project.as_deref() {
-        Some(name) => commands::delete::delete_named(&projects_dir, name, force, server, confirm)?,
+        Some(name) => {
+            commands::delete::delete_named(&projects_dir, name, force, timeout, server, confirm)?
+        }
         None => {
             let root = caller_project_root()?;
-            commands::delete::delete(&root, &projects_dir, force, server, confirm)?
+            commands::delete::delete(&root, &projects_dir, force, timeout, server, confirm)?
         }
     };
     let Some(deleted) = deleted else {

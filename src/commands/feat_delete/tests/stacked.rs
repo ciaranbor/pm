@@ -26,7 +26,15 @@ fn delete_stacked_feature_merged_into_parent_succeeds() {
     git::merge_no_ff(&parent_wt, "child").unwrap();
 
     // Delete should succeed — child is merged into its base (parent), not main
-    feat_delete(&project_path, &projects_dir, "child", false, server.name()).unwrap();
+    feat_delete(
+        &project_path,
+        &projects_dir,
+        "child",
+        false,
+        std::time::Duration::ZERO,
+        server.name(),
+    )
+    .unwrap();
 
     let features_dir = paths::features_dir(&project_path);
     assert!(!FeatureState::exists(&features_dir, "child"));
@@ -38,7 +46,15 @@ fn delete_force_stacked_feature_after_parent_gone_removes_worktree_and_branch() 
     let server = TestServer::new();
     let (project_path, projects_dir, _) = server.setup_orphaned_child(dir.path());
 
-    feat_delete(&project_path, &projects_dir, "child", true, server.name()).unwrap();
+    feat_delete(
+        &project_path,
+        &projects_dir,
+        "child",
+        true,
+        std::time::Duration::ZERO,
+        server.name(),
+    )
+    .unwrap();
 
     let main = paths::main_worktree(&project_path);
     assert!(!project_path.join("child").exists());
@@ -55,7 +71,15 @@ fn delete_stacked_feature_after_parent_gone_blocks_without_force() {
     let server = TestServer::new();
     let (project_path, projects_dir, _) = server.setup_orphaned_child(dir.path());
 
-    let err = feat_delete(&project_path, &projects_dir, "child", false, server.name()).unwrap_err();
+    let err = feat_delete(
+        &project_path,
+        &projects_dir,
+        "child",
+        false,
+        std::time::Duration::ZERO,
+        server.name(),
+    )
+    .unwrap_err();
 
     let msg = format!("{err}");
     assert!(msg.contains("base branch 'parent' is gone"), "{msg}");
@@ -89,14 +113,29 @@ fn delete_feature_based_on_a_non_pm_branch_checks_merge_against_it() {
     .unwrap();
     TestServer::add_feature_commit(&project_path, "child");
 
-    let unmerged = feat_delete(&project_path, &projects_dir, "child", false, server.name());
+    let unmerged = feat_delete(
+        &project_path,
+        &projects_dir,
+        "child",
+        false,
+        std::time::Duration::ZERO,
+        server.name(),
+    );
     assert!(
         matches!(&unmerged, Err(PmError::Unsafe { reason, .. }) if reason.contains("not merged into its base")),
         "{unmerged:?}"
     );
 
     git::run_git(&main, &["branch", "-f", "develop", "child"]).unwrap();
-    feat_delete(&project_path, &projects_dir, "child", false, server.name()).unwrap();
+    feat_delete(
+        &project_path,
+        &projects_dir,
+        "child",
+        false,
+        std::time::Duration::ZERO,
+        server.name(),
+    )
+    .unwrap();
 
     assert!(!git::branch_exists(&main, "child").unwrap());
     assert!(!FeatureState::exists(
@@ -130,7 +169,14 @@ fn delete_stacked_feature_not_merged_into_parent_blocks() {
     git::commit(&child_wt, "child commit").unwrap();
 
     // Don't merge into parent — should block
-    let result = feat_delete(&project_path, &projects_dir, "child", false, server.name());
+    let result = feat_delete(
+        &project_path,
+        &projects_dir,
+        "child",
+        false,
+        std::time::Duration::ZERO,
+        server.name(),
+    );
     assert!(result.is_err());
 
     let features_dir = paths::features_dir(&project_path);

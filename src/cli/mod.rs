@@ -101,7 +101,9 @@ pub enum Commands {
     /// The agent CLIs pm launches: hooks, bundled skills and agents, sessions
     #[command(subcommand)]
     Harness(HarnessCommands),
-    /// Close all tmux sessions for a project (counterpart to `pm open`)
+    /// Close all tmux sessions for a project (counterpart to `pm open`).
+    /// Busy agents are waited for; a session whose agents stay busy is left
+    /// open and reported
     Close {
         /// Project name (defaults to current project from CWD)
         #[arg(long, conflicts_with = "all")]
@@ -109,15 +111,24 @@ pub enum Commands {
         /// Close every registered project's sessions, not just the current one
         #[arg(long)]
         all: bool,
+        /// Close without waiting, interrupting agents mid-turn
+        #[arg(long)]
+        force: bool,
+        #[command(flatten)]
+        wait: WaitFlag,
     },
-    /// Delete a project (teardown features, sessions, state, and registry entry; worktrees stay on disk)
+    /// Delete a project (teardown features, sessions, state, and registry entry; worktrees stay on disk).
+    /// Busy agents are waited for; if any stay busy, nothing is deleted
     Delete {
         /// Project name (defaults to current project from CWD)
         #[arg(long)]
         project: Option<String>,
-        /// Skip safety checks and remove the worktrees from disk, `main` and its repository included
+        /// Skip safety checks and the wait for busy agents, and remove the worktrees from disk,
+        /// `main` and its repository included
         #[arg(long)]
         force: bool,
+        #[command(flatten)]
+        wait: WaitFlag,
         /// Skip confirmation prompt
         #[arg(short, long)]
         yes: bool,
@@ -270,6 +281,22 @@ pub enum TmuxCommands {
     /// that change what the options show)
     #[command(hide = true)]
     Push,
+}
+
+/// `--timeout`: how long a command that ends agents waits for those mid-turn
+/// or running background work to settle before it leaves them running.
+#[derive(Args, Clone, Copy)]
+pub struct WaitFlag {
+    /// Seconds to wait for busy agents to finish their turn; those still
+    /// busy are left running and reported
+    #[arg(long, value_name = "SECS", default_value_t = pm::commands::clean_stop::TIMEOUT.as_secs())]
+    pub timeout: u64,
+}
+
+impl WaitFlag {
+    pub fn duration(self) -> std::time::Duration {
+        std::time::Duration::from_secs(self.timeout)
+    }
 }
 
 /// `--project`: the registered project a command acts on, wherever it runs.

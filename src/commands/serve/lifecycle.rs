@@ -16,7 +16,9 @@
 
 use std::path::Path;
 
-use crate::commands::{agent_restart, close, delete, feat_delete, feat_merge, open, tmux_push};
+use crate::commands::{
+    agent_restart, clean_stop, close, delete, feat_delete, feat_merge, open, tmux_push,
+};
 use crate::error::{PmError, Result};
 
 use super::Config;
@@ -33,9 +35,12 @@ pub(super) fn feature(
     action: &str,
 ) -> Result<Written> {
     let server = config.tmux_server.as_deref();
+    let wait = config.stop_timeout;
     let ended = match action {
-        "merge" => feat_merge::feat_merge(root, &config.projects_dir, feature, false, server),
-        "delete" => feat_delete::feat_delete(root, &config.projects_dir, feature, false, server),
+        "merge" => feat_merge::feat_merge(root, &config.projects_dir, feature, false, wait, server),
+        "delete" => {
+            feat_delete::feat_delete(root, &config.projects_dir, feature, false, wait, server)
+        }
         _ => {
             return Ok(Written {
                 reply: error(404, "no such endpoint"),
@@ -73,10 +78,17 @@ pub(super) fn project(config: &Config, root: &Path, action: &str) -> Result<Writ
                 "warnings": warnings,
             })
         }),
-        "close" => close::close(root, server).and_then(|closed| {
+        "close" => close::close(root, false, config.stop_timeout, server).and_then(|closed| {
             // A server run by hand in one of the project's sessions outlives it.
             if let Some(own) = &closed.own {
                 own.kill(server)?;
+            }
+            if !closed.left.is_empty() {
+                return Err(PmError::SafetyCheck(format!(
+                    "closed {} session(s), but agents are still busy: {}",
+                    closed.killed,
+                    closed.left.join("; ")
+                )));
             }
             Ok(serde_json::json!({ "closed": true, "sessions": closed.killed }))
         }),
@@ -95,10 +107,18 @@ pub(super) fn project(config: &Config, root: &Path, action: &str) -> Result<Writ
 pub(super) fn delete_project(config: &Config, name: &str) -> Result<Written> {
     let server = config.tmux_server.as_deref();
     let mut warnings = Vec::new();
-    let done = delete::delete_named(&config.projects_dir, name, false, server, |pending| {
-        warnings = pending.warnings.to_vec();
-        Ok(true)
-    })
+    let timeout = config.stop_timeout;
+    let done = delete::delete_named(
+        &config.projects_dir,
+        name,
+        false,
+        timeout,
+        server,
+        |pending| {
+            warnings = pending.warnings.to_vec();
+            Ok(true)
+        },
+    )
     .and_then(|deleted| {
         if let Some(own) = deleted.as_ref().and_then(|d| d.own.as_ref()) {
             own.kill(server)?;
@@ -117,8 +137,9 @@ struct RestartBody {
 }
 
 /// `POST agents/{project}/{scope}/{agent}/restart`, `{"force"}` optional:
-/// respawn the agent, resuming its session; an agent mid-turn is refused
-/// with `mid-turn` unless `force`, and then told to resume.
+/// respawn the agent, resuming its session; an agent still mid-turn once
+/// the wait for it ends ([`clean_stop`]) is refused with `mid-turn` unless
+/// `force`, and then told to resume.
 pub(super) fn restart(config: &Config, agent: &Agent, body: &str) -> Result<Written> {
     let body = if body.trim().is_empty() { "{}" } else { body };
     let Ok(RestartBody { force }) = serde_json::from_str(body) else {
@@ -129,8 +150,16 @@ pub(super) fn restart(config: &Config, agent: &Agent, body: &str) -> Result<Writ
     };
     let server = config.tmux_server.as_deref();
     let names = [agent.name.clone()];
-    let mut restarted =
-        agent_restart::agent_restart_many(&agent.root, &agent.scope, &names, force, false, server);
+    let deadline = clean_stop::deadline(config.stop_timeout);
+    let mut restarted = agent_restart::agent_restart_many(
+        &agent.root,
+        &agent.scope,
+        &names,
+        force,
+        false,
+        deadline,
+        server,
+    );
     restarted.confirm_launches(&agent.root, &agent.scope, server);
     let done = std::mem::take(&mut restarted.results)
         .pop()
@@ -343,6 +372,40 @@ mod tests {
             .len(),
             1,
             "told to resume"
+        );
+    }
+
+    #[test]
+    fn a_stop_or_close_refuses_a_busy_agent_unless_forced() {
+        let f = fixture();
+        let phone = pair(&f.config, "phone");
+        let session = tmux::session_name(&f.project_name, "login");
+        f.server
+            .spawn_fake_agent(&f.project, &session, "login", "implementer");
+        let stop = format!("/v1/agents/{}/login/implementer/stop", f.project_name);
+        let close = format!("/v1/projects/{}/close", f.project_name);
+
+        let (status, reply) = call(&f.config, "POST", &close, &phone, "");
+        assert_eq!(status, 409, "{reply}");
+        assert_eq!(body(&reply)["refused"], "unsafe");
+        assert!(
+            body(&reply)["error"]
+                .as_str()
+                .unwrap()
+                .contains("agent 'implementer': it is mid-turn"),
+            "{reply}"
+        );
+        assert!(tmux::has_session(f.server.name(), &session).unwrap());
+
+        let (status, reply) = call(&f.config, "POST", &stop, &phone, "");
+        assert_eq!(status, 409, "{reply}");
+        assert_eq!(body(&reply)["refused"], "mid-turn");
+        let (status, reply) = call(&f.config, "POST", &stop, &phone, r#"{"force": true}"#);
+        assert_eq!(status, 200, "{reply}");
+        assert!(
+            tmux::find_window(f.server.name(), &session, "implementer")
+                .unwrap()
+                .is_none()
         );
     }
 

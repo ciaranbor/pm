@@ -23,6 +23,12 @@
 //! UserPromptSubmit drops once the inbox is empty
 //! ([`hooks_user_prompt`](crate::commands::hooks_user_prompt)).
 //!
+//! While a command waits to stop the agent
+//! ([`runtime::stop_pending`]), neither waiter wakes it for messages: they
+//! stay unread, and are delivered once the mark clears or by the next
+//! session. A wake the harness makes itself, for background work, is not
+//! held.
+//!
 //! The breaker stops a loop that wakes the agent turn after turn without
 //! the inbox draining: a wake that finds messages unread as it starts, the
 //! agent having read none since the last wake, is wasted, and
@@ -247,7 +253,10 @@ fn wait_in_turn(
             return Ok(Waited::Ended);
         }
         sweep(project_root, scope, agent, sweeper);
-        if sent() > before && messages::unread_count(&messages_dir, scope, agent) > 0 {
+        if sent() > before
+            && messages::unread_count(&messages_dir, scope, agent) > 0
+            && !runtime::stop_pending(project_root, scope, agent)
+        {
             break;
         }
     }
@@ -303,8 +312,10 @@ fn wait(
     }
     runtime::touch_activity(project_root, scope, agent)?;
     runtime::clear_waiting(project_root, scope, agent)?;
-    let immediate =
-        messages::resolve_sender(&paths::messages_dir(project_root), scope, agent, None)?.is_some();
+    let held = || runtime::stop_pending(project_root, scope, agent);
+    let immediate = !held()
+        && messages::resolve_sender(&paths::messages_dir(project_root), scope, agent, None)?
+            .is_some();
     // After `immediate`: a send this delivers arrives during the wait, so a
     // wake for it is never counted wasted.
     sweep(project_root, scope, agent, sweeper);
@@ -324,14 +335,30 @@ fn wait(
             };
         end_background(on_turn);
         let mut ended = false;
-        agent_wait::agent_wait_while(project_root, scope, agent, None, None, |d| {
-            ended = gone(d) || !newest();
-            if !ended {
-                sweep(project_root, scope, agent, sweeper);
-                end_background(on_turn);
+        let mut said_held = false;
+        loop {
+            agent_wait::agent_wait_while(project_root, scope, agent, None, None, |d| {
+                ended = gone(d) || !newest();
+                if !ended {
+                    sweep(project_root, scope, agent, sweeper);
+                    end_background(on_turn);
+                }
+                !ended
+            })?;
+            if ended || !newest() || !held() {
+                break;
             }
-            !ended
-        })?;
+            if !said_held {
+                log("messages unread, but a stop is pending: holds the wake");
+                said_held = true;
+            }
+            ended = gone(POLL) || !newest();
+            if ended {
+                break;
+            }
+            sweep(project_root, scope, agent, sweeper);
+            end_background(on_turn);
+        }
         if ended || !newest() {
             log(if newest() {
                 "its harness is gone: ends"
@@ -495,6 +522,92 @@ mod tests {
         })
         .unwrap();
         assert_eq!(waited, Waited::Ended);
+    }
+
+    fn hold(root: &Path) {
+        let until = jiff::Timestamp::now() + Duration::from_secs(60);
+        runtime::mark_stop_pending(root, "login", "implementer", until).unwrap();
+    }
+
+    #[test]
+    fn a_waiter_holds_its_wake_while_a_stop_is_pending_and_wakes_once_it_clears() {
+        let dir = tempdir().unwrap();
+        let root = dir.path();
+        let messages = paths::messages_dir(root);
+        messages::send(&messages, "login", "implementer", "reviewer", "hi").unwrap();
+        hold(root);
+        let mut polls = 0;
+        let mut turns = Vec::new();
+
+        let waited = wait(at(root), false, NO_SWEEP, &mut |s, _| turns.push(s), |_| {
+            polls += 1;
+            let marker = runtime::read_waiting(root, "login", "implementer").map(|w| w.kind);
+            assert_eq!(marker, Some(WaitingKind::Idle), "held, it reads idle");
+            if polls == 3 {
+                runtime::clear_stop_pending(root, "login", "implementer").unwrap();
+            }
+            false
+        })
+        .unwrap();
+
+        assert_eq!(polls, 3);
+        assert!(matches!(waited, Waited::Wake(_)), "{waited:?}");
+        assert_eq!(turns, [AgentState::Idle, AgentState::Busy]);
+    }
+
+    #[test]
+    fn a_turn_waiter_holds_a_wake_while_a_stop_is_pending() {
+        let dir = tempdir().unwrap();
+        let root = dir.path();
+        let messages = paths::messages_dir(root);
+        hold(root);
+        let mut polls = 0;
+
+        let waited = wait_in_turn(at(root), "go on", NO_SWEEP, &mut |_, _| {}, |_| {
+            polls += 1;
+            match polls {
+                1 => {
+                    messages::send(&messages, "login", "implementer", "qa", "during").unwrap();
+                }
+                4 => runtime::clear_stop_pending(root, "login", "implementer").unwrap(),
+                _ => {}
+            }
+            false
+        })
+        .unwrap();
+
+        assert_eq!(polls, 4, "the message waited for the mark to clear");
+        assert!(matches!(waited, Waited::Wake(_)), "{waited:?}");
+    }
+
+    #[test]
+    fn a_held_agy_waiter_with_mail_unread_turns_idle_once_its_subagents_finish() {
+        use crate::harness::SubagentEvent;
+        let dir = tempdir().unwrap();
+        let root = dir.path();
+        let subagent = |event| runtime::record_subagent(root, "login", "implementer", &event);
+        subagent(SubagentEvent::Running("sub".into())).unwrap();
+        let messages = paths::messages_dir(root);
+        messages::send(&messages, "login", "implementer", "reviewer", "hi").unwrap();
+        hold(root);
+        let agy = AgentAt {
+            harness: Harness::Antigravity,
+            ..at(root)
+        };
+        let mut polls = 0;
+        let mut turns = Vec::new();
+
+        let waited = wait(agy, true, NO_SWEEP, &mut |s, _| turns.push(s), |_| {
+            polls += 1;
+            if polls == 2 {
+                subagent(SubagentEvent::Finished("sub".into())).unwrap();
+            }
+            polls == 3
+        })
+        .unwrap();
+
+        assert_eq!(waited, Waited::Ended);
+        assert_eq!(turns, [AgentState::Background, AgentState::Idle]);
     }
 
     fn at(root: &Path) -> AgentAt<'_> {

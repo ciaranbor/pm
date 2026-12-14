@@ -29,5 +29,13 @@ fn main_inbox(project: &Path) -> Vec<String> {
 }
 
 fn delete(server: &TestServer, project_path: &Path, projects_dir: &Path, force: bool) {
-    feat_delete(project_path, projects_dir, "login", force, server.name()).unwrap();
+    feat_delete(
+        project_path,
+        projects_dir,
+        "login",
+        force,
+        std::time::Duration::ZERO,
+        server.name(),
+    )
+    .unwrap();
 }

@@ -15,7 +15,15 @@ fn merge_cleans_up_by_default() {
     // Verify session exists before merge
     assert!(tmux::has_session(server.name(), &tmux::session_name(&project_name, "login")).unwrap());
 
-    feat_merge(&project_path, &projects_dir, "login", false, server.name()).unwrap();
+    feat_merge(
+        &project_path,
+        &projects_dir,
+        "login",
+        false,
+        std::time::Duration::ZERO,
+        server.name(),
+    )
+    .unwrap();
 
     // Session killed
     assert!(
@@ -40,7 +48,15 @@ fn merge_with_keep_leaves_feature_intact() {
 
     TestServer::add_feature_commit(&project_path, "login");
 
-    feat_merge(&project_path, &projects_dir, "login", true, server.name()).unwrap();
+    feat_merge(
+        &project_path,
+        &projects_dir,
+        "login",
+        true,
+        std::time::Duration::ZERO,
+        server.name(),
+    )
+    .unwrap();
 
     // Session still exists
     assert!(tmux::has_session(server.name(), &tmux::session_name(&project_name, "login")).unwrap());
@@ -63,10 +79,26 @@ fn merge_already_merged_feature_with_keep_is_noop() {
 
     TestServer::add_feature_commit(&project_path, "login");
 
-    feat_merge(&project_path, &projects_dir, "login", true, server.name()).unwrap();
+    feat_merge(
+        &project_path,
+        &projects_dir,
+        "login",
+        true,
+        std::time::Duration::ZERO,
+        server.name(),
+    )
+    .unwrap();
 
     // Second merge with --keep should succeed (no-op)
-    feat_merge(&project_path, &projects_dir, "login", true, server.name()).unwrap();
+    feat_merge(
+        &project_path,
+        &projects_dir,
+        "login",
+        true,
+        std::time::Duration::ZERO,
+        server.name(),
+    )
+    .unwrap();
 
     // State should still be Merged
     let features_dir = paths::features_dir(&project_path);
@@ -84,10 +116,26 @@ fn merge_already_merged_feature_cleans_up() {
     TestServer::add_feature_commit(&project_path, "login");
 
     // First merge with --keep to set status to Merged
-    feat_merge(&project_path, &projects_dir, "login", true, server.name()).unwrap();
+    feat_merge(
+        &project_path,
+        &projects_dir,
+        "login",
+        true,
+        std::time::Duration::ZERO,
+        server.name(),
+    )
+    .unwrap();
 
     // Second merge without --keep should clean up
-    feat_merge(&project_path, &projects_dir, "login", false, server.name()).unwrap();
+    feat_merge(
+        &project_path,
+        &projects_dir,
+        "login",
+        false,
+        std::time::Duration::ZERO,
+        server.name(),
+    )
+    .unwrap();
 
     // Session killed
     assert!(
@@ -112,7 +160,15 @@ fn merge_already_merged_blocks_cleanup_on_dirty_worktree() {
     TestServer::add_feature_commit(&project_path, "login");
 
     // First merge with --keep to set status to Merged
-    feat_merge(&project_path, &projects_dir, "login", true, server.name()).unwrap();
+    feat_merge(
+        &project_path,
+        &projects_dir,
+        "login",
+        true,
+        std::time::Duration::ZERO,
+        server.name(),
+    )
+    .unwrap();
 
     // Add uncommitted changes to the feature worktree
     let worktree = project_path.join("login");
@@ -120,7 +176,14 @@ fn merge_already_merged_blocks_cleanup_on_dirty_worktree() {
     git::stage_file(&worktree, "dirty.txt").unwrap();
 
     // Second merge without --keep should fail due to uncommitted changes
-    let result = feat_merge(&project_path, &projects_dir, "login", false, server.name());
+    let result = feat_merge(
+        &project_path,
+        &projects_dir,
+        "login",
+        false,
+        std::time::Duration::ZERO,
+        server.name(),
+    );
     assert!(result.is_err());
     assert!(
         result
@@ -142,7 +205,15 @@ fn merge_tolerates_missing_session() {
     // Kill the session before merging
     tmux::kill_session(server.name(), &tmux::session_name(&project_name, "login")).unwrap();
 
-    feat_merge(&project_path, &projects_dir, "login", false, server.name()).unwrap();
+    feat_merge(
+        &project_path,
+        &projects_dir,
+        "login",
+        false,
+        std::time::Duration::ZERO,
+        server.name(),
+    )
+    .unwrap();
 
     // Everything still cleaned up
     assert!(!project_path.join("login").exists());
@@ -165,8 +236,15 @@ fn a_merge_whose_worktree_cannot_be_removed_still_ends_the_feature() {
     git::commit(&worktree, "ignore locked").unwrap();
     let locked = lock_in(&worktree);
 
-    let Ended { warnings, .. } =
-        feat_merge(&project_path, &projects_dir, "login", false, server.name()).unwrap();
+    let Ended { warnings, .. } = feat_merge(
+        &project_path,
+        &projects_dir,
+        "login",
+        false,
+        std::time::Duration::ZERO,
+        server.name(),
+    )
+    .unwrap();
 
     assert!(
         warnings.iter().any(|w| w.contains("could not remove")),
@@ -203,7 +281,14 @@ fn a_merge_whose_cleanup_failed_is_recorded_merged_so_a_retry_only_cleans_up() {
     .unwrap();
     let features_dir = paths::features_dir(&project_path);
 
-    let failed = feat_merge(&project_path, &projects_dir, "login", false, server.name());
+    let failed = feat_merge(
+        &project_path,
+        &projects_dir,
+        "login",
+        false,
+        std::time::Duration::ZERO,
+        server.name(),
+    );
 
     assert!(failed.is_err(), "the branch is checked out elsewhere");
     assert!(main.join("feature.txt").exists(), "the merge landed");
@@ -211,7 +296,15 @@ fn a_merge_whose_cleanup_failed_is_recorded_merged_so_a_retry_only_cleans_up() {
     assert_eq!(state.status, FeatureStatus::Merged);
 
     git::remove_worktree_force(&main, &holder).unwrap();
-    feat_merge(&project_path, &projects_dir, "login", false, server.name()).unwrap();
+    feat_merge(
+        &project_path,
+        &projects_dir,
+        "login",
+        false,
+        std::time::Duration::ZERO,
+        server.name(),
+    )
+    .unwrap();
 
     assert!(!FeatureState::exists(&features_dir, "login"));
     assert!(!git::branch_exists(&main, "login").unwrap());
@@ -229,7 +322,15 @@ fn a_feature_whose_worktree_directory_is_gone_still_merges() {
     let tip = git::branch_commit(&main_repo, "login").unwrap().unwrap();
     std::fs::remove_dir_all(project_path.join("login")).unwrap();
 
-    feat_merge(&project_path, &projects_dir, "login", false, server.name()).unwrap();
+    feat_merge(
+        &project_path,
+        &projects_dir,
+        "login",
+        false,
+        std::time::Duration::ZERO,
+        server.name(),
+    )
+    .unwrap();
 
     assert!(git::branch_merged_into(&main_repo, &tip, "main").unwrap());
     assert!(!git::branch_exists(&main_repo, "login").unwrap());
@@ -242,10 +343,26 @@ fn commits_made_after_a_kept_merge_are_merged_before_cleanup() {
     let (project_path, projects_dir, _) =
         server.setup_project_with_feature_no_tmux(dir.path(), "login");
     TestServer::add_feature_commit(&project_path, "login");
-    feat_merge(&project_path, &projects_dir, "login", true, server.name()).unwrap();
+    feat_merge(
+        &project_path,
+        &projects_dir,
+        "login",
+        true,
+        std::time::Duration::ZERO,
+        server.name(),
+    )
+    .unwrap();
     TestServer::commit_file(&project_path.join("login"), "later.txt", "later work");
 
-    feat_merge(&project_path, &projects_dir, "login", false, server.name()).unwrap();
+    feat_merge(
+        &project_path,
+        &projects_dir,
+        "login",
+        false,
+        std::time::Duration::ZERO,
+        server.name(),
+    )
+    .unwrap();
 
     let main_repo = paths::main_worktree(&project_path);
     assert!(main_repo.join("later.txt").exists());

@@ -134,6 +134,9 @@ pub struct Config {
     /// How long a transition waits before it is pushed, so a need met
     /// meanwhile never reaches the phone.
     pub push_grace: Duration,
+    /// How long a stop, restart, delete or close waits for busy agents
+    /// ([`clean_stop`](crate::commands::clean_stop)).
+    pub stop_timeout: Duration,
 }
 
 impl Config {
@@ -149,6 +152,7 @@ impl Config {
             transcript_poll: Duration::from_secs(1),
             push: PushPolicy::new(&[]),
             push_grace: Duration::from_secs(10),
+            stop_timeout: crate::commands::clean_stop::TIMEOUT,
         }
     }
 }

@@ -247,8 +247,9 @@ fn a_stopped_agent_starts_again_and_a_deleted_one_is_gone() {
     assert_ne!(body(&reply)["outcome"], "already-active", "{reply}");
     assert!(registry(&f, "login").get("implementer").unwrap().active);
 
+    // The respawned harness is a stand-in that never ends a turn.
     let delete = agent_path(&f, "login", "implementer", "delete");
-    let (status, reply) = call(&f.config, "POST", &delete, &phone, "");
+    let (status, reply) = call(&f.config, "POST", &delete, &phone, r#"{"force": true}"#);
     assert_eq!(
         (status, body(&reply)),
         (

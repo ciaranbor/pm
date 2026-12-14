@@ -133,7 +133,9 @@ fn run_with(
         }
     }
     let names = [agent.to_string()];
-    let mut restarted = agent_restart_many(project_root, scope, &names, false, false, tmux_server);
+    let now = std::time::Instant::now();
+    let mut restarted =
+        agent_restart_many(project_root, scope, &names, false, false, now, tmux_server);
     restarted.confirm_launches(project_root, scope, tmux_server);
     match restarted.results.pop() {
         Some(Ok(line)) => log(&line),
@@ -232,7 +234,9 @@ mod tests {
 
         assert!(runtime::restart_at_idle_marked(&root, "login", "reviewer"));
         assert!(
-            log_of(&root).contains("kept for the next idle: agent 'reviewer' is mid-turn"),
+            log_of(&root).contains(
+                "kept for the next idle: agent 'reviewer' was left running: it is mid-turn"
+            ),
             "{}",
             log_of(&root)
         );

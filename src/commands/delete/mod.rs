@@ -8,6 +8,7 @@
 //! deleted by name (`absent`).
 
 use std::path::Path;
+use std::time::Duration;
 
 use crate::error::{PmError, Result};
 use crate::state::agent::AgentRegistry;
@@ -16,6 +17,7 @@ use crate::state::project::{ProjectConfig, ProjectEntry};
 use crate::state::{paths, scope};
 use crate::{git, messages, tmux};
 
+use super::clean_stop;
 use super::feat_delete::{
     CleanupParams, base_scope, check_safety, cleanup_feature, merged_pr_head, unshipped,
 };
@@ -96,11 +98,14 @@ pub struct Deleted {
 }
 
 /// Delete a project. `confirm` is asked once the checks pass and before
-/// anything is removed; `None` when it declined.
+/// anything is removed; `None` when it declined. Its agents are then waited
+/// for, up to `timeout` ([`clean_stop`]); if any is still busy, nothing is
+/// removed. `force` skips the wait as it does the checks.
 pub fn delete(
     project_root: &Path,
     projects_dir: &Path,
     force: bool,
+    timeout: Duration,
     tmux_server: Option<&str>,
     confirm: impl FnOnce(&Pending) -> Result<bool>,
 ) -> Result<Option<Deleted>> {
@@ -162,8 +167,29 @@ pub fn delete(
     }
     let mut warnings = Vec::new();
 
-    // --- Delete all features ---
     let scopes = scope::names(project_root)?;
+    // Held until the sessions are gone.
+    let _settled = if force {
+        None
+    } else {
+        let mut targets = Vec::new();
+        for scope in &scopes {
+            targets.extend(clean_stop::scope_targets(project_root, scope, tmux_server)?);
+        }
+        let deadline = clean_stop::deadline(timeout);
+        let settled = clean_stop::settle(&targets, false, deadline, tmux_server);
+        if !settled.left.is_empty() {
+            return Err(PmError::SafetyCheck(format!(
+                "Cannot delete project '{project_name}': agents are still busy, so nothing was \
+                 deleted:\n  - {}\nWait for them and retry, or pass --force, which also skips \
+                 the safety checks.",
+                clean_stop::left_lines(&settled).join("\n  - ")
+            )));
+        }
+        Some(settled)
+    };
+
+    // --- Delete all features ---
     let own = tmux::own_session(tmux_server)
         .filter(|own| {
             scopes
@@ -334,7 +360,15 @@ mod tests {
         let bystander = clients.iter().find(|c| c.session == "elsewhere").unwrap();
         let bystander = bystander.name.clone();
 
-        delete(&project, &projects_dir, false, own.name(), |_| Ok(true)).unwrap();
+        delete(
+            &project,
+            &projects_dir,
+            false,
+            Duration::ZERO,
+            own.name(),
+            |_| Ok(true),
+        )
+        .unwrap();
 
         let clients = tmux::clients::list(own.name()).unwrap();
         assert_eq!(clients.len(), 2, "a client was detached: {clients:?}");
@@ -352,14 +386,53 @@ mod tests {
 
         assert!(tmux::has_session(server.name(), &main_session).unwrap());
 
-        delete(&project_path, &projects_dir, false, server.name(), |_| {
-            Ok(true)
-        })
+        delete(
+            &project_path,
+            &projects_dir,
+            false,
+            Duration::ZERO,
+            server.name(),
+            |_| Ok(true),
+        )
         .unwrap();
 
         assert!(!paths::pm_dir(&project_path).exists());
         assert!(!projects_dir.join(format!("{project_name}.toml")).exists());
         assert!(!tmux::has_session(server.name(), &main_session).unwrap());
+    }
+
+    #[test]
+    fn a_busy_agent_blocks_the_delete_after_confirm_and_nothing_is_removed() {
+        let dir = tempdir().unwrap();
+        let server = TestServer::new();
+        let (project, projects_dir, name) = server.setup_project(dir.path());
+        let main = tmux::session_name(&name, "main");
+        server.spawn_fake_agent(&project, &main, "main", "implementer");
+        let mut asked = false;
+
+        let err = delete(
+            &project,
+            &projects_dir,
+            false,
+            Duration::ZERO,
+            server.name(),
+            |_| {
+                asked = true;
+                Ok(true)
+            },
+        )
+        .err()
+        .unwrap()
+        .to_string();
+
+        assert!(asked);
+        assert!(
+            err.contains("main: agent 'implementer': it is mid-turn"),
+            "{err}"
+        );
+        assert!(paths::pm_dir(&project).exists());
+        assert!(projects_dir.join(format!("{name}.toml")).exists());
+        assert!(tmux::has_session(server.name(), &main).unwrap());
     }
 
     #[test]
@@ -383,9 +456,14 @@ mod tests {
         ))
         .unwrap();
 
-        delete(&project_path, &projects_dir, false, server.name(), |_| {
-            Ok(true)
-        })
+        delete(
+            &project_path,
+            &projects_dir,
+            false,
+            Duration::ZERO,
+            server.name(),
+            |_| Ok(true),
+        )
         .unwrap();
 
         let features_dir = paths::features_dir(&project_path);
@@ -418,9 +496,14 @@ mod tests {
         std::fs::write(worktree.join("dirty.txt"), "uncommitted").unwrap();
         git::stage_file(&worktree, "dirty.txt").unwrap();
 
-        let result = delete(&project_path, &projects_dir, false, server.name(), |_| {
-            Ok(true)
-        });
+        let result = delete(
+            &project_path,
+            &projects_dir,
+            false,
+            Duration::ZERO,
+            server.name(),
+            |_| Ok(true),
+        );
         assert!(result.is_err());
 
         // Everything should still exist
@@ -447,9 +530,14 @@ mod tests {
         git::stage_file(&worktree, "feature.txt").unwrap();
         git::commit(&worktree, "feature work").unwrap();
 
-        let result = delete(&project_path, &projects_dir, false, server.name(), |_| {
-            Ok(true)
-        });
+        let result = delete(
+            &project_path,
+            &projects_dir,
+            false,
+            Duration::ZERO,
+            server.name(),
+            |_| Ok(true),
+        );
         assert!(result.is_err());
 
         assert!(paths::pm_dir(&project_path).exists());
@@ -466,9 +554,14 @@ mod tests {
         let worktree = project_path.join("login");
         TestServer::commit_file(&worktree, "later.txt", "later work");
 
-        let Err(err) = delete(&project_path, &projects_dir, false, server.name(), |_| {
-            Ok(true)
-        }) else {
+        let Err(err) = delete(
+            &project_path,
+            &projects_dir,
+            false,
+            Duration::ZERO,
+            server.name(),
+            |_| Ok(true),
+        ) else {
             panic!("delete went ahead");
         };
         let err = err.to_string();
@@ -498,9 +591,14 @@ mod tests {
         git::commit(&worktree, "feature work").unwrap();
         git::merge_no_ff(&main, "login").unwrap();
 
-        delete(&project_path, &projects_dir, false, server.name(), |_| {
-            Ok(true)
-        })
+        delete(
+            &project_path,
+            &projects_dir,
+            false,
+            Duration::ZERO,
+            server.name(),
+            |_| Ok(true),
+        )
         .unwrap();
 
         assert!(!paths::pm_dir(&project_path).exists());
@@ -524,9 +622,14 @@ mod tests {
         std::fs::write(worktree.join("dirty.txt"), "uncommitted").unwrap();
         git::stage_file(&worktree, "dirty.txt").unwrap();
 
-        delete(&project_path, &projects_dir, true, server.name(), |_| {
-            Ok(true)
-        })
+        delete(
+            &project_path,
+            &projects_dir,
+            true,
+            Duration::ZERO,
+            server.name(),
+            |_| Ok(true),
+        )
         .unwrap();
 
         assert!(!paths::pm_dir(&project_path).exists());
@@ -548,9 +651,14 @@ mod tests {
         std::fs::rename(&main, &real_repo).unwrap();
         std::os::unix::fs::symlink(&real_repo, &main).unwrap();
 
-        delete(&project_path, &projects_dir, true, server.name(), |_| {
-            Ok(true)
-        })
+        delete(
+            &project_path,
+            &projects_dir,
+            true,
+            Duration::ZERO,
+            server.name(),
+            |_| Ok(true),
+        )
         .unwrap();
 
         assert!(!project_path.exists());
@@ -588,9 +696,14 @@ mod tests {
         let (project_path, projects_dir, _) = server.setup_project(dir.path());
         std::fs::write(project_path.join("notes.txt"), "mine").unwrap();
 
-        delete(&project_path, &projects_dir, true, server.name(), |_| {
-            Ok(true)
-        })
+        delete(
+            &project_path,
+            &projects_dir,
+            true,
+            Duration::ZERO,
+            server.name(),
+            |_| Ok(true),
+        )
         .unwrap();
 
         assert!(!paths::main_worktree(&project_path).exists());
@@ -615,9 +728,14 @@ mod tests {
         let main_repo = paths::main_worktree(&project_path);
         git::merge_no_ff(&main_repo, "login").unwrap();
 
-        delete(&project_path, &projects_dir, false, server.name(), |_| {
-            Ok(true)
-        })
+        delete(
+            &project_path,
+            &projects_dir,
+            false,
+            Duration::ZERO,
+            server.name(),
+            |_| Ok(true),
+        )
         .unwrap();
 
         // pm state and registry are cleaned up
@@ -637,7 +755,14 @@ mod tests {
         let projects_dir = dir.path().join("registry");
         std::fs::create_dir_all(&projects_dir).unwrap();
 
-        let result = delete(&project_path, &projects_dir, false, None, |_| Ok(true));
+        let result = delete(
+            &project_path,
+            &projects_dir,
+            false,
+            Duration::ZERO,
+            None,
+            |_| Ok(true),
+        );
         assert!(result.is_err());
     }
 
@@ -670,9 +795,14 @@ mod tests {
         std::fs::write(worktree.join("file.txt"), "content").unwrap();
         git::stage_file(&worktree, "file.txt").unwrap();
 
-        let result = delete(&project_path, &projects_dir, false, server.name(), |_| {
-            Ok(true)
-        });
+        let result = delete(
+            &project_path,
+            &projects_dir,
+            false,
+            Duration::ZERO,
+            server.name(),
+            |_| Ok(true),
+        );
         assert!(result.is_err());
 
         // Nothing should have been deleted

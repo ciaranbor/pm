@@ -72,6 +72,26 @@ class LifecycleTest {
     }
 
     @Test
+    fun a_stop_left_mid_turn_asks_to_stop_anyway_then_forces_it() = runTest {
+        val lifecycle = Lifecycle(backgroundScope) { client }
+        val stop = Action.Stop("app", "login", "implementer", working = true)
+        val left = "agent 'implementer' was left running: it is still mid-turn after 60s"
+        reply(409, """{"error":"$left","refused":"mid-turn"}""")
+        reply(200, """{"stopped":"Stopped agent 'implementer' in login"}""")
+        val finished = backgroundScope.launch { lifecycle.finished.first() }
+
+        lifecycle.ask(stop)
+        lifecycle.confirm()
+        val forced = ActionState.Confirming(stop.copy(force = true))
+        eventually { lifecycle.state.value == forced }
+
+        lifecycle.confirm()
+        eventually { finished.isCompleted }
+        assertEquals("""{"force":false}""", server.takeRequest().body?.utf8())
+        assertEquals("""{"force":true}""", server.takeRequest().body?.utf8())
+    }
+
+    @Test
     fun an_action_the_server_lacks_asks_to_update_the_server_and_one_it_retired_the_app() =
         runTest {
             val lifecycle = Lifecycle(backgroundScope) { client }

@@ -110,13 +110,16 @@ fn in_project(cmd: FeatCommands, server: Option<&str>) -> Result<()> {
             )?);
             Ok(())
         }
-        FeatCommands::Delete { name, force, .. } => {
+        FeatCommands::Delete {
+            name, force, wait, ..
+        } => {
             let name = resolve_feature_name(name, &project_root)?;
             let ended = commands::feat_delete::feat_delete(
                 &project_root,
                 &projects_dir,
                 &name,
                 force,
+                wait.duration(),
                 server,
             )?;
             for warning in ended.warnings {
@@ -125,13 +128,16 @@ fn in_project(cmd: FeatCommands, server: Option<&str>) -> Result<()> {
             println!("Deleted feature '{name}'");
             finish_in_own_session(server, ended.own)
         }
-        FeatCommands::Merge { name, keep, .. } => {
+        FeatCommands::Merge {
+            name, keep, wait, ..
+        } => {
             let name = resolve_feature_name(name, &project_root)?;
             let ended = commands::feat_merge::feat_merge(
                 &project_root,
                 &projects_dir,
                 &name,
                 keep,
+                wait.duration(),
                 server,
             )?;
             for warning in ended.warnings {

@@ -23,6 +23,9 @@ pub fn agent_wait(
     Ok(count.unwrap_or_default())
 }
 
+/// How often a wait checks the inbox by default.
+pub const POLL: Duration = Duration::from_secs(2);
+
 /// [`agent_wait`] that pauses between polls with `pause`, which waits up to
 /// the interval it is given and says whether to go on, and gives up,
 /// returning `None`, once it says not to.
@@ -35,7 +38,7 @@ pub fn agent_wait_while(
     mut pause: impl FnMut(Duration) -> bool,
 ) -> Result<Option<u32>> {
     let messages_dir = paths::messages_dir(project_root);
-    let interval = poll_interval.unwrap_or(Duration::from_secs(2));
+    let interval = poll_interval.unwrap_or(POLL);
 
     loop {
         let summaries = messages::check(&messages_dir, feature, agent)?;

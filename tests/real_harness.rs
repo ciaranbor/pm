@@ -318,11 +318,11 @@ fn opencode_a_failed_move_is_reported_and_can_be_retried() {
 }
 
 /// Catches: a Claude Code agent launched with no prompt that a message does
-/// not wake, from its spawn or from a resume; a resume with nothing unread
-/// that is not told to carry on; and a restart that starts it afresh
-/// instead of resuming — a new session id, or a second transcript — or that
-/// resumes a session that never took a turn, which has no transcript. Three
-/// turns on the cheapest model: one per message, and the resume notice's.
+/// not wake, from its spawn or from a resume; an idle agent's restart that
+/// costs a turn; and a restart that starts it afresh instead of resuming —
+/// a new session id, or a second transcript — or that resumes a session
+/// that never took a turn, which has no transcript. Two turns on the
+/// cheapest model, one per message.
 #[test]
 #[ignore]
 fn claude_restart_resumes_the_recorded_session() {
@@ -393,20 +393,20 @@ fn claude_restart_resumes_the_recorded_session() {
         transcript("first-message") && transcript("\"type\":\"assistant\"")
     });
 
-    // Restarted mid-turn, it would be woken by the restart's own notice.
     idle();
     s.pm(&main)
-        .args(["agent", "restart", "--force", "plain"])
+        .args(["agent", "restart", "plain"])
         .assert()
         .success()
         .stdout(predicates::str::contains("resumed session"));
-    wait_for("the resume notice in the transcript", TURN, &s, || {
-        transcript("pm resumed this session")
-    });
     message("second-message: reply with OK and nothing else.");
     wait_for("the second message's turn", TURN, &s, || {
         transcript("second-message")
     });
+    assert!(
+        !transcript("pm resumed this session"),
+        "an idle restart took a turn"
+    );
 
     assert_eq!(s.session_id(&proj, "main").as_deref(), Some(id.as_str()));
     let all = transcripts();

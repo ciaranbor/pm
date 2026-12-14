@@ -44,6 +44,11 @@
 //! ([`restart_at_idle`](crate::commands::restart_at_idle)). Every spawn
 //! removes it.
 //!
+//! The **stop-pending** file holds an agent's wake while a command waits
+//! to stop it ([`clean_stop`](crate::commands::clean_stop)): it names the
+//! time after which it no longer counts, so one a crashed command left
+//! lapses on its own. Every spawn removes it.
+//!
 //! They live in `<project>/.pm/runtime/<scope>/<agent>/` and last as long
 //! as the agent's registry entry. Every spawn rewrites what it hands the
 //! harness, so a deleted file is restored by the next spawn. The directory
@@ -91,6 +96,7 @@ pub use waiter::*;
 const WAITING_FILE: &str = "waiting.json";
 const ACTIVITY_FILE: &str = "activity";
 const RESTART_AT_IDLE_FILE: &str = "restart-at-idle";
+const STOP_PENDING_FILE: &str = "stop-pending";
 
 fn root(project_root: &Path) -> PathBuf {
     paths::pm_dir(project_root).join("runtime")
@@ -318,6 +324,32 @@ pub fn clear_restart_at_idle(project_root: &Path, scope: &str, agent: &str) -> R
     }
 }
 
+/// Hold the agent's wakes until `until`, or until the mark is cleared.
+pub fn mark_stop_pending(
+    project_root: &Path,
+    scope: &str,
+    agent: &str,
+    until: Timestamp,
+) -> Result<()> {
+    let file = agent_dir(project_root, scope, agent)?.join(STOP_PENDING_FILE);
+    write_atomic(&file, until.to_string().as_bytes())
+}
+
+/// Whether a stop pending holds the agent's wakes now.
+pub fn stop_pending(project_root: &Path, scope: &str, agent: &str) -> bool {
+    std::fs::read_to_string(agent_file(project_root, scope, agent, STOP_PENDING_FILE))
+        .ok()
+        .and_then(|until| until.trim().parse::<Timestamp>().ok())
+        .is_some_and(|until| Timestamp::now() < until)
+}
+
+pub fn clear_stop_pending(project_root: &Path, scope: &str, agent: &str) -> Result<()> {
+    match std::fs::remove_file(agent_file(project_root, scope, agent, STOP_PENDING_FILE)) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
+        _ => Ok(()),
+    }
+}
+
 /// Whether `agent` is still in its scope's registry. A feature's or
 /// project's delete removes the entry before it kills the agent's session,
 /// so a hook that session's end signals checks this before it writes: a
@@ -437,6 +469,17 @@ fn remove(dir: &Path) -> Result<()> {
 mod tests {
     use super::*;
     use tempfile::tempdir;
+
+    #[test]
+    fn a_stop_mark_holds_only_until_its_time() {
+        let dir = tempdir().unwrap();
+        let root = dir.path();
+        let at = |secs: i64| Timestamp::now() + jiff::SignedDuration::from_secs(secs);
+        mark_stop_pending(root, "login", "implementer", at(60)).unwrap();
+        assert!(stop_pending(root, "login", "implementer"));
+        mark_stop_pending(root, "login", "implementer", at(-1)).unwrap();
+        assert!(!stop_pending(root, "login", "implementer"));
+    }
 
     #[test]
     fn runtime_files_stay_out_of_the_state_repo() {

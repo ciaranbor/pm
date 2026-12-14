@@ -174,7 +174,15 @@ fn a_pr_merges_on_github_by_the_configured_method_then_main_is_pulled_and_the_fe
     set_merge_method(&hub.project, "rebase");
     let head = hub.pr.borrow().head.clone();
 
-    let ended = feat_merge(&hub.project, &hub.registry, "login", false, server.name()).unwrap();
+    let ended = feat_merge(
+        &hub.project,
+        &hub.registry,
+        "login",
+        false,
+        std::time::Duration::ZERO,
+        server.name(),
+    )
+    .unwrap();
 
     assert_eq!(
         merge_calls(&gh),
@@ -203,9 +211,16 @@ fn a_pr_github_would_not_or_should_not_merge_is_refused_with_its_reason_and_noth
     let server = TestServer::new();
     let (hub, gh) = hub(&server, &["merge", "squash"]);
     let refusal = || {
-        feat_merge(&hub.project, &hub.registry, "login", false, server.name())
-            .unwrap_err()
-            .to_string()
+        feat_merge(
+            &hub.project,
+            &hub.registry,
+            "login",
+            false,
+            std::time::Duration::ZERO,
+            server.name(),
+        )
+        .unwrap_err()
+        .to_string()
     };
     let cases: [(Break, &str); 6] = [
         (|pr| pr.state = "CLOSED", "is closed"),
@@ -250,7 +265,15 @@ fn a_pr_already_merged_on_github_is_only_cleaned_up_though_git_cannot_see_the_sq
     squash_on_remote(&hub.remote, &hub.scratch);
     hub.pr.borrow_mut().state = "MERGED";
 
-    feat_merge(&hub.project, &hub.registry, "login", false, server.name()).unwrap();
+    feat_merge(
+        &hub.project,
+        &hub.registry,
+        "login",
+        false,
+        std::time::Duration::ZERO,
+        server.name(),
+    )
+    .unwrap();
 
     assert!(merge_calls(&gh).is_empty());
     assert!(hub.main.join("feature.txt").exists(), "main was not pulled");
@@ -264,14 +287,29 @@ fn a_merge_github_only_queued_ends_nothing_and_a_retry_once_it_lands_cleans_up()
     let (hub, gh) = hub(&server, &["squash"]);
     hub.pr.borrow_mut().on_merge = OnMerge::Queue;
 
-    let err = feat_merge(&hub.project, &hub.registry, "login", false, server.name())
-        .unwrap_err()
-        .to_string();
+    let err = feat_merge(
+        &hub.project,
+        &hub.registry,
+        "login",
+        false,
+        std::time::Duration::ZERO,
+        server.name(),
+    )
+    .unwrap_err()
+    .to_string();
     assert!(err.contains("has not merged it yet"), "{err}");
     assert!(hub.project.join("login").exists());
 
     hub.pr.borrow_mut().on_merge = OnMerge::LandThenFail;
-    feat_merge(&hub.project, &hub.registry, "login", false, server.name()).unwrap();
+    feat_merge(
+        &hub.project,
+        &hub.registry,
+        "login",
+        false,
+        std::time::Duration::ZERO,
+        server.name(),
+    )
+    .unwrap();
 
     assert_eq!(merge_calls(&gh).len(), 2);
     assert_eq!(merge_calls(&gh)[1][3], "--squash");
@@ -288,9 +326,16 @@ fn a_pr_merged_on_github_without_the_local_branch_s_later_commits_is_not_cleaned
     let worktree = hub.project.join("login");
     TestServer::commit_file(&worktree, "later.txt", "later");
 
-    let err = feat_merge(&hub.project, &hub.registry, "login", false, server.name())
-        .unwrap_err()
-        .to_string();
+    let err = feat_merge(
+        &hub.project,
+        &hub.registry,
+        "login",
+        false,
+        std::time::Duration::ZERO,
+        server.name(),
+    )
+    .unwrap_err()
+    .to_string();
 
     assert!(err.contains("PR #7 lacks"), "{err}");
     assert!(err.contains(" later"), "{err}");
@@ -316,9 +361,16 @@ fn a_feature_recorded_merged_keeps_commits_its_pr_lacks() {
     let worktree = hub.project.join("login");
     TestServer::commit_file(&worktree, "later.txt", "later");
 
-    let err = feat_merge(&hub.project, &hub.registry, "login", false, server.name())
-        .unwrap_err()
-        .to_string();
+    let err = feat_merge(
+        &hub.project,
+        &hub.registry,
+        "login",
+        false,
+        std::time::Duration::ZERO,
+        server.name(),
+    )
+    .unwrap_err()
+    .to_string();
 
     assert!(err.contains("PR #7 lacks"), "{err}");
     assert!(err.contains(" later"), "{err}");
@@ -332,7 +384,15 @@ fn a_feature_recorded_merged_at_its_pr_s_head_is_cleaned_up() {
     let (hub, gh) = hub(&server, &["squash"]);
     merged_and_synced(&hub);
 
-    feat_merge(&hub.project, &hub.registry, "login", false, server.name()).unwrap();
+    feat_merge(
+        &hub.project,
+        &hub.registry,
+        "login",
+        false,
+        std::time::Duration::ZERO,
+        server.name(),
+    )
+    .unwrap();
 
     assert!(merge_calls(&gh).is_empty());
     assert!(!hub.project.join("login").exists());
@@ -346,7 +406,15 @@ fn a_remote_branch_github_already_deleted_is_no_warning() {
     run_git(&hub.remote, &["branch", "-D", "login"]).unwrap();
     hub.pr.borrow_mut().state = "MERGED";
 
-    let ended = feat_merge(&hub.project, &hub.registry, "login", false, server.name()).unwrap();
+    let ended = feat_merge(
+        &hub.project,
+        &hub.registry,
+        "login",
+        false,
+        std::time::Duration::ZERO,
+        server.name(),
+    )
+    .unwrap();
 
     assert!(ended.warnings.is_empty(), "{:?}", ended.warnings);
     assert!(!hub.project.join("login").exists());
@@ -357,7 +425,15 @@ fn keep_merges_the_pr_but_keeps_the_feature_and_its_remote_branch() {
     let server = TestServer::new();
     let (hub, gh) = hub(&server, &["squash"]);
 
-    feat_merge(&hub.project, &hub.registry, "login", true, server.name()).unwrap();
+    feat_merge(
+        &hub.project,
+        &hub.registry,
+        "login",
+        true,
+        std::time::Duration::ZERO,
+        server.name(),
+    )
+    .unwrap();
 
     assert_eq!(merge_calls(&gh).len(), 1);
     assert!(hub.project.join("login").exists());
@@ -371,7 +447,15 @@ fn an_unset_method_falls_back_to_one_the_repo_allows_when_github_s_default_is_no
     let server = TestServer::new();
     let (hub, gh) = hub(&server, &["merge", "rebase"]);
 
-    feat_merge(&hub.project, &hub.registry, "login", false, server.name()).unwrap();
+    feat_merge(
+        &hub.project,
+        &hub.registry,
+        "login",
+        false,
+        std::time::Duration::ZERO,
+        server.name(),
+    )
+    .unwrap();
 
     assert_eq!(merge_calls(&gh)[0][3], "--merge");
 }

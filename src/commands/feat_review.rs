@@ -148,6 +148,7 @@ fn setup_review(
             resume_session: None,
             fork_session: false,
             reuse_window: Some(&reuse_target),
+            idle: false,
             tmux_server,
         })?;
         for note in &spawned.notes {

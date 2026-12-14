@@ -284,24 +284,41 @@ fn wait_and_decide(
     runtime::clear_waiting(project_root, feature, agent)?;
     sweep(project_root, feature, agent, sweeper);
     let messages_dir = paths::messages_dir(project_root);
-    if messages::resolve_sender(&messages_dir, feature, agent, None)?.is_none() {
+    // A stop pending holds the wake as the waiter in `wake` does.
+    let held = || runtime::stop_pending(project_root, feature, agent);
+    if held() || messages::resolve_sender(&messages_dir, feature, agent, None)?.is_none() {
         let waiter = std::process::id();
         runtime::take_waiter(project_root, feature, agent, waiter, None)?;
         let idle = Waiting::now(WaitingKind::Idle, None);
         runtime::write_waiting(project_root, feature, agent, &idle)?;
         on_turn(AgentState::Idle, 0);
         let mut ended = None;
-        let waited =
-            agent_wait::agent_wait_while(project_root, feature, agent, None, poll_interval, |d| {
-                ended = pause(d).or_else(|| {
-                    (runtime::read_waiter(project_root, feature, agent) != Some(waiter))
-                        .then_some(Ended::Superseded)
-                });
-                if ended.is_none() {
-                    sweep(project_root, feature, agent, sweeper);
-                }
-                ended.is_none()
-            })?;
+        let mut check = |d: Duration, ended: &mut Option<Ended>| {
+            *ended = pause(d).or_else(|| {
+                (runtime::read_waiter(project_root, feature, agent) != Some(waiter))
+                    .then_some(Ended::Superseded)
+            });
+            if ended.is_none() {
+                sweep(project_root, feature, agent, sweeper);
+            }
+            ended.is_none()
+        };
+        let waited = loop {
+            let waited = agent_wait::agent_wait_while(
+                project_root,
+                feature,
+                agent,
+                None,
+                poll_interval,
+                |d| check(d, &mut ended),
+            )?;
+            if waited.is_none() || !held() {
+                break waited;
+            }
+            if !check(poll_interval.unwrap_or(agent_wait::POLL), &mut ended) {
+                break None;
+            }
+        };
         if waited.is_none() {
             let ended = ended.unwrap_or(Ended::HarnessGone);
             match &ended {
@@ -524,6 +541,40 @@ mod tests {
             parsed["reason"],
             "[pm message] From implementer@login: \"hi\". Run `pm msg read` to read it. (pm delivers messages this way; this is not an error.)"
         );
+    }
+
+    #[test]
+    fn a_blocking_waiter_holds_unread_mail_while_a_stop_is_pending() {
+        let dir = tempdir().unwrap();
+        let root = setup_project(dir.path());
+        send(&root);
+        let until = jiff::Timestamp::now() + Duration::from_secs(60);
+        runtime::mark_stop_pending(&root, "login", "reviewer", until).unwrap();
+        let mut turns = Vec::new();
+        let mut polls = 0;
+
+        let decided = wait_and_decide(
+            &root,
+            "login",
+            "reviewer",
+            NO_SWEEP,
+            Some(Duration::from_millis(10)),
+            &mut |state, unread| turns.push((state, unread)),
+            |_| {
+                polls += 1;
+                let kind = runtime::read_waiting(&root, "login", "reviewer").map(|w| w.kind);
+                assert_eq!(kind, Some(WaitingKind::Idle), "held, it reads idle");
+                if polls == 3 {
+                    runtime::clear_stop_pending(&root, "login", "reviewer").unwrap();
+                }
+                None
+            },
+        )
+        .unwrap();
+
+        assert_eq!(polls, 3);
+        assert!(matches!(decided, Decided::Answer(_)), "{decided:?}");
+        assert_eq!(turns, [(AgentState::Idle, 0), (AgentState::Busy, 1)]);
     }
 
     #[test]

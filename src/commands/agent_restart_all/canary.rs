@@ -6,9 +6,11 @@
 //! rest would leave each of them not up too, out of reach until it clears;
 //! they are skipped and keep running. A canary that exited holds back no
 //! one: its own config is the likelier cause. The caller is never a
-//! canary, and its restart still comes last.
+//! canary, and its restart still comes last. The sweep has waited for its
+//! agents already, so each restart here only reads them again.
 
 use std::collections::HashMap;
+use std::time::Instant;
 
 use crate::harness::Harness;
 use crate::state::project::GlobalConfig;
@@ -57,6 +59,7 @@ pub(super) fn restart_planned(
                     std::slice::from_ref(name),
                     force,
                     false,
+                    Instant::now(),
                     tmux_server,
                 ),
                 scope: scope.clone(),
@@ -115,6 +118,7 @@ pub(super) fn restart_planned(
                     &rest,
                     force,
                     false,
+                    Instant::now(),
                     tmux_server,
                 ),
                 scope: scope.clone(),

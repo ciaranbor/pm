@@ -406,8 +406,8 @@ class PmClient(private val pairing: Pairing, base: OkHttpClient = OkHttpClient()
         json.decodeFromString(Ended.serializer(), reply).warnings
 
     /**
-     * Restart the agent, resuming its session. Refused with `mid-turn` while it is busy, asking or
-     * waiting on background work, unless `force`.
+     * Restart the agent, resuming its session. pm waits for a busy agent's turn to end; refused
+     * with `mid-turn` while it is still busy, asking or waiting on background work, unless `force`.
      */
     suspend fun restart(project: String, scope: String, agent: String, force: Boolean) {
         send(
@@ -453,9 +453,19 @@ class PmClient(private val pairing: Pairing, base: OkHttpClient = OkHttpClient()
             )
             .outcome
 
-    /** `pm agent stop`: end the agent's session; a spawn starts it again on its conversation. */
-    suspend fun stop(project: String, scope: String, agent: String) {
-        send(postRequest(url("agents", project, scope, agent, "stop"), "{}"), lifecycle)
+    /**
+     * `pm agent stop`: end the agent's session; a spawn starts it again on its conversation. pm
+     * waits for a busy agent's turn to end; refused with `mid-turn` while it is still busy or
+     * asking, unless `force`.
+     */
+    suspend fun stop(project: String, scope: String, agent: String, force: Boolean = false) {
+        send(
+            postRequest(
+                url("agents", project, scope, agent, "stop"),
+                json.encodeToString(RestartBody.serializer(), RestartBody(force)),
+            ),
+            lifecycle,
+        )
     }
 
     /** `pm agent delete`: forget the agent, its queued messages and its window. */

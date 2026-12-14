@@ -107,8 +107,8 @@ The API is under `/v1`; every path needs a paired device's token:
 | `features/{project}/{feature}/delete` | `POST`: `pm feat delete`; `{"deleted": true, "warnings"}` |
 | `agents/{project}/{scope}/{agent}/restart` | `POST {"force"?}`: `pm agent restart`; `{"restarted": <what it did>}` |
 | `agents/{project}/{scope}/{agent}/spawn` | `POST {"definition"?, "context"?}` (context up to 128 KB): `pm agent spawn <agent> [--agent <definition>] [--context <context>]`; `{"spawned": <what it did>, "outcome": "spawned" \| "resumed" \| "already-active"}`. An agent already registered is healed or resumed, as the CLI does, so a stopped agent starts with an empty body; an active one only gets the context |
-| `agents/{project}/{scope}/{agent}/stop` | `POST`: `pm agent stop`; `{"stopped": <what it did>}` |
-| `agents/{project}/{scope}/{agent}/delete` | `POST`: `pm agent delete`; `{"deleted": <what it did>}` |
+| `agents/{project}/{scope}/{agent}/stop` | `POST {"force"?}`: `pm agent stop`; `{"stopped": <what it did>}` |
+| `agents/{project}/{scope}/{agent}/delete` | `POST {"force"?}`: `pm agent delete`; `{"deleted": <what it did>}` |
 | `agents/{project}/{scope}/{agent}/fork` | `POST {"name"}`: `pm agent fork <agent> <name>`; `{"forked": <what it did>}` |
 | `projects/{project}/open` | `POST`: `pm open`; `{"opened": true, "sessions", "agents", "warnings"}`, the sessions it made and the agents that came up |
 | `projects/{project}/close` | `POST`: `pm close`; `{"closed": true, "sessions"}`, the sessions it ended |
@@ -144,16 +144,19 @@ the mode: reading a Claude Code agent's takes a capture of its screen.
 
 `pm agent mode <name> [<mode>]` shows or switches the mode the same way.
 
-Each action runs pm's own handler, never with `--force`, to the end
-however long it takes (the post-merge hook runs in the base session's
-`hook` window, not in the request). A refusal changed nothing and comes
+Each action runs pm's own handler to the end however long it takes (the
+post-merge hook runs in the base session's `hook` window, not in the
+request), never with `--force` except where a body's `"force"` asks for it
+(an agent's restart, stop and delete). A refusal changed nothing, but for
+a close, which has closed the sessions whose agents settled, and comes
 back as `409` with `{"error", "refused"}`, `error` worded as the CLI
 prints it, but for a way out only a terminal offers (`--force`, a rebase),
-which it names as such: `unsafe` (uncommitted changes, unmerged or unpushed
+which it names as such: `unsafe` (agents still busy after the wait for them, uncommitted changes, unmerged or unpushed
 commits, a missing base), `conflict` (git could not merge; the merge was
-aborted), `mid-turn` (a busy, asking or background agent, but not one at
-a startup prompt: send `"force": true` to interrupt it, and it is told to
-resume), `no-session` (the scope's
+aborted), `mid-turn` (an agent of a stop, restart or delete still busy or in
+background work after up to 60s of waiting, or asking; one at a startup
+prompt is never refused: send `"force": true` to interrupt it, and a
+restarted one is told to resume), `no-session` (the scope's
 session isn't running: open the project), `definition` (the definition
 doesn't resolve), `fork` (the source has no conversation to fork, its
 harness changed, or the new name is taken). A name no agent may take is a

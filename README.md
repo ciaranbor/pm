@@ -250,6 +250,21 @@ to the feature. `pm agent stop <name>` stops one, keeping it registered
 so a spawn brings it back; `pm agent delete <name>` removes it for good.
 `pm doctor` reports an agent whose harness has exited.
 
+Every command that ends a live agent — `pm agent stop`, `restart` and
+`delete`, `pm close`, `pm feat delete` and `merge`, `pm delete`, and the
+app's same actions — first waits for it to finish its turn: one
+mid-turn or waiting on background work is waited for, up to 60s in all
+(`--timeout <secs>`), and messages that arrive meanwhile stay unread until
+it is stopped or let go. One still busy then, or asking the user, is left
+running and listed with the command that ends it anyway; the command exits
+non-zero. `pm close` leaves that agent's session open; `pm feat delete`,
+`pm feat merge` and `pm delete` then change nothing. `--force` skips the
+wait and interrupts the agent (on `pm feat delete` and `pm delete` it also
+skips the safety checks); `pm feat merge` has none, and `--keep` does not
+wait. An idle agent restarts without a prompt, so it
+comes back idle rather than taking a turn; codex and Antigravity, which
+arm only at a turn's end, are told "Stand by.".
+
 A spawn or restart succeeds once the agent's harness has started its
 session. One whose harness exits at launch fails with what its window
 shows. One whose harness runs 20s without starting its session has not come
@@ -260,7 +275,8 @@ which, and is left running, since it may still come up.
 `pm agent restart --all` restarts every active agent of the scope, and
 `--all --global` every scope of every project. Idle agents restart, as do
 those at a startup prompt (folder or hook trust, login), and dead ones are
-respawned. One mid-turn, asking, or waiting on background work is
+respawned. Agents mid-turn or waiting on background work are waited for,
+all under one timeout, before any restarts; one still busy, or asking, is
 skipped unless `--force`, which interrupts it and tells it to resume; an
 agent whose session is closed (a closed feature, a project not opened) is
 skipped, leaving the session closed. Run from an agent's own pane, that
@@ -466,7 +482,8 @@ A paired device may do everything the app offers: read everything, type
 into agents, merge and delete features, spawn, restart, stop, fork and
 delete agents, and open, close and delete projects, as `pm feat merge`,
 `pm feat delete`, `pm agent spawn|restart|stop|fork|delete`, `pm open`,
-`pm close` and `pm delete` do without `--force`. `pm
+`pm close` and `pm delete` do without `--force`; a restart, stop or
+delete of an agent still busy after the wait can be retried forced. `pm
 serve pair --name <device>` pairs another phone, or one again after a
 reinstall; `pm serve devices` lists the paired devices and `pm serve revoke
 <device>` withdraws one at once, cutting it off mid-stream. The app's

@@ -1,8 +1,11 @@
 //! What a sweep would do, decided from one scan of the server: which
 //! agents restart now, which at their next idle, and which not at all.
 
+use std::time::Duration;
+
 use crate::commands::agent_restart::{self, callers_agent};
 use crate::commands::attention::{AgentState, scope_agents_in};
+use crate::commands::clean_stop::{busy_reason, mid_turn};
 use crate::commands::running_agents::Windows;
 use crate::error::{PmError, Result};
 use crate::state::project::GlobalConfig;
@@ -173,14 +176,20 @@ pub fn plan(
                 AgentState::Stopped => {}
                 AgentState::Closed => plan.unrestarted.push(skip("its session is closed")),
                 _ if is_caller => names.push(agent.name),
-                _ if agent_restart::mid_turn(&agent) && !force && defer => {
-                    let why = busy_reason(agent.state).to_string();
+                _ if mid_turn(&agent) && !force && defer => {
+                    let why = busy_reason(agent.state, Duration::ZERO);
                     plan.deferred.push((scope.clone(), agent.name, why));
                 }
-                _ if agent_restart::mid_turn(&agent) && !force => {
+                // The restart waits for it to settle.
+                AgentState::Busy | AgentState::Background
+                    if select == Select::All && mid_turn(&agent) =>
+                {
+                    names.push(agent.name)
+                }
+                _ if mid_turn(&agent) && !force => {
                     let hint = select.hint(scope, &agent.name);
-                    plan.unrestarted
-                        .push(skip(&format!("{}; {hint}", busy_reason(agent.state))));
+                    let why = busy_reason(agent.state, Duration::ZERO);
+                    plan.unrestarted.push(skip(&format!("{why}; {hint}")));
                 }
                 _ => names.push(agent.name),
             }
@@ -231,13 +240,4 @@ pub(super) fn held_back(scope: &Scope, agent: &str, why: &str) -> Report {
 /// The command that restarts `agent` of `scope`, quoted for a report line.
 pub(super) fn restart_command(scope: &Scope, agent: &str) -> String {
     agent_restart::restart_command(&scope.project, &scope.name, agent)
-}
-
-/// Why restarting an agent in `state` would cut its turn short.
-fn busy_reason(state: AgentState) -> &'static str {
-    match state {
-        AgentState::Asking => "a dialog waits on the user",
-        AgentState::Background => "it is waiting on background work",
-        _ => "it is mid-turn",
-    }
 }

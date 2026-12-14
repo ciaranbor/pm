@@ -111,7 +111,15 @@ fn delete_of_a_renamed_feature_without_commits_is_not_reported_merged() {
     state.branch = "login".to_string();
     state.save(&features_dir, "auth").unwrap();
 
-    feat_delete(&project_path, &projects_dir, "auth", false, server.name()).unwrap();
+    feat_delete(
+        &project_path,
+        &projects_dir,
+        "auth",
+        false,
+        std::time::Duration::ZERO,
+        server.name(),
+    )
+    .unwrap();
 
     let inbox = main_inbox(&project_path);
     assert_eq!(inbox.len(), 1, "{inbox:?}");

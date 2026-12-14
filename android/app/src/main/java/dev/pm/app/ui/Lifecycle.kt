@@ -66,12 +66,16 @@ sealed interface Action {
         override val verb = "Start"
     }
 
-    /** `working`: whether the agent is busy, asking, or waiting on background work. */
+    /**
+     * `working`: whether the agent is busy, asking, or waiting on background work. `force` stops it
+     * without waiting for its turn to end.
+     */
     data class Stop(
         override val project: String,
         val scope: String,
         val agent: String,
         val working: Boolean = false,
+        val force: Boolean = false,
     ) : Action {
         override val subject = agent
         override val verb = "Stop"
@@ -259,7 +263,12 @@ class Lifecycle(private val scope: CoroutineScope, private val client: () -> PmC
                                 emptyList()
                             }
                             is Action.Stop -> {
-                                client.stop(action.project, action.scope, action.agent)
+                                client.stop(
+                                    action.project,
+                                    action.scope,
+                                    action.agent,
+                                    action.force,
+                                )
                                 emptyList()
                             }
                             is Action.DeleteAgent -> {
@@ -289,6 +298,8 @@ class Lifecycle(private val scope: CoroutineScope, private val client: () -> PmC
                     throw e
                 } catch (e: PmError.Refused) {
                     if (action is Action.Restart && e.code == MID_TURN && !action.force)
+                        ActionState.Confirming(action.copy(force = true))
+                    else if (action is Action.Stop && e.code == MID_TURN && !action.force)
                         ActionState.Confirming(action.copy(force = true))
                     else ActionState.Failed(action, e.message.orEmpty())
                 } catch (e: PmError.Unsupported) {

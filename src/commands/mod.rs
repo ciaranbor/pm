@@ -14,6 +14,7 @@ pub mod agent_stop;
 pub mod agent_wait;
 pub mod attention;
 pub mod bundled_disable;
+pub mod clean_stop;
 pub mod close;
 pub mod config;
 pub mod delete;

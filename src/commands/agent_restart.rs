@@ -1,18 +1,25 @@
 //! `pm agent restart <names>`. [`agent_restart_many`] is the per-scope
 //! restart that `--all` ([`agent_restart_all`](super::agent_restart_all))
 //! and `pm update` also run.
+//!
+//! A restart first waits for its agents to settle
+//! ([`clean_stop`]); one still mid-turn at the deadline
+//! is left running and refused, unless `force` interrupts it and has it
+//! resume. An agent known idle as it stops resumes with nothing to carry
+//! on, so it gets no launch prompt unless its harness needs one to arm
+//! ([`SpawnParams::idle`](super::agent_spawn::SpawnParams::idle)).
 
 use std::path::Path;
+use std::time::Instant;
 
 use crate::commands::agent_spawn::{SpawnOutcome, agent_spawn, agent_spawn_in, notes_suffix};
-use crate::commands::attention::{AgentSnapshot, AgentState, scope_agents};
+use crate::commands::clean_stop::{self, Target, Was};
 use crate::commands::launch_check::{self, FailedLaunch};
 use crate::error::{PmError, Result};
 use crate::messages;
 use crate::state::agent::AgentRegistry;
 use crate::state::paths;
 use crate::state::project::ProjectConfig;
-use crate::state::runtime::WaitingKind;
 use crate::tmux::{self, panes};
 
 /// Restart a single agent: respawn it in its window's agent pane, which
@@ -26,8 +33,10 @@ use crate::tmux::{self, panes};
 /// caller whose own process lives in it; the agent starts in a pane split
 /// off it, which takes back the old one's area once it is killed. When `resume` is
 /// set the agent is first sent a message telling it to resume, which its
-/// respawned session reads at its first Stop hook. With `focus`, its window
-/// becomes its session's current one, which moves every client viewing it.
+/// respawned session reads at its first Stop hook. `idle` says it was known
+/// idle as it stopped. With `focus`, its window becomes its session's
+/// current one, which moves every client viewing it.
+#[allow(clippy::too_many_arguments)]
 fn restart_one(
     project_root: &Path,
     feature: &str,
@@ -35,6 +44,7 @@ fn restart_one(
     tmux_server: Option<&str>,
     keep_old: bool,
     resume: bool,
+    idle: bool,
     focus: bool,
 ) -> Result<(String, Option<String>)> {
     crate::messages::validate_name(agent_name, "agent")?;
@@ -73,14 +83,30 @@ fn restart_one(
         Some(pane) if keep_old => {
             let fresh = panes::split(tmux_server, &pane, &worktree)?;
             (
-                agent_spawn_in(project_root, feature, agent_name, None, &fresh, tmux_server)?,
+                agent_spawn_in(
+                    project_root,
+                    feature,
+                    agent_name,
+                    None,
+                    &fresh,
+                    false,
+                    tmux_server,
+                )?,
                 Some(pane),
             )
         }
         Some(pane) => {
             panes::respawn(tmux_server, &pane, &worktree)?;
             (
-                agent_spawn_in(project_root, feature, agent_name, None, &pane, tmux_server)?,
+                agent_spawn_in(
+                    project_root,
+                    feature,
+                    agent_name,
+                    None,
+                    &pane,
+                    idle,
+                    tmux_server,
+                )?,
                 None,
             )
         }
@@ -206,8 +232,9 @@ pub(super) const RESUME_SENDER: &str = "no-reply-restart";
 
 /// Restart multiple agents. Continues on error. An agent whose turn the
 /// restart would cut short — busy, asking, or running background work — is
-/// refused unless `force`, and is then told to resume once it is back. An
-/// agent whose window holds this process is restarted last, always told to
+/// waited for until `deadline` (module docs), then refused, unless `force`,
+/// and is then told to resume once it is back. An agent whose window holds
+/// this process is restarted last, never waited for, always told to
 /// resume, and its old pane left to [`Restarted::finish`]: killing it ends
 /// the restart. With `focus`, each restarted agent's window becomes its
 /// session's current one, moving every client viewing the session; a
@@ -218,28 +245,16 @@ pub fn agent_restart_many(
     names: &[String],
     force: bool,
     focus: bool,
+    deadline: Instant,
     tmux_server: Option<&str>,
 ) -> Restarted {
     let caller = callers_agent(project_root, feature, names, tmux_server);
-    // Unreadable states count as mid-turn: the guard fails closed. Each
-    // reason comes as the refusal and as a clause naming no agent.
-    let states = scope_agents(project_root, feature, tmux_server).map_err(|e| e.to_string());
-    let mid_turn_reason = |name: &str| match &states {
-        Ok(agents) => agents
-            .iter()
-            .find(|a| a.name == name)
-            .filter(|a| mid_turn(a))
-            .map(|_| {
-                (
-                    format!("agent '{name}' is mid-turn; wait until it is idle"),
-                    "it is mid-turn".to_string(),
-                )
-            }),
-        Err(e) => Some((
-            format!("could not tell whether agent '{name}' is mid-turn ({e})"),
-            format!("could not tell whether it is mid-turn ({e})"),
-        )),
-    };
+    let others: Vec<Target> = names
+        .iter()
+        .filter(|n| Some(*n) != caller)
+        .map(|n| Target::new(project_root, feature, n))
+        .collect();
+    let settled = clean_stop::settle(&others, force, deadline, tmux_server);
     let mut restarted = Restarted {
         results: Vec::new(),
         agents: Vec::new(),
@@ -249,62 +264,62 @@ pub fn agent_restart_many(
         launched: Vec::new(),
         caller_pane: None,
     };
-    for name in names.iter().filter(|n| Some(*n) != caller) {
-        let reason = mid_turn_reason(name);
-        let resume = reason.is_some();
-        let result = match reason {
-            Some((reason, clause)) if !force => {
-                restarted.refused.push((name.clone(), clause));
+    for target in &others {
+        let name = &target.agent;
+        let result = match settled.left(target) {
+            Some(why) => {
+                restarted.refused.push((name.clone(), why.to_string()));
                 Err(PmError::SafetyCheck(format!(
-                    "{reason}, or pass --force to interrupt it and have it resume"
+                    "agent '{name}' was left running: {why}; pass --force to interrupt it and \
+                     have it resume"
                 )))
             }
-            _ => restart_one(
-                project_root,
-                feature,
-                name,
-                tmux_server,
-                false,
-                resume,
-                focus,
-            )
-            .map(|(line, _)| {
-                restarted
-                    .launched
-                    .push((restarted.results.len(), name.clone()));
-                if resume {
-                    restarted.interrupted.push(name.clone());
-                }
-                line
-            }),
+            None => {
+                let was = settled.ready(target).unwrap_or(Was::Unknown);
+                let resume = was == Was::MidTurn;
+                restart_one(
+                    project_root,
+                    feature,
+                    name,
+                    tmux_server,
+                    false,
+                    resume,
+                    was == Was::Idle,
+                    focus,
+                )
+                .map(|(line, _)| {
+                    restarted
+                        .launched
+                        .push((restarted.results.len(), name.clone()));
+                    if resume {
+                        restarted.interrupted.push(name.clone());
+                    }
+                    line
+                })
+            }
         };
         restarted.agents.push(name.clone());
         restarted.results.push(result);
     }
     if let Some(name) = caller {
-        let result = restart_one(project_root, feature, name, tmux_server, true, true, focus).map(
-            |(line, kept)| {
-                restarted.caller_pane = kept;
-                line
-            },
-        );
+        let result = restart_one(
+            project_root,
+            feature,
+            name,
+            tmux_server,
+            true,
+            true,
+            false,
+            focus,
+        )
+        .map(|(line, kept)| {
+            restarted.caller_pane = kept;
+            line
+        });
         restarted.agents.push(name.clone());
         restarted.results.push(result);
     }
     restarted
-}
-
-/// Whether a restart would cut short what `agent` is doing. A startup
-/// dialog comes before the session, so there is no turn to cut short.
-pub(crate) fn mid_turn(agent: &AgentSnapshot) -> bool {
-    let at_startup = agent
-        .waiting
-        .as_ref()
-        .is_some_and(|w| w.kind == WaitingKind::Startup);
-    matches!(
-        agent.state,
-        AgentState::Busy | AgentState::Asking | AgentState::Background
-    ) && !at_startup
 }
 
 fn resume_body(caller: bool) -> &'static str {
@@ -320,7 +335,7 @@ fn resume_body(caller: bool) -> &'static str {
 
 /// The one of `names` whose agent pane this process runs in. Only the
 /// agent `PM_AGENT_NAME` names is looked for: every agent pane exports it.
-pub(super) fn callers_agent<'a>(
+pub(crate) fn callers_agent<'a>(
     project_root: &Path,
     feature: &str,
     names: &'a [String],
@@ -360,6 +375,7 @@ mod tests {
             feature,
             agent_name,
             tmux_server,
+            false,
             false,
             false,
             true,
@@ -639,6 +655,7 @@ mod tests {
             &["reviewer".to_string(), "nonexistent".to_string()],
             false,
             true,
+            Instant::now(),
             server.name(),
         )
         .results;
@@ -658,8 +675,15 @@ mod tests {
         server.spawn_dead_fake_agent(&project, &session, "login", "qa");
         let names = ["implementer", "reviewer", "qa"].map(String::from);
 
-        let mut restarted =
-            agent_restart_many(&project, "login", &names, false, true, server.name());
+        let mut restarted = agent_restart_many(
+            &project,
+            "login",
+            &names,
+            false,
+            true,
+            Instant::now(),
+            server.name(),
+        );
         restarted.record_failures(vec![FailedLaunch {
             launch: Launch {
                 project_root: project.clone(),
@@ -715,8 +739,15 @@ mod tests {
             after: std::time::Duration::from_secs(20),
         };
 
-        let mut restarted =
-            agent_restart_many(&project, "login", &names, false, true, server.name());
+        let mut restarted = agent_restart_many(
+            &project,
+            "login",
+            &names,
+            false,
+            true,
+            Instant::now(),
+            server.name(),
+        );
         assert_eq!(restarted.not_up_failure(), None);
         restarted.record_failures(vec![failed("reviewer", not_up())]);
         assert_eq!(
@@ -754,6 +785,7 @@ mod tests {
             &["implementer".to_string(), "reviewer".to_string()],
             false,
             true,
+            Instant::now(),
             server.name(),
         )
         .results;
@@ -775,6 +807,7 @@ mod tests {
             &["implementer".to_string()],
             true,
             true,
+            Instant::now(),
             server.name(),
         )
         .results;
@@ -784,13 +817,110 @@ mod tests {
     }
 
     #[test]
+    fn an_idle_agent_resumes_without_a_launch_prompt_and_a_dead_one_is_told_to_carry_on() {
+        let server = TestServer::new();
+        let dir = tempdir().unwrap();
+        let (project, _, project_name) = server.setup_project_with_feature(dir.path(), "login");
+        let session = tmux::session_name(&project_name, "login");
+        server.spawn_idle_fake_agent(&project, &session, "login", "reviewer");
+        server.spawn_dead_fake_agent(&project, &session, "login", "qa");
+        for agent in ["reviewer", "qa"] {
+            let id = format!("sess-{agent}");
+            agent_spawn::test_support::record_session(&project, "login", agent, &id);
+        }
+        let names = ["reviewer", "qa"].map(String::from);
+
+        let restarted = agent_restart_many(
+            &project,
+            "login",
+            &names,
+            false,
+            false,
+            Instant::now(),
+            server.name(),
+        );
+
+        for result in &restarted.results {
+            assert!(
+                result.as_ref().is_ok_and(|l| l.contains("resumed")),
+                "{result:?}"
+            );
+        }
+        let prompted = |agent| crate::state::runtime::take_launch_prompt(&project, "login", agent);
+        assert!(
+            !prompted("reviewer"),
+            "its SessionStart arms it with no turn"
+        );
+        assert!(prompted("qa"));
+        let told = messages::list(
+            &paths::messages_dir(&project),
+            "login",
+            "reviewer",
+            Some(RESUME_SENDER),
+        )
+        .unwrap();
+        assert!(told.is_empty());
+    }
+
+    #[test]
+    fn an_idle_codex_agent_resumes_told_only_to_stand_by() {
+        let _guard = crate::testing::CODEX_CONFIG_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let server = TestServer::new();
+        let dir = tempdir().unwrap();
+        let (project, _, project_name) = server.setup_project_with_feature(dir.path(), "login");
+        let session = tmux::session_name(&project_name, "login");
+        let pm_dir = paths::pm_dir(&project);
+        let mut config = ProjectConfig::load(&pm_dir).unwrap();
+        config
+            .agents
+            .harness
+            .insert("reviewer".into(), "codex".into());
+        config.save(&pm_dir).unwrap();
+        let shell = crate::testing::fake_harness_binary(Harness::Codex, Path::new("/bin/sh"));
+        let window = server.spawn_harness_agent(
+            &project,
+            &session,
+            "login",
+            "reviewer",
+            Harness::Codex,
+            &format!(
+                "{} -c \"sh -c 'sleep 999; :' {} codex; :\"",
+                shell.display(),
+                crate::commands::hooks_install::PM_HOOK_MARKER
+            ),
+            crate::commands::running_agents::Liveness::Idle,
+        );
+        agent_spawn::test_support::record_session(&project, "login", "reviewer", "sess-cx");
+
+        let names = ["reviewer".to_string()];
+        let restarted = agent_restart_many(
+            &project,
+            "login",
+            &names,
+            false,
+            false,
+            Instant::now(),
+            server.name(),
+        );
+
+        assert!(restarted.results[0].is_ok(), "{:?}", restarted.results[0]);
+        server.wait_for_pane_text(&window, "--prompt 'Stand by.'");
+        let pane = tmux::capture_pane(server.name(), &window).unwrap();
+        assert!(pane.contains("sess-cx"), "{pane}");
+        assert!(!pane.contains("pm resumed"), "{pane}");
+    }
+
+    #[test]
     fn an_agent_at_a_startup_dialog_restarts_without_force_and_is_never_told_to_resume() {
         let server = TestServer::new();
         let dir = tempdir().unwrap();
         let (project, _, project_name) = server.setup_project_with_feature(dir.path(), "login");
         let session = tmux::session_name(&project_name, "login");
         server.spawn_fake_agent(&project, &session, "login", "reviewer");
-        let mut startup = crate::state::runtime::Waiting::now(WaitingKind::Startup, None);
+        let mut startup =
+            crate::state::runtime::Waiting::now(crate::state::runtime::WaitingKind::Startup, None);
         startup.since -= jiff::SignedDuration::from_mins(10);
         let messages_dir = paths::messages_dir(&project);
         let told = || {
@@ -807,6 +937,7 @@ mod tests {
                 &["reviewer".to_string()],
                 force,
                 true,
+                Instant::now(),
                 server.name(),
             );
             assert!(restarted.results[0].is_ok(), "{:?}", restarted.results[0]);
