@@ -146,7 +146,7 @@ pub(super) fn restarted_line(agent_name: &str, outcome: SpawnOutcome, notes: &[S
 pub struct Restarted {
     pub results: Vec<Result<String>>,
     /// The agent each of `results` is for.
-    pub(super) agents: Vec<String>,
+    pub agents: Vec<String>,
     /// The agents refused as mid-turn, each with why, in a clause naming
     /// no agent.
     pub(super) refused: Vec<(String, String)>,
@@ -201,9 +201,22 @@ impl Restarted {
 
     /// The restart's closing error when agents left running without coming
     /// up change what it says ([`not_up_failure`]).
-    pub fn not_up_failure(&self) -> Option<&'static str> {
-        let failed = self.results.iter().filter(|r| r.is_err()).count();
-        not_up_failure(failed, self.not_up.len())
+    pub fn not_up_failure(&self) -> Option<String> {
+        if self.not_up.is_empty() {
+            return None;
+        }
+        let failed: Vec<&str> = self
+            .results
+            .iter()
+            .zip(&self.agents)
+            .filter(|(r, _)| r.is_err())
+            .map(|(_, a)| a.as_str())
+            .collect();
+        let named = crate::commands::agent_stop::named_agents(&failed);
+        match not_up_failure(failed.len(), self.not_up.len())? {
+            NOT_UP => Some(format!("restarted, but {named} did not come up")),
+            _ => Some(format!("{named} failed to restart or did not come up")),
+        }
     }
 
     /// Kill the old pane the restart ran from, if it ran from one. That
@@ -215,6 +228,8 @@ impl Restarted {
     }
 }
 
+const NOT_UP: &str = "restarted, but some agents did not come up";
+
 /// The closing error of a restart with `failed` failures, `not_up` of them
 /// agents restarted but not come up; `None` when none is. An agent that
 /// didn't come up was still restarted, so failures that are all such don't
@@ -222,7 +237,7 @@ impl Restarted {
 pub fn not_up_failure(failed: usize, not_up: usize) -> Option<&'static str> {
     match (failed, not_up) {
         (_, 0) => None,
-        (f, n) if f == n => Some("restarted, but some agents did not come up"),
+        (f, n) if f == n => Some(NOT_UP),
         _ => Some("some agents failed to restart or did not come up"),
     }
 }
@@ -751,16 +766,16 @@ mod tests {
         assert_eq!(restarted.not_up_failure(), None);
         restarted.record_failures(vec![failed("reviewer", not_up())]);
         assert_eq!(
-            restarted.not_up_failure(),
-            Some("restarted, but some agents did not come up")
+            restarted.not_up_failure().as_deref(),
+            Some("restarted, but agent 'reviewer' did not come up")
         );
         restarted.record_failures(vec![failed(
             "qa",
             crate::commands::launch_check::Failure::Exited,
         )]);
         assert_eq!(
-            restarted.not_up_failure(),
-            Some("some agents failed to restart or did not come up")
+            restarted.not_up_failure().as_deref(),
+            Some("agents 'reviewer', 'qa' failed to restart or did not come up")
         );
     }
 

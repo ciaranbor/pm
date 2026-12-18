@@ -16,14 +16,25 @@ fn report_ended(
     server: Option<&str>,
 ) -> Result<()> {
     let left = ended.left;
-    let failed = ended.results.iter().filter(|r| r.is_err()).count();
-    let reported = report_agent_op_results(std::mem::take(&mut ended.results), op_label);
+    let failed: Vec<String> = ended
+        .results
+        .iter()
+        .zip(&ended.agents)
+        .filter(|(r, _)| r.is_err())
+        .map(|(_, a)| a.clone())
+        .collect();
+    let agents = std::mem::take(&mut ended.agents);
+    let reported = report_agent_op_results(std::mem::take(&mut ended.results), &agents, op_label);
     std::io::Write::flush(&mut std::io::stdout())?;
     ended.finish(server);
     push();
     reported.map_err(|e| {
-        if left == failed {
-            PmError::Agent("some agents were left running".to_string())
+        if left == failed.len() {
+            let failed: Vec<&str> = failed.iter().map(String::as_str).collect();
+            PmError::Agent(format!(
+                "{} left running",
+                commands::agent_stop::named_agents(&failed)
+            ))
         } else {
             e
         }
@@ -163,9 +174,12 @@ pub(super) fn run(cmd: AgentCommands, server: Option<&str>) -> Result<()> {
             );
             restarted.confirm_launches(&project_root, &target_scope, server);
             let failure = restarted.not_up_failure();
-            let reported =
-                report_agent_op_results(std::mem::take(&mut restarted.results), "restart")
-                    .map_err(|e| failure.map_or(e, |f| PmError::Agent(f.to_string())));
+            let reported = report_agent_op_results(
+                std::mem::take(&mut restarted.results),
+                &restarted.agents,
+                "restart",
+            )
+            .map_err(|e| failure.map_or(e, PmError::Agent));
             std::io::Write::flush(&mut std::io::stdout())?;
             restarted.finish(server);
             push();

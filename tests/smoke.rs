@@ -95,7 +95,11 @@ fn onboard_starts_the_supervisor_in_home() {
         .args(["onboard", "--harness", "claude-code"])
         .assert()
         .success()
-        .stdout(predicate::str::contains("Spawned agent 'supervisor'"));
+        .stdout(predicate::str::contains("Spawned agent 'supervisor'"))
+        .stdout(predicate::str::contains(
+            "Home is up; `pm open --project home` attaches to it",
+        ))
+        .stderr(predicate::str::is_empty());
 
     let home = s.home().join(".local/share/pm/home");
     let records = s.argv_records("supervisor", 1);
@@ -684,7 +688,8 @@ fn open_restores_sessions_and_respawns_agents_from_the_registry() {
         .arg("open")
         .assert()
         .success()
-        .stdout(predicate::str::contains("Respawned 1 agents"));
+        .stdout(predicate::str::contains("Respawned 1 agents"))
+        .stderr(predicate::str::is_empty());
 
     let sessions = s.sessions();
     assert!(sessions.iter().any(|n| n == "proj/main"), "{sessions:?}");

@@ -219,7 +219,6 @@ fn in_project(cmd: FeatCommands, server: Option<&str>) -> Result<()> {
                         Some(name) if !json => {
                             commands::feat_status_view::feature(&project_root, &name)?
                                 .into_iter()
-                                .map(Line::from)
                                 .collect()
                         }
                         name => commands::feat_status_view::project(

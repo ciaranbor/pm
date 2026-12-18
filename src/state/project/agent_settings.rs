@@ -474,12 +474,12 @@ mod tests {
         let err =
             resolve_agent_settings(&AgentsConfig::default(), &global, "implementer").unwrap_err();
         assert!(
-            matches!(err, PmError::HarnessUnsupported { ref value, .. } if value == "aider"),
+            matches!(err, PmError::HarnessUnknown { ref value, .. } if value == "aider"),
             "got: {err}"
         );
         assert_eq!(
             err.to_string(),
-            "harness 'aider' is not supported yet; supported: claude-code, codex, opencode, antigravity"
+            "unknown harness 'aider'; supported: claude-code, codex, opencode, antigravity"
         );
         // Other agents are unaffected by a bad row they don't use.
         resolve_agent_settings(&AgentsConfig::default(), &global, "reviewer").unwrap();

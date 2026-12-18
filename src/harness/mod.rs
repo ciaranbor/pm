@@ -129,7 +129,7 @@ impl FromStr for Harness {
             .iter()
             .copied()
             .find(|h| h.as_str() == s)
-            .ok_or_else(|| PmError::HarnessUnsupported {
+            .ok_or_else(|| PmError::HarnessUnknown {
                 value: s.to_string(),
                 supported: Harness::SUPPORTED
                     .iter()
@@ -155,11 +155,11 @@ mod tests {
     }
 
     #[test]
-    fn unsupported_name_errors_with_supported_list() {
+    fn unknown_name_errors_with_supported_list() {
         let err = "aider".parse::<Harness>().unwrap_err().to_string();
         assert_eq!(
             err,
-            "harness 'aider' is not supported yet; supported: claude-code, codex, opencode, antigravity"
+            "unknown harness 'aider'; supported: claude-code, codex, opencode, antigravity"
         );
         assert_eq!("codex".parse::<Harness>().unwrap(), Harness::Codex);
         assert_eq!(Harness::Codex.to_string(), "codex");

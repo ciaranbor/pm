@@ -31,7 +31,7 @@ impl BundledKind {
     fn not_found_error(self, name: &str) -> PmError {
         match self {
             Self::Skill => PmError::SkillNotFound(name.to_string()),
-            Self::Agent => PmError::AgentNotFound(name.to_string()),
+            Self::Agent => PmError::AgentDefinitionNotFound(name.to_string()),
             Self::Workflow => PmError::WorkflowNotFound(name.to_string()),
             Self::Baseline => PmError::BaselineNotFound(name.to_string()),
         }

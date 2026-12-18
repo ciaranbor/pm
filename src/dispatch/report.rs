@@ -21,23 +21,31 @@ pub(super) fn report_main_spawn(project_root: &Path, server: Option<&str>) {
 
 /// Print the per-agent results of a multi-name agent op (stop, delete,
 /// restart), aggregating errors. Continues on error: each result is
-/// printed individually and a single `PmError::Agent` is returned only
-/// if any failed, so partial successes are still observable on stdout.
-pub(super) fn report_agent_op_results(results: Vec<Result<String>>, op_label: &str) -> Result<()> {
-    let mut had_error = false;
-    for result in results {
+/// printed individually and a single `PmError::Agent` naming the failed
+/// `agents` (parallel to `results`) is returned only if any failed, so
+/// partial successes are still observable on stdout.
+pub(super) fn report_agent_op_results(
+    results: Vec<Result<String>>,
+    agents: &[String],
+    op_label: &str,
+) -> Result<()> {
+    let mut failed = Vec::new();
+    for (result, agent) in results.into_iter().zip(agents) {
         match result {
             Ok(msg) => println!("{msg}"),
             Err(e) => {
                 eprintln!("error: {e}");
-                had_error = true;
+                failed.push(agent.as_str());
             }
         }
     }
-    if had_error {
-        Err(PmError::Agent(format!("some agents failed to {op_label}")))
-    } else {
+    if failed.is_empty() {
         Ok(())
+    } else {
+        Err(PmError::Agent(format!(
+            "failed to {op_label} {}",
+            commands::agent_stop::named_agents(&failed)
+        )))
     }
 }
 
@@ -129,4 +137,29 @@ pub(super) fn report_failed_launches(
 
 pub(super) fn plural(n: usize) -> &'static str {
     if n == 1 { "" } else { "s" }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn failure(results: Vec<Result<String>>, agents: &[&str]) -> String {
+        let agents: Vec<String> = agents.iter().map(|a| a.to_string()).collect();
+        report_agent_op_results(results, &agents, "delete")
+            .unwrap_err()
+            .to_string()
+    }
+
+    #[test]
+    fn the_closing_error_names_only_the_agents_that_failed() {
+        let err = || Err(PmError::Agent("boom".into()));
+        assert_eq!(
+            failure(vec![Ok("done".into()), err()], &["qa", "ghost"]),
+            "Agent error: failed to delete agent 'ghost'"
+        );
+        assert_eq!(
+            failure(vec![err(), Ok("done".into()), err()], &["a", "qa", "b"]),
+            "Agent error: failed to delete agents 'a', 'b'"
+        );
+    }
 }

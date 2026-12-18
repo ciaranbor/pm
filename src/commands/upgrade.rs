@@ -20,14 +20,27 @@ use super::upgrade_restart;
 /// customs for each harness in use. Feature worktrees are untouched except by
 /// that migration, which removes only pm-owned files.
 /// The global asset tier and the hooks are installed separately (see
-/// [`upgrade`]) since they are shared by every project.
+/// [`upgrade`]) since they are shared by every project. Returns a line per
+/// change made, empty when the project was already up to date.
 pub fn upgrade_project(project_root: &Path) -> Result<Vec<String>> {
-    let mut updated: Vec<String> = Vec::new();
+    let mut lines: Vec<String> = Vec::new();
 
     // Bootstrap information store and state repo (both idempotent)
+    let created = super::docs::bootstrap_dry_run(project_root);
+    let initialises = super::state_cmd::would_init(project_root);
     super::docs::bootstrap(project_root)?;
     super::state_cmd::init(project_root)?;
-    updated.push("docs".to_string());
+    lines.extend(
+        created
+            .iter()
+            .map(|path| format!("Created {}", display_path(project_root, path))),
+    );
+    if initialises {
+        lines.push(format!(
+            "Initialised state repo in {}",
+            display_path(project_root, &paths::pm_dir(project_root))
+        ));
+    }
 
     // One-shot: drop the bundled copies earlier releases installed per
     // project, so they can't shadow the global tier.
@@ -36,7 +49,7 @@ pub fn upgrade_project(project_root: &Path) -> Result<Vec<String>> {
         if !removed.is_empty() {
             // Only the `.pm/workflows/` ones are recoverable: the rest sit in
             // generated, gitignored dirs of the project repo.
-            updated.push(format!(
+            lines.push(format!(
                 "{} bundled copies removed (any under .pm/workflows/ are in .pm/ git \
                  history; commit the deletion with `pm state push`)",
                 removed.len()
@@ -45,21 +58,14 @@ pub fn upgrade_project(project_root: &Path) -> Result<Vec<String>> {
     }
 
     let rekeyed = crate::messages::rekey(&paths::messages_dir(project_root))?;
-
-    // Harnesses read from their own dirs, not the canonical store. The
-    // projection's own lines (which name any hand-written harness file a
-    // canonical one replaced) follow the summary.
-    let notes = skills::project_assets(project_root, false)?;
-    updated.push("projections".to_string());
-
-    let summary = format!("Upgraded {} for main", updated.join(", "));
-    let mut lines = vec![summary];
     if rekeyed > 0 {
         lines.push(format!(
             "{rekeyed} inbox messages moved to queues keyed by sender address"
         ));
     }
-    lines.extend(notes);
+
+    // Harnesses read from their own dirs, not the canonical store.
+    lines.extend(skills::project_assets(project_root, false)?);
     Ok(lines)
 }
 
@@ -197,21 +203,31 @@ fn upgrade_projects(projects_dir: &Path, dry_run: bool) -> Result<(Vec<String>, 
 }
 
 /// Run [`upgrade_project`] on `root`, writing home's skill if `is_home`;
-/// returns a `name: <summary>` line then indented detail lines.
+/// returns a `name:` line then indented changes, or one `name: up to date`
+/// line.
 fn upgrade_one(name: &str, root: &Path, is_home: bool) -> Result<Vec<String>> {
     let skill = if is_home {
         onboard::write_skill(root, false)?
     } else {
         None
     };
-    let mut project_lines = upgrade_project(root)?.into_iter();
-    let mut lines = Vec::new();
-    if let Some(summary) = project_lines.next() {
-        lines.push(format!("{name}: {summary}"));
+    let mut changes: Vec<String> = skill
+        .map(|s| format!("Wrote home's {s}"))
+        .into_iter()
+        .collect();
+    changes.extend(upgrade_project(root)?);
+    Ok(project_lines(name, changes))
+}
+
+/// `name: up to date` when `changes` is empty, else `name:` then each
+/// change indented.
+fn project_lines(name: &str, changes: Vec<String>) -> Vec<String> {
+    if changes.is_empty() {
+        return vec![format!("{name}: up to date")];
     }
-    lines.extend(skill.map(|s| format!("  Wrote home's {s}")));
-    lines.extend(project_lines.map(|l| format!("  {l}")));
-    Ok(lines)
+    let mut lines = vec![format!("{name}:")];
+    lines.extend(changes.into_iter().map(|c| format!("  {c}")));
+    lines
 }
 
 /// Run [`upgrade_project_dry_run`] on `root`, previewing home's skill if
@@ -228,12 +244,7 @@ fn preview_one(
     if is_home {
         actions.extend(onboard::write_skill(root, true)?);
     }
-    if actions.is_empty() {
-        return Ok(vec![format!("{name}: up to date")]);
-    }
-    let mut lines = vec![format!("{name}:")];
-    lines.extend(actions.into_iter().map(|a| format!("  {a}")));
-    Ok(lines)
+    Ok(project_lines(name, actions))
 }
 
 /// Install (or preview installing) the shared global asset tier, install
@@ -348,10 +359,18 @@ last_active = "2026-01-01T00:00:00Z"
         // per-project pass deliberately doesn't.
         skills::install_global().unwrap();
 
-        let summary = upgrade_project(&root).unwrap().join("\n");
-        assert!(summary.contains("docs"), "{summary}");
-        assert!(summary.contains("for main"), "{summary}");
+        let changes = upgrade_project(&root).unwrap();
+        assert!(
+            changes.contains(&"Created .pm/docs".to_string())
+                && changes.contains(&"Initialised state repo in .pm".to_string()),
+            "{changes:?}"
+        );
         assert!(skills::is_migrated(&root));
+        assert_eq!(
+            upgrade_project(&root).unwrap(),
+            Vec::<String>::new(),
+            "a second upgrade changes nothing"
+        );
 
         // Bundled assets go to the global tier, never into the project.
         let main = paths::main_worktree(&root);
@@ -663,17 +682,14 @@ last_active = "2026-01-01T00:00:00Z"
         let lines = upgrade_projects(&projects_dir, false).unwrap().0;
         let joined = lines.join("\n");
         assert!(
-            joined.contains("one: Upgraded") && joined.contains("two: Upgraded"),
+            lines.contains(&"one:".to_string()) && lines.contains(&"two:".to_string()),
             "{joined}"
         );
-        // The global install is reported once, not per project.
+        let again = upgrade_projects(&projects_dir, false).unwrap().0;
         assert!(
-            lines.iter().filter(|l| l.contains("(global)")).count() <= 1
-                || lines
-                    .iter()
-                    .position(|l| l.contains("one:"))
-                    .is_some_and(|i| lines[..i].iter().all(|l| !l.contains(": Upgraded"))),
-            "{joined}"
+            again.contains(&"one: up to date".to_string())
+                && again.contains(&"two: up to date".to_string()),
+            "{again:?}"
         );
         for name in ["one", "two"] {
             assert!(skills::is_migrated(&dir.path().join(name)));

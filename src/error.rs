@@ -129,8 +129,8 @@ pub enum PmError {
     #[error("Baseline not found: {0}")]
     BaselineNotFound(String),
 
-    #[error("harness '{value}' is not supported yet; supported: {supported}")]
-    HarnessUnsupported { value: String, supported: String },
+    #[error("unknown harness '{value}'; supported: {supported}")]
+    HarnessUnknown { value: String, supported: String },
 
     #[error(
         "Workflow not found: {0}\n  Hint: run `pm workflow list` to see installed workflows, \
@@ -179,8 +179,12 @@ pub enum PmError {
     #[error("Agent error: {0}")]
     Agent(String),
 
-    #[error("Agent definition not found: {0}")]
+    /// No registered (or no active) agent; the message names agent and scope.
+    #[error("{0}")]
     AgentNotFound(String),
+
+    #[error("Agent definition not found: {0}")]
+    AgentDefinitionNotFound(String),
 
     /// `pm agent fork` refused before it spawned anything.
     #[error("Agent error: {0}")]

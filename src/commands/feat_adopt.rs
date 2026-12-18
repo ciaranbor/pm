@@ -498,7 +498,7 @@ mod tests {
             "{err}"
         );
         assert!(
-            err.contains("\n  reviewer: harness 'aider' is not supported yet"),
+            err.contains("\n  reviewer: unknown harness 'aider'"),
             "{err}"
         );
 

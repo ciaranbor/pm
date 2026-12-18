@@ -81,7 +81,7 @@ fn refused_writes_leave_the_file_untouched() {
     assert!(global_only.contains("is global only"), "{global_only}");
     assert!(matches!(
         set(&files, Tier::Project, "agents.harness.reviewer", "aider"),
-        Err(PmError::HarnessUnsupported { .. })
+        Err(PmError::HarnessUnknown { .. })
     ));
     assert!(matches!(
         set(&files, Tier::Project, "agents.models.a.b", "opus"),

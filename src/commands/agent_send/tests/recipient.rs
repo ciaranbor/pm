@@ -147,7 +147,10 @@ fn send_to_unspawned_agent_errors() {
     );
     assert!(result.is_err());
     let err = result.unwrap_err().to_string();
-    assert!(err.contains("No active agent called 'reviewer' exists in scope"));
+    assert!(
+        err.starts_with("No active agent called 'reviewer' exists in scope"),
+        "{err}"
+    );
 }
 
 #[test]

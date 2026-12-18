@@ -246,7 +246,7 @@ fn feat_new_refuses_a_team_whose_harnesses_cannot_run_it_and_creates_nothing() {
         "{err}"
     );
     assert!(
-        err.contains("\n  reviewer: harness 'aider' is not supported yet"),
+        err.contains("\n  reviewer: unknown harness 'aider'"),
         "{err}"
     );
 

@@ -197,9 +197,10 @@ ends, of its last reply, thought or tool call — says what it last said
 or did without attaching to it; pm's tmux tree and the phone app show it
 too.
 
-On your terminal, `pm status`, `pm feat status` (all features),
+On your terminal, `pm status`, `pm feat status`,
 `pm feat list`, `pm agent list` and `pm doctor` are coloured by state (red
-needs you, yellow is worth a look, green is done), and `pm feat summary show`, a feature's
+needs you, yellow is worth a look, green is done), and `pm feat summary show`
+(and the summary head in `pm feat status <name>`), a feature's
 `context:` in `pm feat info` and what was written in `pm agent log` are
 rendered as markdown wrapped to the window. Piped, redirected or run by an
 agent, the output is plain text; `NO_COLOR` keeps the layout without colour.

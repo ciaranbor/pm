@@ -60,9 +60,7 @@ pub(super) fn run(harness: Option<Harness>, server: Option<&str>) -> Result<()> 
         println!("{spawned}");
     }
     push();
-    if std::env::var_os("TMUX").is_some() || std::io::stdin().is_terminal() {
-        connect(server, &opened.main_session);
-    } else {
+    if !connect(server, &opened.main_session) {
         println!(
             "Home is up; `pm open --project {}` attaches to it",
             onboard::HOME_NAME

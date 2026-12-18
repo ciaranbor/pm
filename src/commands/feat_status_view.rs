@@ -25,34 +25,41 @@ use super::attention::{
 const SUMMARY_HEAD_LINES: usize = 10;
 
 /// One scope: its progress, reason, last activity and, for a feature, its
-/// summary head.
-pub fn feature(project_root: &Path, name: &str) -> Result<Vec<String>> {
+/// summary head, styled like [`rows`].
+pub fn feature(project_root: &Path, name: &str) -> Result<Vec<Line>> {
     let team = TeamStatus::load(project_root, name)?;
     let recorded = match name {
         scope::MAIN => None,
         _ => Some(FeatureState::load(&paths::features_dir(project_root), name)?.last_active),
     };
-    let mut head = format!("{name}  {}", team.progress);
+    let mut head = vec![
+        Role::Name.span(name),
+        Span::plain("  "),
+        progress_span(team.progress),
+    ];
     if let Some(active) = runtime::scope_last_activity(project_root, name).or(recorded) {
-        head.push_str(&format!(
-            "  (last active {})",
-            age(active, Timestamp::now())
-        ));
+        head.push(Span::plain("  "));
+        head.push(Role::Dim.span(format!("(last active {})", age(active, Timestamp::now()))));
     }
-    let mut lines = vec![head];
+    let mut lines = vec![Line::from(head)];
     if let Some(reason) = team.reason() {
-        match team.agent() {
-            Some(agent) => lines.push(format!("blocked on: {reason} ({agent})")),
-            None => lines.push(format!("blocked on: {reason}")),
-        }
+        let reason = match team.agent() {
+            Some(agent) => format!("{reason} ({agent})"),
+            None => reason.to_string(),
+        };
+        lines.push(Line::from(vec![
+            Role::Header.span("blocked on:"),
+            Span::plain(" "),
+            Role::Bad.span(reason),
+        ]));
     }
     let latest = attention::scope_latest(project_root, name)?;
     if !latest.is_empty() {
-        lines.push("latest:".to_string());
+        lines.push(Line::from(Role::Header.span("latest:")));
         lines.extend(
-            latest
-                .iter()
-                .map(|(agent, latest)| latest_line("  ", agent, latest)),
+            latest.iter().map(|(agent, latest)| {
+                Line::from(Role::Dim.span(latest_line("  ", agent, latest)))
+            }),
         );
     }
     if name == scope::MAIN {
@@ -61,21 +68,28 @@ pub fn feature(project_root: &Path, name: &str) -> Result<Vec<String>> {
     let path = paths::summary_path(project_root, name);
     match std::fs::read_to_string(&path) {
         Ok(summary) if !summary.trim().is_empty() => {
-            lines.push(format!("summary ({}):", path.display()));
+            lines.push(Line::from(vec![
+                Role::Header.span("summary"),
+                Role::Dim.span(format!(" ({})", path.display())),
+                Role::Header.span(":"),
+            ]));
             let body: Vec<&str> = summary.trim_end().lines().collect();
             lines.extend(
                 body.iter()
                     .take(SUMMARY_HEAD_LINES)
-                    .map(|l| format!("  {l}").trim_end().to_string()),
+                    .map(|l| match l.trim_end() {
+                        "" => Line::from(""),
+                        l => Line::markdown(vec![Span::plain("  ")], l),
+                    }),
             );
             if body.len() > SUMMARY_HEAD_LINES {
-                lines.push(format!(
+                lines.push(Line::from(Role::Dim.span(format!(
                     "  … {} more lines (`pm feat summary show {name}`)",
                     body.len() - SUMMARY_HEAD_LINES
-                ));
+                ))));
             }
         }
-        _ => lines.push("no summary".to_string()),
+        _ => lines.push(Line::from(Role::Dim.span("no summary"))),
     }
     Ok(lines)
 }
@@ -391,11 +405,11 @@ mod tests {
             crate::testing::NO_SERVER,
         )
         .unwrap();
-        assert_eq!(feature(&project, "login").unwrap()[2], "no summary");
+        assert_eq!(plain(feature(&project, "login").unwrap())[2], "no summary");
 
         let body: String = (1..=12).map(|i| format!("line {i}\n")).collect();
         write_summary(&project, "login", &body);
-        let lines = feature(&project, "login").unwrap();
+        let lines = plain(feature(&project, "login").unwrap());
 
         assert!(
             lines[0].starts_with("login  blocked  (last active "),
@@ -406,6 +420,38 @@ mod tests {
         assert_eq!(lines[12], "  line 10");
         assert!(lines[13].starts_with("  … 2 more lines"), "{lines:?}");
         assert_eq!(lines.len(), 14);
+    }
+
+    #[test]
+    fn feature_view_is_styled_on_a_terminal() {
+        let dir = tempdir().unwrap();
+        let (project, _, _) =
+            TestServer::new().setup_project_with_feature_no_tmux(dir.path(), "login");
+        feat_status(
+            &project,
+            "login",
+            Progress::Blocked,
+            Some("which DB?"),
+            None,
+            crate::testing::NO_SERVER,
+        )
+        .unwrap();
+        write_summary(&project, "login", "# Login\n\nAdds **OAuth**\n");
+        let text: Text = feature(&project, "login").unwrap().into_iter().collect();
+
+        let styled = term::Output::Styled {
+            color: true,
+            width: 80,
+        }
+        .render(&text);
+        let red = anstyle::AnsiColor::Red.on_default().render().to_string();
+        assert!(styled.contains(&format!("{red}blocked")), "{styled:?}");
+        assert!(!styled.contains("**OAuth**"), "{styled:?}");
+        assert_eq!(
+            text.plain_lines()[3..],
+            ["  # Login", "", "  Adds **OAuth**"],
+            "plain output keeps the markdown source"
+        );
     }
 
     #[test]
@@ -437,7 +483,7 @@ mod tests {
         )
         .unwrap();
 
-        let lines = feature(&project, "login").unwrap();
+        let lines = plain(feature(&project, "login").unwrap());
         assert_eq!(
             lines[1..4],
             ["latest:", "  worker: Login works", "no summary"]
@@ -628,7 +674,7 @@ mod tests {
             Timestamp::now() - jiff::SignedDuration::from_hours(3),
         );
 
-        let lines = feature(&project, "login").unwrap();
+        let lines = plain(feature(&project, "login").unwrap());
 
         assert_eq!(lines[0], "login  wip  (last active 3h ago)");
     }
@@ -638,7 +684,7 @@ mod tests {
         let dir = tempdir().unwrap();
         let server = TestServer::new();
         let (project, _, _) = server.setup_project_with_feature_no_tmux(dir.path(), "login");
-        assert_eq!(feature(&project, "main").unwrap(), ["main  wip"]);
+        assert_eq!(plain(feature(&project, "main").unwrap()), ["main  wip"]);
 
         feat_status(
             &project,
@@ -651,7 +697,7 @@ mod tests {
         .unwrap();
 
         assert_eq!(
-            feature(&project, "main").unwrap(),
+            plain(feature(&project, "main").unwrap()),
             ["main  blocked", "blocked on: next item? (main)"]
         );
         assert_eq!(

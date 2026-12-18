@@ -908,10 +908,7 @@ package = "second-pkg"
         configure_harness(dir.path(), "reviewer", "aider");
         let err =
             agent_spawn(dir.path(), &feature, "reviewer", None, None, server.name()).unwrap_err();
-        assert!(
-            matches!(err, PmError::HarnessUnsupported { .. }),
-            "got: {err}"
-        );
+        assert!(matches!(err, PmError::HarnessUnknown { .. }), "got: {err}");
         assert!(
             tmux::find_window(server.name(), &session_name, "reviewer")
                 .unwrap()

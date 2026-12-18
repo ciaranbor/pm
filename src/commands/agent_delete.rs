@@ -152,13 +152,30 @@ mod tests {
     }
 
     #[test]
+    fn delete_succeeds_when_scope_session_is_gone() {
+        let server = TestServer::new();
+        let dir = tempdir().unwrap();
+        let (session_name, feature) = setup_project(dir.path(), &server);
+        register_agent(dir.path(), &feature, "reviewer");
+        tmux::kill_session(server.name(), &session_name).unwrap();
+
+        let msg = agent_delete(dir.path(), &feature, "reviewer", server.name()).unwrap();
+        assert!(msg.contains("Deleted agent 'reviewer'"));
+    }
+
+    #[test]
     fn delete_errors_for_unknown_agent() {
         let server = TestServer::new();
         let dir = tempdir().unwrap();
         let (_session_name, feature) = setup_project(dir.path(), &server);
 
-        let result = agent_delete(dir.path(), &feature, "nonexistent", server.name());
-        assert!(result.is_err());
+        let err = agent_delete(dir.path(), &feature, "nonexistent", server.name())
+            .unwrap_err()
+            .to_string();
+        assert_eq!(
+            err,
+            format!("No agent 'nonexistent' is registered in scope '{feature}'")
+        );
     }
 
     #[test]
