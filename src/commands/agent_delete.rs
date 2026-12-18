@@ -47,12 +47,11 @@ fn delete_entry(
     let config = ProjectConfig::load(&pm_dir)?;
     let session_name = tmux::session_name(&config.project.name, feature);
 
-    let mut registry = AgentRegistry::load(&agents_dir, feature)?;
-
-    registry.require(agent_name, feature)?;
-
-    registry.remove(agent_name);
-    registry.save(&agents_dir, feature)?;
+    AgentRegistry::update(&agents_dir, feature, |registry| {
+        registry.require(agent_name, feature)?;
+        registry.remove(agent_name);
+        Ok(())
+    })?;
 
     // Wipe the agent's inbox so a future agent of the same name doesn't
     // inherit queued messages, cursors, or last-read metadata.

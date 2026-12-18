@@ -43,12 +43,10 @@ fn stop_entry(
     let config = ProjectConfig::load(&pm_dir)?;
     let session_name = tmux::session_name(&config.project.name, feature);
 
-    let mut registry = AgentRegistry::load(&agents_dir, feature)?;
-
-    let entry = registry.require_mut(agent_name, feature)?;
-
-    entry.active = false;
-    registry.save(&agents_dir, feature)?;
+    AgentRegistry::update(&agents_dir, feature, |registry| {
+        registry.require_mut(agent_name, feature)?.active = false;
+        Ok(())
+    })?;
 
     let window = tmux::find_window(tmux_server, &session_name, agent_name)?;
     Ok((format!("Stopped agent '{agent_name}' in {feature}"), window))
