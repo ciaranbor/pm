@@ -174,6 +174,7 @@ pub(super) fn spawn_session_with_config(
         permission_mode: settings.permission_mode.as_deref(),
         model: settings.model.as_deref(),
         writable_dirs: &launch.writable_dirs,
+        read_dirs: &launch.read_dirs,
         edit_dirs: &launch.edit_dirs,
         protected_dirs: &launch.protected_dirs,
     };

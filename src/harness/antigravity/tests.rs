@@ -42,7 +42,7 @@ fn build_cmd_names_the_settings_layer_then_what_config_resolved() {
 }
 
 #[test]
-fn the_settings_layer_allows_state_dirs_and_denies_main_but_its_git() {
+fn the_settings_layer_allows_state_dirs_reads_data_and_denies_main_but_its_git() {
     let tmp = tempfile::tempdir().unwrap();
     let real = tmp.path().canonicalize().unwrap().join("real");
     std::fs::create_dir_all(real.join("main/.git/worktrees")).unwrap();
@@ -65,6 +65,7 @@ fn the_settings_layer_allows_state_dirs_and_denies_main_but_its_git() {
         &root.join("feat"),
         &SpawnSpec {
             writable_dirs: &writable,
+            read_dirs: &[PathBuf::from("/data/pm")],
             edit_dirs: &edit,
             ..Default::default()
         },
@@ -84,6 +85,7 @@ fn the_settings_layer_allows_state_dirs_and_denies_main_but_its_git() {
                     "write_file(/proj/.pm)",
                     format!("read_file({main}/.git)"),
                     format!("write_file({main}/.git)"),
+                    "read_file(/data/pm)",
                 ],
                 "deny": [
                     format!("write_file({main}/a.txt)"),

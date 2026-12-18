@@ -72,6 +72,16 @@ fn global_dirs() -> Vec<std::path::PathBuf> {
     out
 }
 
+/// Directories outside the worktree an agent only reads, for a harness
+/// whose sandbox blocks reads: the bundled workflows, which `pm workflow
+/// show` reads. Not the whole data dir, which also holds home's project.
+fn read_dirs() -> Vec<std::path::PathBuf> {
+    paths::global_data_dir()
+        .map(|data| paths::bundled_workflows_dir_in(&data))
+        .into_iter()
+        .collect()
+}
+
 /// The pm state dirs outside its worktree that an agent of `definition`
 /// edits: every agent may own a summary, the orchestrator also keeps the
 /// information store, and the supervisor edits pm's config.
@@ -114,6 +124,7 @@ pub(crate) struct LaunchConfig {
     pub settings: AgentSettings,
     pub harness_config: HarnessConfig,
     pub writable_dirs: Vec<std::path::PathBuf>,
+    pub read_dirs: Vec<std::path::PathBuf>,
     pub edit_dirs: Vec<std::path::PathBuf>,
     pub protected_dirs: Vec<std::path::PathBuf>,
 }
@@ -133,6 +144,7 @@ pub(crate) fn resolve_launch(
         settings,
         harness_config,
         writable_dirs,
+        read_dirs: read_dirs(),
         edit_dirs,
         protected_dirs: protected_dirs(project_root, scope),
     })
