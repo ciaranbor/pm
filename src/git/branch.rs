@@ -101,6 +101,19 @@ pub fn branch_merged_into(repo: &Path, branch: &str, target: &str) -> Result<boo
     }
 }
 
+/// Whether `target` already holds every change `branch` makes, though
+/// perhaps not its commits: merging `branch` into it would leave its tree
+/// as it is, as after a squash or rebase merge. A merge that conflicts
+/// reads as not holding them.
+pub fn changes_merged_into(repo: &Path, branch: &str, target: &str) -> Result<bool> {
+    let merged = match run_git(repo, &["merge-tree", "--write-tree", target, branch]) {
+        Ok(out) => out.lines().next().unwrap_or_default().to_string(),
+        Err(PmError::Git(_)) => return Ok(false),
+        Err(e) => return Err(e),
+    };
+    Ok(merged == run_git(repo, &["rev-parse", &format!("{target}^{{tree}}")])?)
+}
+
 /// How many distinct commits `branch` has pointed at, by its reflog: 1 when
 /// it never moved from where it was created (a rename doesn't move it), 0
 /// when it has no reflog.

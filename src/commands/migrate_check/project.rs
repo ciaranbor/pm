@@ -108,16 +108,15 @@ fn uncheckable(name: &str, entry: &ProjectEntry, main: &Path) -> Option<Finding>
     None
 }
 
-/// Whether `branch` has commits its local `base` lacks.
+/// Whether `branch` has changes its local `base` lacks: commits it lacks,
+/// unless their changes reached it squashed or rebased.
 fn unmerged(repo: &Path, branch: &str, base: &str) -> Result<bool> {
     if git::branch_commit(repo, branch)?.is_none() || git::branch_commit(repo, base)?.is_none() {
         return Ok(false);
     }
-    Ok(!git::branch_merged_into(
-        repo,
-        &format!("refs/heads/{branch}"),
-        &format!("refs/heads/{base}"),
-    )?)
+    let (branch, base) = (format!("refs/heads/{branch}"), format!("refs/heads/{base}"));
+    Ok(!git::branch_merged_into(repo, &branch, &base)?
+        && !git::changes_merged_into(repo, &branch, &base)?)
 }
 
 /// The blocker for agents with a live window.
@@ -386,6 +385,7 @@ impl Project<'_> {
 mod tests {
     use super::super::Severity;
     use super::*;
+    use crate::git::run_git;
     use crate::testing::{TestServer, project_entry};
     use std::path::Path;
     use tempfile::tempdir;
@@ -645,6 +645,11 @@ mod tests {
         assert!(!login_line().in_flight, "work no one is finishing");
         state.status = FeatureStatus::Wip;
         state.save(&features, "login").unwrap();
+
+        run_git(&main, &["merge", "-q", "--squash", "login"]).unwrap();
+        git::commit_with_message(&main, "squashed login").unwrap();
+        assert!(!login_line().in_flight, "squash-merged");
+        run_git(&main, &["reset", "-q", "--hard", "HEAD~1"]).unwrap();
 
         git::merge_no_ff(&main, "login").unwrap();
         assert!(!login_line().in_flight);
