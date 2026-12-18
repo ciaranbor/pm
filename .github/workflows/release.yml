@@ -76,13 +76,13 @@ jobs:
       SIGNER_SHA256: 088ab70bc5d231494e285b9255ab6b73551abc23c0556e5ec0e5cee20123abec
     steps:
       - uses: actions/checkout@v7
-      # Restores the cache android.yml saves from main: a tag's own cache is
-      # visible to that tag alone.
       - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: "21"
-          cache: gradle
+      # Restores the cache android.yml saves from main: a tag's own cache is
+      # visible to that tag alone.
+      - uses: ./.github/actions/gradle-cache
       - name: Write the signing key
         env:
           PM_KEYSTORE_B64: ${{ secrets.PM_KEYSTORE_B64 }}
@@ -103,7 +103,7 @@ jobs:
             printf 'keyPassword=%s\n' "$PM_KEY_PASSWORD"
           } > "$RUNNER_TEMP/pm-release.properties"
       - name: Build
-        run: android/gradlew -p android assembleGoogleRelease -PpmRelease -PpmReleaseSigning="$RUNNER_TEMP/pm-release.properties"
+        run: android/gradlew --no-daemon -p android assembleGoogleRelease -PpmRelease -PpmReleaseSigning="$RUNNER_TEMP/pm-release.properties"
       - name: Check the signer
         env:
           APK: pm-${{ needs.verify.outputs.version }}-android-arm64-v8a.apk
