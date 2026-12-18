@@ -158,7 +158,7 @@ match args[:2]:
         save(n, {
             "number": int(n),
             "url": url,
-            "title": git("log", "-1", "--format=%s", head),
+            "title": git("log", "-1", "--format=%s", head, "--"),
             "body": flag("--body") or "",
             "state": "OPEN",
             "isDraft": "--draft" in args,
