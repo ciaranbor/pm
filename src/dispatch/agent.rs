@@ -94,7 +94,7 @@ pub(super) fn run(cmd: AgentCommands, server: Option<&str>) -> Result<()> {
                     ));
                 }
                 let mut result =
-                    commands::agent_spawn::agent_spawn_all(&project_root, &feature, server)?;
+                    commands::agent_spawn::agent_spawn_all(&project_root, &feature, None, server)?;
                 result.confirm_launches(&project_root, &feature, server);
                 for msg in &result.successes {
                     println!("{msg}");

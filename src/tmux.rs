@@ -79,20 +79,24 @@ pub fn version() -> Result<String> {
     run_tmux(None, &["-V"])
 }
 
-/// Create a new detached tmux session with the given name and start directory.
-pub fn create_session(server: Option<&str>, name: &str, start_dir: &Path) -> Result<()> {
+/// Create a new detached tmux session with the given name and start
+/// directory, returning its first window's target (`session:index`, which
+/// follows the user's `base-index`).
+pub fn create_session(server: Option<&str>, name: &str, start_dir: &Path) -> Result<String> {
     run_tmux(
         server,
         &[
             "new-session",
             "-d",
+            "-P",
+            "-F",
+            "#{session_name}:#{window_index}",
             "-s",
             name,
             "-c",
             &start_dir.to_string_lossy(),
         ],
-    )?;
-    Ok(())
+    )
 }
 
 /// Check if a tmux session exists. Errors with
@@ -388,20 +392,6 @@ pub fn find_window(server: Option<&str>, session: &str, name: &str) -> Result<Op
         }
     }
     Ok(None)
-}
-
-/// Find a named window in a session, or create it if it doesn't exist.
-pub fn find_or_create_window(
-    server: Option<&str>,
-    session: &str,
-    name: &str,
-    start_dir: &Path,
-) -> Result<String> {
-    if let Some(target) = find_window(server, session, name)? {
-        Ok(target)
-    } else {
-        new_window(server, session, start_dir, Some(name), true)
-    }
 }
 
 /// Shell-quote a string for safe use in send_line (single-quote wrapping with escaping).
