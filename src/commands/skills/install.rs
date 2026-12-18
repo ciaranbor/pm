@@ -238,7 +238,7 @@ mod tests {
                 (|e: &PmError| matches!(e, PmError::SkillNotFound(_))) as fn(&PmError) -> bool,
             ),
             (BundledKind::Agent, |e| {
-                matches!(e, PmError::AgentNotFound(_))
+                matches!(e, PmError::AgentDefinitionNotFound(_))
             }),
             (BundledKind::Workflow, |e| {
                 matches!(e, PmError::WorkflowNotFound(_))

@@ -179,8 +179,12 @@ pub enum PmError {
     #[error("Agent error: {0}")]
     Agent(String),
 
-    #[error("Agent definition not found: {0}")]
+    /// No registered (or no active) agent; the message names agent and scope.
+    #[error("{0}")]
     AgentNotFound(String),
+
+    #[error("Agent definition not found: {0}")]
+    AgentDefinitionNotFound(String),
 
     /// `pm agent fork` refused before it spawned anything.
     #[error("Agent error: {0}")]

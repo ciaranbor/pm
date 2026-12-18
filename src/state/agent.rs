@@ -91,7 +91,9 @@ pub fn conversation(project_root: &Path, scope: &str, agent: &str) -> Result<Opt
 }
 
 fn not_found(name: &str, scope: &str) -> PmError {
-    PmError::AgentNotFound(format!("'{name}' not found in scope '{scope}'"))
+    PmError::AgentNotFound(format!(
+        "No agent '{name}' is registered in scope '{scope}'"
+    ))
 }
 
 fn default_active() -> bool {
