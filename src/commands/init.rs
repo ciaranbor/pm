@@ -109,6 +109,41 @@ pub fn init_in(
     Ok(path_buf)
 }
 
+/// Register the project `name` around the `main/` repo already at `path`,
+/// which has no `.pm/`: scaffold its state, start its main session, then
+/// save its registry entry. A failure removes `.pm/` and the session again,
+/// never `main/`.
+pub fn adopt_in(
+    path: &Path,
+    name: &str,
+    projects_dir: &Path,
+    global: &GlobalStore,
+    tmux_server: Option<&str>,
+) -> Result<()> {
+    let path_buf = crate::path_utils::absolutize(path)?;
+    let path = path_buf.as_path();
+    let pm_dir = paths::pm_dir(path);
+    if std::fs::symlink_metadata(&pm_dir).is_ok() {
+        return Err(PmError::PathAlreadyExists(pm_dir));
+    }
+    ProjectEntry::ensure_name_free(projects_dir, name, path)?;
+    let main = paths::main_worktree(path);
+    let main_branch = git::main_branch(&main)?;
+    let session_name = tmux::session_name(name, scope::MAIN);
+    let built = scaffold_state(path, name, global).and_then(|()| {
+        tmux::create_session(tmux_server, &session_name, &main)?;
+        registry_entry(path, main_branch, None)
+            .save(projects_dir, name)
+            .inspect_err(|_| {
+                let _ = tmux::kill_session(tmux_server, &session_name);
+            })
+    });
+    if built.is_err() {
+        let _ = std::fs::remove_dir_all(&pm_dir);
+    }
+    built
+}
+
 /// The registry entry [`init_in`] saves for the project at `path`.
 pub(crate) fn registry_entry(
     path: &Path,
@@ -506,6 +541,41 @@ mod tests {
         assert!(matches!(result, Err(PmError::Tmux(_))), "{result:?}");
         assert!(!project_path.exists());
         assert!(ProjectEntry::list(&projects_dir).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_failed_adopt_removes_only_the_state_it_wrote() {
+        let dir = tempdir().unwrap();
+        let server = TestServer::new();
+        let name = server.scope("myapp");
+        let project_path = dir.path().join(&name);
+        let projects_dir = dir.path().join("registry");
+        let main = paths::main_worktree(&project_path);
+        git::init_repo(&main).unwrap();
+        std::fs::write(main.join("kept.txt"), "kept").unwrap();
+        let global = GlobalStore::resolve().unwrap();
+        let session = tmux::session_name(&name, "main");
+        tmux::create_session(server.name(), &session, dir.path()).unwrap();
+
+        let result = adopt_in(&project_path, &name, &projects_dir, &global, server.name());
+
+        assert!(matches!(result, Err(PmError::Tmux(_))), "{result:?}");
+        assert!(!paths::pm_dir(&project_path).exists());
+        assert!(ProjectEntry::list(&projects_dir).unwrap().is_empty());
+        assert_eq!(
+            std::fs::read_to_string(main.join("kept.txt")).unwrap(),
+            "kept"
+        );
+
+        let notes = paths::pm_dir(&project_path).join("notes.md");
+        std::fs::create_dir_all(notes.parent().unwrap()).unwrap();
+        std::fs::write(&notes, "mine").unwrap();
+        let result = adopt_in(&project_path, &name, &projects_dir, &global, server.name());
+        assert!(
+            matches!(result, Err(PmError::PathAlreadyExists(_))),
+            "{result:?}"
+        );
+        assert_eq!(std::fs::read_to_string(&notes).unwrap(), "mine");
     }
 
     #[test]

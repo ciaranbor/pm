@@ -17,7 +17,10 @@
 //! last.
 //!
 //! Every step is idempotent, so a rerun finishes a setup cut short and
-//! otherwise only opens home. The shadow is written before anything is
+//! otherwise only opens home. A home `pm delete` left on disk is taken back
+//! ([`Found::Leftover`]): its `.pm/` is rebuilt around the `main/` it keeps,
+//! so customs and harness settings there survive, and its supervisor starts
+//! afresh with [`BRIEF`]. The shadow is written before anything is
 //! spawned in home, since `pm init`'s spawn would launch bundled `main`.
 
 use std::path::{Path, PathBuf};
@@ -72,12 +75,23 @@ pub fn is_home(config: &GlobalConfig, name: &str, root: &Path) -> bool {
         && paths::global_dirs().is_ok_and(|dirs| root == home_root(&dirs))
 }
 
-/// Home's root, when it is registered and on this machine. A registered
-/// home that isn't here, but whose state a remote holds, is an error: `pm
-/// restore` brings it back with that state, where a new one would not. So
-/// is anything at `root` when home is not here, which a new home can't be
-/// created over.
-pub fn find(projects_dir: &Path, root: &Path) -> Result<Option<PathBuf>> {
+/// Where home stands on this machine, as [`find`] judges it.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Found {
+    /// Registered and here, at this root.
+    Here(PathBuf),
+    /// Not registered, but a home `pm delete` left on disk: [`adopt`] takes
+    /// it back.
+    Leftover,
+    /// Nothing at its root: [`create`] makes a new one.
+    Absent,
+}
+
+/// Where home stands. A registered home that isn't here, but whose state a
+/// remote holds, is an error: `pm restore` brings it back with that state,
+/// where a new one would not. So is anything at `root` when home is not
+/// here and that is not a [`Found::Leftover`].
+pub fn find(projects_dir: &Path, root: &Path) -> Result<Found> {
     match ProjectEntry::load(projects_dir, HOME_NAME) {
         Ok(entry) if entry.presence().is_here() => {
             let registered = entry.root_path();
@@ -89,7 +103,7 @@ pub fn find(projects_dir: &Path, root: &Path) -> Result<Option<PathBuf>> {
                     root.display()
                 )));
             }
-            return Ok(Some(registered));
+            return Ok(Found::Here(registered));
         }
         Ok(entry) if entry.state_remote.is_some() => {
             return Err(PmError::Onboard(format!(
@@ -100,14 +114,28 @@ pub fn find(projects_dir: &Path, root: &Path) -> Result<Option<PathBuf>> {
         Ok(_) | Err(PmError::ProjectNotFound(_)) => {}
         Err(e) => return Err(e),
     }
-    if std::fs::symlink_metadata(root).is_ok() {
-        return Err(PmError::Onboard(format!(
-            "{} is in the way of a new home (a deleted home leaves it behind); remove it, then \
-             run `pm onboard` again",
-            root.display()
-        )));
+    let Ok(meta) = std::fs::symlink_metadata(root) else {
+        return Ok(Found::Absent);
+    };
+    if meta.is_dir() && is_leftover(root) {
+        return Ok(Found::Leftover);
     }
-    Ok(None)
+    Err(PmError::Onboard(format!(
+        "{} is in the way of a new home and isn't one pm left behind; remove it, then run \
+         `pm onboard` again",
+        root.display()
+    )))
+}
+
+/// Whether the directory `root` holds a home whose `.pm/` is gone: a real
+/// `main/` repo with home's [`SKILL_NAME`] skill, which onboard writes on
+/// every run and no other project holds.
+fn is_leftover(root: &Path) -> bool {
+    let main = paths::main_worktree(root);
+    std::fs::symlink_metadata(paths::pm_dir(root)).is_err()
+        && std::fs::symlink_metadata(&main).is_ok_and(|m| m.is_dir())
+        && crate::git::is_git_repo(&main)
+        && skill_path(root).is_file()
 }
 
 /// Install what `pm init` would — pm's hooks and the global asset tier —
@@ -251,6 +279,17 @@ pub fn create(
         tmux_server,
     )?;
     Ok(())
+}
+
+/// Register the [`Found::Leftover`] home at `root` again, keeping what its
+/// `main/` holds, without spawning anything in it.
+pub fn adopt(
+    root: &Path,
+    projects_dir: &Path,
+    global: &GlobalStore,
+    tmux_server: Option<&str>,
+) -> Result<()> {
+    init::adopt_in(root, HOME_NAME, projects_dir, global, tmux_server)
 }
 
 /// Shadow home's `orchestrator` workflow with the supervisor's team, unless
@@ -433,7 +472,7 @@ mod tests {
         let dir = tempdir().unwrap();
         let projects_dir = dir.path().join("projects");
         let root = dir.path().join("data/pm/home");
-        assert_eq!(find(&projects_dir, &root).unwrap(), None);
+        assert_eq!(find(&projects_dir, &root).unwrap(), Found::Absent);
         std::fs::create_dir_all(paths::main_worktree(&root)).unwrap();
         assert!(matches!(
             find(&projects_dir, &root),
@@ -452,7 +491,7 @@ mod tests {
 
         entry.root = root.display().to_string();
         entry.save(&projects_dir, HOME_NAME).unwrap();
-        assert_eq!(find(&projects_dir, &root).unwrap(), None);
+        assert_eq!(find(&projects_dir, &root).unwrap(), Found::Absent);
         entry.state_remote = Some("git@host:home-state.git".into());
         entry.save(&projects_dir, HOME_NAME).unwrap();
         assert!(matches!(
@@ -461,7 +500,95 @@ mod tests {
         ));
 
         std::fs::create_dir_all(paths::main_worktree(&root)).unwrap();
-        assert_eq!(find(&projects_dir, &root).unwrap(), Some(root));
+        assert_eq!(find(&projects_dir, &root).unwrap(), Found::Here(root));
+    }
+
+    #[test]
+    fn find_takes_back_only_a_home_whose_state_is_gone() {
+        let dir = tempdir().unwrap();
+        let projects_dir = dir.path().join("projects");
+        let root = dir.path().join("home");
+        let main = paths::main_worktree(&root);
+        let in_the_way = |root: &Path| {
+            matches!(
+                find(&projects_dir, root),
+                Err(PmError::Onboard(m)) if m.contains("in the way")
+            )
+        };
+
+        crate::git::init_repo(&main).unwrap();
+        assert!(in_the_way(&root));
+        write_skill(&root, false).unwrap();
+        assert_eq!(find(&projects_dir, &root).unwrap(), Found::Leftover);
+
+        let linked_root = dir.path().join("linked-root");
+        std::os::unix::fs::symlink(&root, &linked_root).unwrap();
+        assert!(in_the_way(&linked_root));
+
+        let linked_main = dir.path().join("linked-main");
+        std::fs::create_dir_all(&linked_main).unwrap();
+        std::os::unix::fs::symlink(&main, paths::main_worktree(&linked_main)).unwrap();
+        assert!(in_the_way(&linked_main));
+
+        let pm_dir = paths::pm_dir(&root);
+        std::fs::create_dir_all(&pm_dir).unwrap();
+        std::fs::write(pm_dir.join("notes.md"), "").unwrap();
+        assert!(in_the_way(&root));
+    }
+
+    #[test]
+    fn a_deleted_home_is_taken_back_with_what_its_main_holds() {
+        let dir = tempdir().unwrap();
+        let server = TestServer::new();
+        let root = dir.path().join("pm/home");
+        let projects_dir = dir.path().join("projects");
+        let global = GlobalStore::resolve().unwrap();
+        // Scoped, so the test server's cleanup finds its session.
+        let name = server.scope(HOME_NAME);
+        init::init_in(
+            &root,
+            Some(&name),
+            &projects_dir,
+            &global,
+            None,
+            server.name(),
+        )
+        .unwrap();
+        write_shadow(&root).unwrap();
+        install_skill(&root).unwrap();
+
+        let main = paths::main_worktree(&root);
+        let custom = main.join(".agents/agents/mine.md");
+        std::fs::create_dir_all(custom.parent().unwrap()).unwrap();
+        std::fs::write(&custom, "mine").unwrap();
+        std::fs::write(main.join("kept.txt"), "kept").unwrap();
+        crate::git::stage_file(&main, "kept.txt").unwrap();
+        crate::git::commit(&main, "keep me").unwrap();
+        let head = crate::git::branch_commit(&main, "main").unwrap();
+
+        crate::commands::delete::delete(
+            &root,
+            &projects_dir,
+            false,
+            std::time::Duration::from_secs(5),
+            server.name(),
+            |_| Ok(true),
+        )
+        .unwrap();
+        assert_eq!(find(&projects_dir, &root).unwrap(), Found::Leftover);
+
+        init::adopt_in(&root, &name, &projects_dir, &global, server.name()).unwrap();
+        let entry = ProjectEntry::load(&projects_dir, &name).unwrap();
+        assert_eq!(entry.root_path(), root);
+        assert_eq!(entry.main_branch, "main");
+        assert!(paths::pm_dir(&root).join("config.toml").is_file());
+        assert_eq!(std::fs::read_to_string(&custom).unwrap(), "mine");
+        assert_eq!(crate::git::branch_commit(&main, "main").unwrap(), head);
+
+        write_shadow(&root).unwrap();
+        spawn_supervisor(&root, server.name()).unwrap().unwrap();
+        let briefs = messages::check(&paths::messages_dir(&root), scope::MAIN, SUPERVISOR).unwrap();
+        assert_eq!(briefs.len(), 1);
     }
 
     #[test]
