@@ -23,7 +23,7 @@ class PollWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
     override suspend fun doWork(): Result {
         val container = applicationContext.container
         val client = container.repository.loadedClient() ?: return Result.success()
-        if (container.store.subscription != null) {
+        if (container.store.subscription != null && !inputData.getBoolean(EVEN_SUBSCRIBED, false)) {
             // Pushes arrive; a later poll starts afresh rather than from what pushes superseded.
             container.store.polled = null
             return Result.success()
@@ -49,6 +49,12 @@ class PollWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
 
     companion object {
         private const val NAME = "poll"
+
+        /**
+         * Input that makes a run poll though a subscription is held, as the debug build's poll-now
+         * does.
+         */
+        const val EVEN_SUBSCRIBED = "even_subscribed"
 
         fun schedule(context: Context) {
             val request =

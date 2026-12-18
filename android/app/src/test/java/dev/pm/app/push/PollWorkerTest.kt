@@ -5,6 +5,7 @@ import android.app.NotificationManager
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.testing.TestListenableWorkerBuilder
+import androidx.work.workDataOf
 import dev.pm.app.SNAPSHOT
 import dev.pm.app.container
 import dev.pm.app.data.Subscription
@@ -64,8 +65,11 @@ class PollWorkerTest {
         server.close()
     }
 
-    private fun poll() = runBlocking {
-        TestListenableWorkerBuilder<PollWorker>(context).build().doWork()
+    private fun poll(evenSubscribed: Boolean = false) = runBlocking {
+        TestListenableWorkerBuilder<PollWorker>(context)
+            .setInputData(workDataOf(PollWorker.EVEN_SUBSCRIBED to evenSubscribed))
+            .build()
+            .doWork()
     }
 
     private fun alerts() =
@@ -102,6 +106,25 @@ class PollWorkerTest {
             "a polled alert of an agent blocked on the user is answered inline, as a pushed one is",
             1,
             blocked.actions.count { it.remoteInputs?.isNotEmpty() == true },
+        )
+    }
+
+    @Test
+    fun a_poll_asked_to_runs_and_alerts_though_a_push_subscription_is_held() {
+        val held = Subscription("https://fcm.googleapis.com/x", "p256dh", "auth", sent = true)
+        context.container.store.subscription = held
+        context.container.store.polled = emptySet()
+
+        poll(evenSubscribed = true)
+
+        assertEquals(listOf("/v1/snapshot"), snapshots.toList())
+        assertEquals(held, context.container.store.subscription)
+        assertEquals(
+            setOf("blocked", "ready"),
+            alerts()
+                .filter { it.notification.flags and Notification.FLAG_GROUP_SUMMARY == 0 }
+                .map { PushedTransition.parse(it.tag)!!.kind }
+                .toSet(),
         )
     }
 }
