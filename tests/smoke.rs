@@ -1187,7 +1187,7 @@ fn doctor_reports_an_unrunnable_claude_only_when_an_agent_is_on_it() {
 #[test]
 #[ignore]
 fn the_tmux_plugin_runs_from_the_servers_own_environment() {
-    let s = Smoke::new();
+    let s = Smoke::without_tmux_init();
     s.init_with_feature();
     s.pm(&s.proj().join("login"))
         .args(["feat", "status", "blocked", "-m", "which DB?"])
@@ -1395,7 +1395,7 @@ fn a_change_pm_makes_wakes_the_server() {
 #[test]
 #[ignore]
 fn changes_made_from_an_agents_pane_reach_tmux_without_a_poll() {
-    let s = Smoke::new();
+    let s = Smoke::without_tmux_init();
     s.init_with_spawned_reviewer();
     s.argv_records("reviewer", 1);
     let window = s
