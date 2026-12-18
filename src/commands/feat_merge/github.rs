@@ -7,9 +7,9 @@
 //! already recorded merged, however that was learnt.
 //!
 //! An open PR merges only when it is not a draft, targets the feature's
-//! base, has no conflicts and no failing checks, and its head is the local
-//! branch's commit (cleanup deletes the local branch, so commits GitHub
-//! lacks would be lost). The method is `[github] merge_method`, else the
+//! base, has no conflicts and no failing or running checks, and its head is
+//! the local branch's commit (cleanup deletes the local branch, so commits
+//! GitHub lacks would be lost). The method is `[github] merge_method`, else the
 //! one GitHub preselects for the user, and must be one the repo allows.
 //! GitHub may accept a merge without landing it (auto-merge or a merge
 //! queue); that is reported, and nothing is cleaned up until it lands.
@@ -89,6 +89,12 @@ pub(super) fn land(project_root: &Path, repo: &Path, plan: &Plan) -> Result<()> 
             pr.failing_checks.join(", ")
         ));
     }
+    if !pr.pending_checks.is_empty() {
+        return refuse(format!(
+            "checks are still running: {} — retry once they pass",
+            pr.pending_checks.join(", ")
+        ));
+    }
     if git::branch_commit(repo, branch)?.as_deref() != Some(pr.head_oid.as_str()) {
         return refuse(format!(
             "its head is not branch '{branch}' as it stands here — push the branch, \
@@ -117,7 +123,8 @@ pub(super) fn land(project_root: &Path, repo: &Path, plan: &Plan) -> Result<()> 
 /// record is judged only while it is [recent](pr_poll::recent) and of the
 /// local branch's commit, so a push since the poll, or polls stopped while
 /// no agent of the project waits, leave Merge on for the merge itself to
-/// ask GitHub. Checks still pending don't stop a merge.
+/// ask GitHub. Checks the record saw pending leave Merge on: they may have
+/// passed since, and the merge itself refuses while they run.
 pub(super) fn recorded_blocker(
     project_root: &Path,
     repo: &Path,
