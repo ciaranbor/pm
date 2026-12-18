@@ -2,12 +2,10 @@ package dev.pm.app.ui
 
 import android.Manifest
 import android.os.Build
-import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -21,16 +19,10 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.PlainTooltip
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
-import androidx.compose.material3.TooltipAnchorPosition
-import androidx.compose.material3.TooltipBox
-import androidx.compose.material3.TooltipDefaults
-import androidx.compose.material3.TooltipState
 import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.rememberTooltipState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -65,7 +57,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.emptyFlow
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
@@ -121,8 +112,6 @@ fun App(
     val scope = rememberCoroutineScope()
     val feedback = remember(scope) { Feedback(SnackbarHostState(), scope) }
     val topBar = remember { TopBarSlot() }
-    val fullName = rememberTooltipState(isPersistent = true)
-    LaunchedEffect(top) { fullName.dismiss() }
     LaunchedEffect(model) {
         model.lifecycle.finished.collect { (action, said) ->
             action.removes?.let { (project, scope) -> backStack.leave(project, scope) }
@@ -163,7 +152,7 @@ fun App(
             snackbarHost = { FeedbackHost(feedback, Modifier.imePadding()) },
             topBar = {
                 TopAppBar(
-                    title = { Title(title, subtitle, updated, fullName) },
+                    title = { Title(title, subtitle, updated) },
                     navigationIcon = {
                         if (top?.parent != null || backStack.size > 1) {
                             IconButton(onClick = { backStack.up() }) {
@@ -201,9 +190,6 @@ fun App(
                 }
                 NavDisplay(
                     backStack = backStack,
-                    onBack = {
-                        if (fullName.isVisible) fullName.dismiss() else backStack.removeLastOrNull()
-                    },
                     entryDecorators =
                         listOf(
                             rememberSaveableStateHolderNavEntryDecorator(),
@@ -381,38 +367,20 @@ fun App(
     }
 }
 
-/**
- * The top bar's title, shrunk to fit before it is cut short, with a tap showing it whole; under it,
- * the heading's second line, which gives way first, then how old the snapshot is. `tip` shows the
- * full name, and Back hides it first: NavDisplay's onBack does that while the stack can go back,
- * the handler here otherwise.
- */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun Title(title: String, heading: String?, updated: String?, tip: TooltipState) {
-    val scope = rememberCoroutineScope()
-    BackHandler(enabled = tip.isVisible) { tip.dismiss() }
-    TooltipBox(
-        positionProvider =
-            TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Below),
-        tooltip = { PlainTooltip { Text(listOfNotNull(title, heading).joinToString("\n")) } },
-        state = tip,
-    ) {
-        Column(
-            Modifier.clickable(onClickLabel = "Show the full name") { scope.launch { tip.show() } }
-        ) {
-            Text(
-                title,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                autoSize =
-                    TextAutoSize.StepBased(
-                        minFontSize = MaterialTheme.typography.titleSmall.fontSize,
-                        maxFontSize = MaterialTheme.typography.titleLarge.fontSize,
-                    ),
-            )
-            if (heading != null || updated != null) Subtitle(heading, updated)
-        }
+private fun Title(title: String, heading: String?, updated: String?) {
+    Column {
+        Text(
+            title,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            autoSize =
+                TextAutoSize.StepBased(
+                    minFontSize = MaterialTheme.typography.titleSmall.fontSize,
+                    maxFontSize = MaterialTheme.typography.titleLarge.fontSize,
+                ),
+        )
+        if (heading != null || updated != null) Subtitle(heading, updated)
     }
 }
 

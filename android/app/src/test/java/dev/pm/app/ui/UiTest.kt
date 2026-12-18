@@ -305,27 +305,6 @@ class UiTest {
     }
 
     @Test
-    fun back_hides_the_full_name_before_it_leaves() {
-        val model = model()
-        compose.setContent { PmTheme { App(model, Target("app", "login", null), {}) } }
-        compose.waitUntil(5_000) { model.snapshot.value != null }
-
-        compose.onNodeWithText("login").performClick()
-        compose.onNodeWithText("login\napp").assertIsDisplayed()
-        back()
-        compose.onNodeWithText("login\napp").assertDoesNotExist()
-        compose.onNodeWithText("Message the agent").assertIsDisplayed()
-
-        // On the start screen, with nothing to go back to, the title's own handler hides it.
-        back()
-        compose.onNodeWithText("pm").performClick()
-        assertEquals(2, compose.onAllNodesWithText("pm").fetchSemanticsNodes().size)
-        back()
-        assertEquals(1, compose.onAllNodesWithText("pm").fetchSemanticsNodes().size)
-        compose.onNodeWithText("Needs you").assertIsDisplayed()
-    }
-
-    @Test
     fun with_text_selected_back_clears_the_selection_and_nothing_else() {
         val stack = NavBackStack<NavKey>(Route.Home, Route.Settings)
         lateinit var selection: SelectionState
