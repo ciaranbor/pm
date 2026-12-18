@@ -255,7 +255,8 @@ bash`. What differs:
 - **A provider only your own opencode config defines is out of reach** of
   pm's agents and their subagents, as is a definition whose `model` names
   one: pm limits an agent to the providers pm config defines and its own
-  row's. `pm doctor` reports both; define the provider in pm config.
+  row's. `pm doctor` reports both, and a spawn warns of what is out of
+  its agent's reach; define the provider in pm config.
 - An `apiKey` replaces any `Authorization` header of the same provider.
 
 ## Antigravity

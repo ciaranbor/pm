@@ -804,13 +804,27 @@ fn opencode_spawn_creates_the_session_then_opens_it_on_its_own_server() {
         .assert()
         .success();
 
-    let api: Vec<PathBuf> = std::fs::read_dir(s.home().join("log"))
+    // The session's call, and the reach check's `config.get`.
+    let (api, checks): (Vec<PathBuf>, Vec<PathBuf>) = std::fs::read_dir(s.home().join("log"))
         .unwrap()
         .flatten()
         .map(|e| e.path())
         .filter(|p| p.extension().is_some_and(|x| x == "api"))
-        .collect();
+        .partition(|p| {
+            !std::fs::read_to_string(p)
+                .unwrap()
+                .lines()
+                .any(|l| l == "config.get")
+        });
     assert_eq!(api.len(), 1, "{api:?}");
+    assert_eq!(checks.len(), 1, "{checks:?}");
+    let check = std::fs::read_to_string(&checks[0]).unwrap();
+    assert!(
+        check.contains("OPENCODE_CONFIG=/")
+            && !check.contains("/caller/opencode.json")
+            && check.ends_with("OPENCODE_CONFIG_CONTENT=\n"),
+        "the reach check did not read the spawn's own config: {check}"
+    );
     let call = parse_record(&std::fs::read_to_string(&api[0]).unwrap()).unwrap();
     assert_eq!(
         call.argv[1..4],
