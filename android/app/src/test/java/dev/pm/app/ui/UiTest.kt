@@ -90,7 +90,7 @@ class UiTest {
         val model = model()
         var target by mutableStateOf<Target?>(null)
         compose.setContent { PmTheme { App(model, target, targetShown = { target = null }) } }
-        compose.waitUntil(5_000) { model.snapshot.value != null }
+        compose.waitOnMain(5_000) { model.snapshot.value != null }
         compose.onNodeWithContentDescription("app, 2 features", substring = true).performClick()
         compose.onNodeWithText("Notes").assertIsDisplayed()
 
@@ -121,7 +121,7 @@ class UiTest {
         )
         val model = AppViewModel(Repository(store, OkHttpClient(), scope)) {}
         compose.setContent { PmTheme { App(model, null, targetShown = {}) } }
-        compose.waitUntil(5_000) { model.snapshot.value != null }
+        compose.waitOnMain(5_000) { model.snapshot.value != null }
 
         compose.onNodeWithContentDescription("web, 0 features").assertIsDisplayed()
         compose.onNodeWithText("Closed projects").assertIsDisplayed()
@@ -133,7 +133,7 @@ class UiTest {
     fun a_need_on_the_start_screen_opens_its_workspace_and_back_returns_to_the_start() {
         val model = model()
         compose.setContent { PmTheme { App(model, null, targetShown = {}) } }
-        compose.waitUntil(5_000) { model.snapshot.value != null }
+        compose.waitOnMain(5_000) { model.snapshot.value != null }
 
         compose.onNodeWithContentDescription("main, app, ", substring = true).assertIsDisplayed()
         compose
@@ -154,7 +154,7 @@ class UiTest {
     fun up_from_a_workspace_opened_from_the_start_screen_goes_to_its_project() {
         val model = model()
         compose.setContent { PmTheme { App(model, Target("app", "login", null), {}) } }
-        compose.waitUntil(5_000) { model.snapshot.value != null }
+        compose.waitOnMain(5_000) { model.snapshot.value != null }
 
         compose.onNodeWithContentDescription("Navigate up").performClick()
         compose.onNodeWithText("Notes").assertIsDisplayed()
@@ -166,7 +166,7 @@ class UiTest {
     fun a_lone_agents_workspace_has_no_tabs_and_its_info_opens_the_features_pages() {
         val model = model()
         compose.setContent { PmTheme { App(model, Target("app", "login", null), {}) } }
-        compose.waitUntil(5_000) { model.snapshot.value != null }
+        compose.waitOnMain(5_000) { model.snapshot.value != null }
 
         compose.onNodeWithText("Message the agent").assertIsDisplayed()
         compose.onNodeWithContentDescription("implementer", substring = true).assertDoesNotExist()
@@ -198,7 +198,7 @@ class UiTest {
         val ready = Target("app", "login", null, ready = true)
         val intent = ready.into(Intent())
         compose.setContent { PmTheme { App(model, Target.from(intent), {}) } }
-        compose.waitUntil(5_000) { model.snapshot.value != null }
+        compose.waitOnMain(5_000) { model.snapshot.value != null }
 
         compose.onNodeWithText("app · Feature").assertIsDisplayed()
         compose.onNodeWithContentDescription("Navigate up").performClick()
@@ -209,7 +209,7 @@ class UiTest {
     fun a_feature_without_agents_shows_its_page_in_place_of_a_chat() {
         val model = model()
         compose.setContent { PmTheme { App(model, Target("app", "search", null), {}) } }
-        compose.waitUntil(5_000) { model.snapshot.value != null }
+        compose.waitOnMain(5_000) { model.snapshot.value != null }
 
         compose.onNodeWithText("Adds search").assertIsDisplayed()
         compose.onNodeWithText("Brief").assertIsDisplayed()
@@ -239,7 +239,7 @@ class UiTest {
         )
         val model = AppViewModel(Repository(store, OkHttpClient(), scope)) {}
         compose.setContent { PmTheme { App(model, Target("app", "login", "implementer"), {}) } }
-        compose.waitUntil(5_000) { model.snapshot.value != null }
+        compose.waitOnMain(5_000) { model.snapshot.value != null }
 
         compose.onNodeWithText("Message the agent").assertIsDisplayed()
         compose.onNodeWithText("Ready for review").assertIsDisplayed()
@@ -302,7 +302,7 @@ class UiTest {
         val model = model()
         var target by mutableStateOf<Target?>(Target("app", "login", "implementer"))
         compose.setContent { PmTheme { App(model, target, targetShown = { target = null }) } }
-        compose.waitUntil(5_000) { model.snapshot.value != null }
+        compose.waitOnMain(5_000) { model.snapshot.value != null }
         compose.onNodeWithText("Message the agent").assertIsDisplayed()
 
         compose.onNodeWithContentDescription("Feature info").performClick()
