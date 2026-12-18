@@ -120,38 +120,28 @@ pub fn agents_uninstall(name: Option<&str>) -> Result<Vec<String>> {
 
 // --- Public API: Baseline ---
 
-/// Absolute path of the shared baseline to apply for this project: the
-/// global `~/.agents/pm-baseline.md`. A project spawning on a new binary
-/// before its `pm update` ran may only have the pre-migration project copy
-/// (`main/.agents/`, or the older `main/.claude/`), so those are returned
-/// when the global one is absent — unless `[bundled.disable]` lists the
-/// baseline, when only the global path (gone after `pm update`) is. The
-/// caller checks existence either way.
-pub fn baseline_path(project_root: &Path) -> PathBuf {
+/// Absolute path of the shared baseline to apply for this project, `None`
+/// when none is installed or `[bundled.disable]` lists it: the global
+/// `~/.agents/pm-baseline.md`. A project spawning on a new binary before its
+/// `pm update` ran may only have the pre-migration project copy
+/// (`main/.agents/`, or the older `main/.claude/`), so those apply when the
+/// global one is absent.
+pub fn baseline_path(project_root: &Path) -> Option<PathBuf> {
     baseline_path_in(project_root, GlobalStore::resolve().ok().as_ref())
 }
 
-pub fn baseline_path_in(project_root: &Path, store: Option<&GlobalStore>) -> PathBuf {
-    let global = store.map(GlobalStore::baseline_path);
-    if let Some(g) = &global
-        && g.exists()
-    {
-        return g.clone();
-    }
+pub fn baseline_path_in(project_root: &Path, store: Option<&GlobalStore>) -> Option<PathBuf> {
     if let Some(s) = store
         && Disabled::load_in(&s.config_dir).is_ok_and(|d| d.baseline())
     {
-        return s.baseline_path();
+        return None;
     }
+    let global = store.map(GlobalStore::baseline_path);
     let canonical = project_dir(project_root, BundledKind::Baseline).join(BASELINE_FILE);
-    if canonical.exists() {
-        return canonical;
-    }
-    let legacy = legacy_baseline_path(project_root);
-    if legacy.exists() {
-        return legacy;
-    }
-    global.unwrap_or(canonical)
+    global
+        .into_iter()
+        .chain([canonical, legacy_baseline_path(project_root)])
+        .find(|p| p.exists())
 }
 
 /// Where releases before the canonical store installed the baseline.
@@ -228,9 +218,7 @@ mod tests {
         let legacy = main.join(".claude/pm-baseline.md");
         let global = store.baseline_path();
 
-        // Nothing installed: the global path, for callers to test.
-        assert_eq!(baseline_path_in(project_root, Some(&store)), global);
-        assert!(!global.exists());
+        assert_eq!(baseline_path_in(project_root, Some(&store)), None);
 
         for (path, content) in [
             (&legacy, "legacy"),
@@ -239,26 +227,30 @@ mod tests {
         ] {
             fs::create_dir_all(path.parent().unwrap()).unwrap();
             fs::write(path, content).unwrap();
-            assert_eq!(&baseline_path_in(project_root, Some(&store)), path);
+            assert_eq!(
+                baseline_path_in(project_root, Some(&store)).as_ref(),
+                Some(path)
+            );
         }
         // No resolvable home: the project chain still applies.
-        assert_eq!(baseline_path_in(project_root, None), canonical);
+        assert_eq!(baseline_path_in(project_root, None), Some(canonical));
     }
 
     #[test]
-    fn a_disabled_baseline_never_falls_back_to_a_project_copy() {
+    fn a_disabled_baseline_applies_no_copy_even_one_still_installed() {
         let home = tempfile::tempdir().unwrap();
         let store = GlobalStore::at(home.path());
         let tmp = tempfile::tempdir().unwrap();
         let main = paths::main_worktree(tmp.path());
-        for copy in [".agents/pm-baseline.md", ".claude/pm-baseline.md"] {
-            fs::create_dir_all(main.join(copy).parent().unwrap()).unwrap();
-            fs::write(main.join(copy), "stale").unwrap();
+        for copy in [
+            main.join(".agents/pm-baseline.md"),
+            main.join(".claude/pm-baseline.md"),
+            store.baseline_path(),
+        ] {
+            fs::create_dir_all(copy.parent().unwrap()).unwrap();
+            fs::write(copy, "stale").unwrap();
         }
         write_global_config(&store, "[bundled.disable]\nbaseline = true\n");
-        assert_eq!(
-            baseline_path_in(tmp.path(), Some(&store)),
-            store.baseline_path()
-        );
+        assert_eq!(baseline_path_in(tmp.path(), Some(&store)), None);
     }
 }

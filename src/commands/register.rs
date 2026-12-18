@@ -2,15 +2,14 @@
 //! wrapper directory holding the repo as `main/`: by default `<name>-pm/`
 //! beside the repo, with `main/` a symlink to it; with `--move`, `<name>/`
 //! beside it (the repo's own path unless `--name` differs), with the repo
-//! moved in as `main/`. It then sets up `.pm/` and opens the
+//! moved in as `main/`. It then sets up `.pm/` as `pm init` does and opens the
 //! `<project>/main` session.
 
 use std::path::{Path, PathBuf};
 
 use crate::error::{PmError, Result};
-use crate::hooks;
 use crate::state::paths;
-use crate::state::project::{ProjectConfig, ProjectEntry, ProjectInfo};
+use crate::state::project::ProjectEntry;
 use crate::state::scope;
 use crate::tmux;
 
@@ -119,30 +118,11 @@ pub fn register(
         eprintln!("{line}");
     }
 
-    // Create .pm/ structure
-    let pm_dir = paths::pm_dir(&wrapper_dir);
-    let features_dir = paths::features_dir(&wrapper_dir);
-    std::fs::create_dir_all(&features_dir)?;
-
-    // Write project config
-    let config = ProjectConfig {
-        project: ProjectInfo {
-            name: project_name.clone(),
-            max_features: None,
-            fresh_base: None,
-            branch_prefix: None,
-        },
-        agents: Default::default(),
-        harness: Default::default(),
-        github: Default::default(),
-    };
-    config.save(&pm_dir)?;
-
-    // Bootstrap default hook scripts and the harness's user-level hooks
-    hooks::bootstrap(&wrapper_dir)?;
-    super::hooks_install::install_quietly(&paths::home_dir()?)?;
-    // The bundled definitions, `main`'s included, live in the global tier.
-    super::skills::install_global()?;
+    super::init::scaffold_state(
+        &wrapper_dir,
+        &project_name,
+        &super::skills::GlobalStore::resolve()?,
+    )?;
 
     // Register in global registry
     // Try to read the origin URL from the main worktree
@@ -342,8 +322,13 @@ mod tests {
         assert!(wrapper.join(".pm").exists());
         assert!(wrapper.join(".pm").join("config.toml").exists());
         assert!(wrapper.join(".pm").join("features").exists());
-        assert!(wrapper.join(hooks::POST_CREATE_PATH).is_file());
-        assert!(wrapper.join(hooks::POST_MERGE_PATH).is_file());
+        assert!(wrapper.join(crate::hooks::POST_CREATE_PATH).is_file());
+        assert!(wrapper.join(crate::hooks::POST_MERGE_PATH).is_file());
+        assert_eq!(
+            crate::commands::upgrade::upgrade_project(&wrapper).unwrap(),
+            Vec::<String>::new(),
+            "a registered project, like an initialised one, needs no upgrade"
+        );
     }
 
     #[test]

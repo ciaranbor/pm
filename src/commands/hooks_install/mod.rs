@@ -35,7 +35,7 @@ pub use entries::{
     session_start_hook_command, stop_hook_command, user_prompt_hook_command, waiting_events,
     waiting_hook_command,
 };
-pub use install::{install, install_dry_run, trust_in};
+pub use install::{install, trust_in};
 pub(crate) use install::{install_in, install_quietly};
 pub use settings::{pm_hook_position, pm_hook_positions, user_hooks_root};
 

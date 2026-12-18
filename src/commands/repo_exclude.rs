@@ -24,19 +24,47 @@ use crate::state::paths;
 
 use super::skills::{BASELINE_FILE, CANONICAL_DIR};
 
+/// How many paths a rewrite of the exclude block adds and drops.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct BlockChange {
+    pub added: usize,
+    pub dropped: usize,
+}
+
+impl BlockChange {
+    fn between(listed: &BTreeSet<PathBuf>, files: &BTreeSet<PathBuf>) -> Self {
+        Self {
+            added: files.difference(listed).count(),
+            dropped: listed.difference(files).count(),
+        }
+    }
+}
+
 /// Rewrite the repo's exclude block to list every file pm wrote and the
-/// repo doesn't track. Returns how many it lists that it did not before.
-pub fn sync(project_root: &Path) -> Result<usize> {
+/// repo doesn't track.
+pub fn sync(project_root: &Path) -> Result<BlockChange> {
     let main = paths::main_worktree(project_root);
     if !git::is_git_repo(&main) {
-        return Ok(0);
+        return Ok(BlockChange::default());
     }
     let exclude = git::info_exclude_path(&main)?;
     let _lock = lock(&exclude)?;
     let listed = git::excluded_paths(&exclude)?;
     let files = pm_files(&main, &listed, &[])?;
     git::write_excluded_paths(&exclude, &files)?;
-    Ok(files.difference(&listed).count())
+    Ok(BlockChange::between(&listed, &files))
+}
+
+/// What [`sync`] would change once pm writes `pending` (relative to the
+/// worktree root), without writing anything.
+pub fn preview(project_root: &Path, pending: &[PathBuf]) -> Result<BlockChange> {
+    let main = paths::main_worktree(project_root);
+    if !git::is_git_repo(&main) {
+        return Ok(BlockChange::default());
+    }
+    let listed = git::excluded_paths(&git::info_exclude_path(&main)?)?;
+    let files = pm_files(&main, &listed, pending)?;
+    Ok(BlockChange::between(&listed, &files))
 }
 
 /// Held for a sync's read-compute-write, so one never writes a block
@@ -53,15 +81,14 @@ fn lock(exclude: &Path) -> Result<std::fs::File> {
     Ok(file)
 }
 
-/// Files pm wrote, or is about to write at `pending` (relative to the
-/// worktree root), that the repo's exclude block does not yet list.
-pub fn missing(project_root: &Path, pending: &[PathBuf]) -> Result<Vec<PathBuf>> {
+/// Files pm wrote that the repo's exclude block does not yet list.
+pub fn missing(project_root: &Path) -> Result<Vec<PathBuf>> {
     let main = paths::main_worktree(project_root);
     if !git::is_git_repo(&main) {
         return Ok(Vec::new());
     }
     let listed = git::excluded_paths(&git::info_exclude_path(&main)?)?;
-    Ok(pm_files(&main, &listed, pending)?
+    Ok(pm_files(&main, &listed, &[])?
         .into_iter()
         .filter(|f| !listed.contains(f))
         .collect())
@@ -215,7 +242,7 @@ mod tests {
         let listed = git::excluded_paths(&git::info_exclude_path(&main).unwrap()).unwrap();
         assert!(listed.contains(Path::new(".claude/skills/new/SKILL.md")));
         assert!(!listed.contains(Path::new(".agents/skills/shared/SKILL.md")));
-        assert!(missing(&project, &[]).unwrap().is_empty());
+        assert!(missing(&project).unwrap().is_empty());
     }
 
     #[test]
@@ -279,7 +306,18 @@ mod tests {
 
         fs::remove_dir_all(main.join(".agents/skills/a")).unwrap();
         fs::remove_dir_all(main.join(".claude/skills/a")).unwrap();
-        assert_eq!(sync(&project).unwrap(), 0);
+        assert_eq!(
+            crate::commands::skills::project_assets(&project, true).unwrap(),
+            ["Would drop 2 stale entries from the repo's info/exclude"],
+            "a dry run whose only change is a removal reports it"
+        );
+        assert_eq!(
+            sync(&project).unwrap(),
+            BlockChange {
+                added: 0,
+                dropped: 2
+            }
+        );
         let listed = git::excluded_paths(&git::info_exclude_path(&main).unwrap()).unwrap();
         assert!(listed.is_empty());
     }

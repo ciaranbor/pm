@@ -37,12 +37,6 @@ pub fn install() -> Result<String> {
     Ok(lines.join("\n"))
 }
 
-/// Dry-run variant of [`install`]: one `Would …` line per file that would
-/// change; empty when everything is up to date.
-pub fn install_dry_run() -> Result<Vec<String>> {
-    install_in(&paths::home_dir()?, true)
-}
-
 /// [`install`] against an explicit `home`, asking a harness about trust
 /// only when its file changed or some hook has never been trusted. Returns
 /// one line per file changed (or, with `dry_run`, per file that would

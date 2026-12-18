@@ -195,23 +195,11 @@ fn recreate_worktrees(
                              '{branch}' from '{base}' ('{branch}' is not on origin)"
                         ),
                     });
-                    if let Err(e) = super::seed::seed_feature_assets(root, &wt_path) {
-                        messages.push(format!(
-                            "{name}: warning: could not seed '{feat_name}': {e}"
-                        ));
-                    }
-                    match super::worktree_include::copy_into(root, &wt_path) {
-                        Ok(copied) if !copied.is_empty() => messages.push(format!(
-                            "{name}: copied {} file(s) named in {} into '{feat_name}'",
-                            copied.len(),
-                            super::worktree_include::FILE
-                        )),
-                        Ok(_) => {}
-                        Err(e) => messages.push(format!(
-                            "{name}: warning: could not copy {} files into '{feat_name}': {e}",
-                            super::worktree_include::FILE
-                        )),
-                    }
+                    messages.extend(
+                        super::seed::fill_recreated_worktree(root, &wt_path, feat_name)
+                            .into_iter()
+                            .map(|l| format!("{name}: {l}")),
+                    );
                 }
                 Err(e) => messages.push(format!(
                     "{name}: warning: failed to recreate worktree for '{feat_name}': {e}"
@@ -392,7 +380,7 @@ fn restore_project(
                 }
             }
         } else if pm_dir.exists() {
-            // .pm/ exists but isn't a git repo (e.g. registered via `pm register --move`).
+            // .pm/ exists but isn't a git repo (a project set up by an older pm).
             // Initialise it and pull from the remote.
             match super::state_cmd::init_with_remote(&root, Some(state_remote_url)) {
                 Ok(msg) => {
@@ -733,7 +721,7 @@ mod tests {
         let branch = crate::git::current_branch(&pm_dir).unwrap();
         crate::git::push(&pm_dir, "origin", &branch).unwrap();
 
-        // Remove .pm/.git to simulate a `pm register --move` scenario
+        // Remove .pm/.git to simulate a project an older pm set up
         std::fs::remove_dir_all(pm_dir.join(".git")).unwrap();
         assert!(!pm_dir.join(".git").exists());
         assert!(pm_dir.exists());

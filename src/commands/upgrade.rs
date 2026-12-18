@@ -23,21 +23,32 @@ use super::upgrade_restart;
 /// [`upgrade`]) since they are shared by every project. Returns a line per
 /// change made, empty when the project was already up to date.
 pub fn upgrade_project(project_root: &Path) -> Result<Vec<String>> {
-    let mut lines: Vec<String> = Vec::new();
+    project_changes(project_root, false)
+}
 
-    // Bootstrap information store and state repo (both idempotent)
+/// [`upgrade_project`], or with `dry_run` a `Would …` line per change it
+/// would make, writing nothing.
+fn project_changes(project_root: &Path, dry_run: bool) -> Result<Vec<String>> {
+    let verb = |did: &str, would: &str| if dry_run { would } else { did }.to_string();
+    let mut lines = Vec::new();
+
+    // Information store (.pm/docs/) and state repo (.pm/), both idempotent.
     let created = super::docs::bootstrap_dry_run(project_root);
     let initialises = super::state_cmd::would_init(project_root);
-    super::docs::bootstrap(project_root)?;
-    super::state_cmd::init(project_root)?;
+    if !dry_run {
+        super::docs::bootstrap(project_root)?;
+        super::state_cmd::init(project_root)?;
+    }
+    let created_verb = verb("Created", "Would create");
     lines.extend(
         created
             .iter()
-            .map(|path| format!("Created {}", display_path(project_root, path))),
+            .map(|path| format!("{created_verb} {}", display_path(project_root, path))),
     );
     if initialises {
         lines.push(format!(
-            "Initialised state repo in {}",
+            "{} state repo in {}",
+            verb("Initialised", "Would initialise"),
             display_path(project_root, &paths::pm_dir(project_root))
         ));
     }
@@ -45,80 +56,34 @@ pub fn upgrade_project(project_root: &Path) -> Result<Vec<String>> {
     // One-shot: drop the bundled copies earlier releases installed per
     // project, so they can't shadow the global tier.
     if !skills::is_migrated(project_root) {
-        let removed = skills::migrate_project_to_global(project_root, false)?;
-        if !removed.is_empty() {
-            // Only the `.pm/workflows/` ones are recoverable: the rest sit in
-            // generated, gitignored dirs of the project repo.
-            lines.push(format!(
-                "{} bundled copies removed (any under .pm/workflows/ are in .pm/ git \
-                 history; commit the deletion with `pm state push`)",
-                removed.len()
-            ));
-        }
+        let removed = skills::migrate_project_to_global(project_root, dry_run)?;
+        lines.extend(removal_lines(removed, &verb("Removed", "Would remove")));
     }
 
-    let rekeyed = crate::messages::rekey(&paths::messages_dir(project_root))?;
+    let messages = paths::messages_dir(project_root);
+    let rekeyed = if dry_run {
+        crate::messages::rekey_pending(&messages)?
+    } else {
+        crate::messages::rekey(&messages)?
+    };
     if rekeyed > 0 {
         lines.push(format!(
-            "{rekeyed} inbox messages moved to queues keyed by sender address"
+            "{} {rekeyed} inbox messages to queues keyed by sender address",
+            verb("Moved", "Would move")
         ));
     }
 
-    // Harnesses read from their own dirs, not the canonical store.
-    lines.extend(skills::project_assets(project_root, false)?);
+    // Harnesses read from their own dirs, not the canonical store. A dry run
+    // compares the canonical store as it is on disk now.
+    lines.extend(skills::project_assets(project_root, dry_run)?);
     Ok(lines)
 }
 
-/// Dry-run variant of [`upgrade_project`]: report what would change without
-/// writing anything. Returns one `Would …` line per action that would be
-/// taken, empty when the project is fully up to date, and whether the hooks
-/// agents launch with would change.
-fn upgrade_project_dry_run(project_root: &Path) -> Result<(Vec<String>, bool)> {
-    let mut actions = hooks_install::install_dry_run()?;
-    let hooks_change = !actions.is_empty();
-
-    // Information store (.pm/docs/) bootstrap
-    for path in super::docs::bootstrap_dry_run(project_root) {
-        actions.push(format!(
-            "Would create {}",
-            display_path(project_root, &path)
-        ));
-    }
-
-    // State repo (.pm/) init
-    if super::state_cmd::would_init(project_root) {
-        let pm_dir = paths::pm_dir(project_root);
-        actions.push(format!(
-            "Would initialise state repo in {}",
-            display_path(project_root, &pm_dir)
-        ));
-    }
-
-    // Bundled copies left by earlier releases
-    if !skills::is_migrated(project_root) {
-        actions.extend(removal_lines(skills::migrate_project_to_global(
-            project_root,
-            true,
-        )?));
-    }
-
-    let rekeyed = crate::messages::rekey_pending(&paths::messages_dir(project_root))?;
-    if rekeyed > 0 {
-        actions.push(format!(
-            "Would move {rekeyed} inbox messages to queues keyed by sender address"
-        ));
-    }
-
-    // Projections (compares the canonical store as it is on disk now)
-    actions.extend(skills::project_assets(project_root, true)?);
-
-    Ok((actions, hooks_change))
-}
-
-/// One line with a file count per worktree a migration would remove bundled
-/// copies from, and one per path elsewhere (`.pm/workflows/`). `removed` is
-/// relative to the project root.
-fn removal_lines(removed: Vec<PathBuf>) -> Vec<String> {
+/// One `<verb> …` line with a file count per worktree a migration removes
+/// bundled copies from, and one per path elsewhere (`.pm/workflows/`, the
+/// only ones recoverable: the rest sit in generated, gitignored dirs).
+/// `removed` is relative to the project root.
+fn removal_lines(removed: Vec<PathBuf>, verb: &str) -> Vec<String> {
     let mut per_worktree: Vec<(String, usize)> = Vec::new();
     let mut elsewhere = Vec::new();
     for path in removed {
@@ -128,7 +93,10 @@ fn removal_lines(removed: Vec<PathBuf>) -> Vec<String> {
             .map(|c| c.as_os_str().to_string_lossy().into_owned())
             .unwrap_or_default();
         if top == paths::PM_DIR_NAME {
-            elsewhere.push(format!("Would remove {}", path.display()));
+            elsewhere.push(format!(
+                "{verb} {} (in .pm/ git history; `pm state push` commits the deletion)",
+                path.display()
+            ));
         } else if let Some(entry) = per_worktree.iter_mut().find(|(w, _)| *w == top) {
             entry.1 += 1;
         } else {
@@ -139,7 +107,7 @@ fn removal_lines(removed: Vec<PathBuf>) -> Vec<String> {
         .into_iter()
         .map(|(worktree, n)| {
             format!(
-                "Would remove {n} bundled file{} under {worktree}/",
+                "{verb} {n} bundled file{} under {worktree}/",
                 if n == 1 { "" } else { "s" }
             )
         })
@@ -158,17 +126,15 @@ fn display_path(project_root: &Path, path: &Path) -> String {
 
 /// Install the global tier, then upgrade (or preview upgrading) every
 /// project registered in `projects_dir`: a summary line per project, a
-/// broken one included. Also returns whether the hooks agents launch with
-/// would change in any project (always `false` when not a dry run).
+/// broken one included. Also returns whether a dry run would change what
+/// agents launch with ([`install_global_lines`]).
 fn upgrade_projects(projects_dir: &Path, dry_run: bool) -> Result<(Vec<String>, bool)> {
     let projects = ProjectEntry::list(projects_dir)?;
     let global = GlobalConfig::load_or_default();
-    let mut hooks_change = false;
-
-    let mut lines = install_global_lines(dry_run);
+    let (mut lines, launch_changes) = install_global_lines(dry_run);
     if projects.is_empty() {
         lines.push("No registered projects".to_string());
-        return Ok((lines, hooks_change));
+        return Ok((lines, launch_changes));
     }
 
     for (name, entry) in &projects {
@@ -189,85 +155,60 @@ fn upgrade_projects(projects_dir: &Path, dry_run: bool) -> Result<(Vec<String>, 
             continue;
         }
         let is_home = onboard::is_home(&global, name, &root);
-        let result = if dry_run {
-            preview_one(name, &root, is_home, &mut hooks_change)
-        } else {
-            upgrade_one(name, &root, is_home)
-        };
-        match result {
+        match upgrade_one(name, &root, is_home, dry_run) {
             Ok(project_lines) => lines.extend(project_lines),
             Err(e) => lines.push(format!("{name}: error: {e}")),
         }
     }
-    Ok((lines, hooks_change))
+    Ok((lines, launch_changes))
 }
 
-/// Run [`upgrade_project`] on `root`, writing home's skill if `is_home`;
-/// returns a `name:` line then indented changes, or one `name: up to date`
-/// line.
-fn upgrade_one(name: &str, root: &Path, is_home: bool) -> Result<Vec<String>> {
-    let skill = if is_home {
-        onboard::write_skill(root, false)?
-    } else {
-        None
-    };
-    let mut changes: Vec<String> = skill
-        .map(|s| format!("Wrote home's {s}"))
-        .into_iter()
-        .collect();
-    changes.extend(upgrade_project(root)?);
-    Ok(project_lines(name, changes))
-}
-
-/// `name: up to date` when `changes` is empty, else `name:` then each
-/// change indented.
-fn project_lines(name: &str, changes: Vec<String>) -> Vec<String> {
+/// Upgrade (or with `dry_run` preview upgrading) `root`, home's skill
+/// included if `is_home`; returns a `name:` line then indented changes, or
+/// one `name: up to date` line.
+fn upgrade_one(name: &str, root: &Path, is_home: bool, dry_run: bool) -> Result<Vec<String>> {
+    let mut changes = Vec::new();
+    if is_home {
+        changes.extend(onboard::write_skill(root, dry_run)?);
+    }
+    changes.extend(project_changes(root, dry_run)?);
     if changes.is_empty() {
-        return vec![format!("{name}: up to date")];
+        return Ok(vec![format!("{name}: up to date")]);
     }
     let mut lines = vec![format!("{name}:")];
     lines.extend(changes.into_iter().map(|c| format!("  {c}")));
-    lines
+    Ok(lines)
 }
 
-/// Run [`upgrade_project_dry_run`] on `root`, previewing home's skill if
-/// `is_home`; returns a `name:` line then indented actions, or one
-/// `name: up to date` line.
-fn preview_one(
-    name: &str,
-    root: &Path,
-    is_home: bool,
-    hooks_change: &mut bool,
-) -> Result<Vec<String>> {
-    let (mut actions, hooks) = upgrade_project_dry_run(root)?;
-    *hooks_change |= hooks;
-    if is_home {
-        actions.extend(onboard::write_skill(root, true)?);
-    }
-    Ok(project_lines(name, actions))
-}
-
-/// Install (or preview installing) the shared global asset tier, install
-/// pm's hooks (trusting them where the user consented; a dry run previews
-/// hooks per project), and refresh the `pm serve` LaunchAgent if one is
-/// installed. A failure here — no resolvable home, say — is reported as a
-/// line rather than aborting the per-project work that follows.
-fn install_global_lines(dry_run: bool) -> Vec<String> {
+/// Install (or preview installing) the shared global asset tier and pm's
+/// hooks (trusting them where the user consented), and refresh the `pm
+/// serve` LaunchAgent if one is installed. A failure here — no resolvable
+/// home, say — is reported as a line rather than aborting the per-project
+/// work that follows. Also returns whether a dry run would change what
+/// agents launch with: the global tier's definitions and baseline, or the
+/// hooks.
+fn install_global_lines(dry_run: bool) -> (Vec<String>, bool) {
     let result = if dry_run {
         skills::install_global_dry_run()
     } else {
         skills::install_global()
     };
+    let mut launch_changes = false;
     let mut lines = match result {
-        Ok(lines) => lines,
+        Ok(lines) => {
+            launch_changes |= !lines.is_empty();
+            lines
+        }
         Err(e) => vec![format!("global assets: error: {e}")],
     };
-    if !dry_run {
-        match paths::home_dir().and_then(|home| hooks_install::install_in(&home, false)) {
-            Ok(installed) => lines.extend(installed),
-            Err(e) => lines.push(format!("hooks: error: {e}")),
+    match paths::home_dir().and_then(|home| hooks_install::install_in(&home, dry_run)) {
+        Ok(installed) => {
+            launch_changes |= !installed.is_empty();
+            lines.extend(installed);
         }
+        Err(e) => lines.push(format!("hooks: error: {e}")),
     }
+    let launch_changes = dry_run && launch_changes;
     let refreshed = paths::home_dir().and_then(|home| {
         serve_install::refresh(
             &home,
@@ -284,7 +225,7 @@ fn install_global_lines(dry_run: bool) -> Vec<String> {
         Ok(Refresh::Updated) => lines.push("updated pm serve LaunchAgent".to_string()),
         Err(e) => lines.push(format!("pm serve LaunchAgent: error: {e}")),
     }
-    lines
+    (lines, launch_changes)
 }
 
 /// Upgrade every registered project, then restart the agents left stale
@@ -302,11 +243,7 @@ fn upgrade_in(
     dry_run: bool,
     tmux_server: Option<&str>,
 ) -> Result<Vec<String>> {
-    let (mut lines, hooks_change) = upgrade_projects(projects_dir, dry_run)?;
-    // What agents launch with that the upgrade would change: the global
-    // tier's definitions and baseline, and the hooks.
-    let launch_changes =
-        dry_run && (hooks_change || skills::install_global_dry_run().is_ok_and(|l| !l.is_empty()));
+    let (mut lines, launch_changes) = upgrade_projects(projects_dir, dry_run)?;
     let global = GlobalConfig::load_or_default();
     let (scopes, unread) = upgrade_restart::scopes(projects_dir);
     lines.extend(unread);
@@ -429,7 +366,7 @@ last_active = "2026-01-01T00:00:00Z"
         fs::create_dir_all(msg.parent().unwrap()).unwrap();
         fs::write(&msg, "hello").unwrap();
 
-        let dry = upgrade_project_dry_run(&root).unwrap().0;
+        let dry = project_changes(&root, true).unwrap();
         assert!(
             dry.contains(&"Would remove 3 bundled files under main/".to_string()),
             "{dry:?}"
@@ -439,13 +376,26 @@ last_active = "2026-01-01T00:00:00Z"
             "{dry:?}"
         );
         assert!(
-            dry.contains(&"Would remove .pm/workflows/solo".to_string()),
+            dry.iter()
+                .any(|l| l.starts_with("Would remove .pm/workflows/solo (in .pm/ git history")),
             "{dry:?}"
         );
         assert!(claude.join("agents/reviewer.md").exists(), "dry-run wrote");
 
-        let summary = upgrade_project(&root).unwrap().join("\n");
-        assert!(summary.contains("bundled copies removed"), "{summary}");
+        let applied = upgrade_project(&root).unwrap();
+        let would: Vec<String> = applied
+            .iter()
+            .map(|l| l.replacen("Removed", "Would remove", 1))
+            .filter(|l| l.starts_with("Would remove"))
+            .collect();
+        assert_eq!(
+            would,
+            dry.iter()
+                .filter(|l| l.starts_with("Would remove"))
+                .cloned()
+                .collect::<Vec<_>>(),
+            "the upgrade removes what its dry run named"
+        );
 
         // Every bundled copy is gone from main and the feature …
         assert!(!claude.join("agents/reviewer.md").exists());
@@ -468,7 +418,7 @@ last_active = "2026-01-01T00:00:00Z"
 
         // `solo` now resolves from the global tier, and a second run is a no-op.
         assert!(crate::state::workflow::exists(&root, "solo"));
-        let actions = upgrade_project_dry_run(&root).unwrap().0;
+        let actions = project_changes(&root, true).unwrap();
         assert!(actions.is_empty(), "second dry-run not empty: {actions:?}");
     }
 
@@ -556,7 +506,7 @@ last_active = "2026-01-01T00:00:00Z"
         assert_eq!(snapshot(&feat), before);
         // Main's own projection still ran.
         assert!(main.join(".claude/agents/custom.md").exists());
-        assert!(upgrade_project_dry_run(&root).unwrap().0.is_empty());
+        assert!(project_changes(&root, true).unwrap().is_empty());
     }
 
     #[test]
@@ -581,7 +531,7 @@ last_active = "2026-01-01T00:00:00Z"
         let dir = tempdir().unwrap();
         let root = bare_project(dir.path());
 
-        let actions = upgrade_project_dry_run(&root).unwrap().0;
+        let actions = project_changes(&root, true).unwrap();
         let joined = actions.join("\n");
         assert!(
             joined.contains("Would create"),
@@ -604,17 +554,15 @@ last_active = "2026-01-01T00:00:00Z"
     fn dry_run_returns_empty_when_up_to_date_and_reports_drifted_projections() {
         let dir = tempdir().unwrap();
         let root = bare_project(dir.path());
-        // What `pm update` installs before the per-project pass.
-        hooks_install::install_in(&paths::home_dir().unwrap(), false).unwrap();
         upgrade_project(&root).unwrap();
-        assert!(upgrade_project_dry_run(&root).unwrap().0.is_empty());
+        assert!(project_changes(&root, true).unwrap().is_empty());
 
         let main = paths::main_worktree(&root);
         let custom = main.join(".agents/agents/custom.md");
         fs::create_dir_all(custom.parent().unwrap()).unwrap();
         fs::write(&custom, "custom def").unwrap();
 
-        let actions = upgrade_project_dry_run(&root).unwrap().0;
+        let actions = project_changes(&root, true).unwrap();
         assert!(
             actions.iter().any(|a| a.starts_with("Would project")),
             "expected projection line, got: {actions:?}"
@@ -679,12 +627,19 @@ last_active = "2026-01-01T00:00:00Z"
             project_entry(&root).save(&projects_dir, name).unwrap();
         }
 
-        let lines = upgrade_projects(&projects_dir, false).unwrap().0;
-        let joined = lines.join("\n");
-        assert!(
-            lines.contains(&"one:".to_string()) && lines.contains(&"two:".to_string()),
-            "{joined}"
-        );
+        // The machine's hooks and global tier are reported before any
+        // project, never under one: previewed, then installed. (Tests share
+        // one home, so whether there is anything to report varies.)
+        for dry_run in [true, false] {
+            let lines = upgrade_projects(&projects_dir, dry_run).unwrap().0;
+            let first_project = lines.iter().position(|l| l.starts_with("one")).unwrap();
+            assert!(
+                !lines[first_project..]
+                    .iter()
+                    .any(|l| l.contains("pm hooks") || l.contains("(global)")),
+                "dry_run={dry_run}: {lines:?}"
+            );
+        }
         let again = upgrade_projects(&projects_dir, false).unwrap().0;
         assert!(
             again.contains(&"one: up to date".to_string())

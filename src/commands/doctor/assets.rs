@@ -99,7 +99,7 @@ pub(super) fn asset_issues(
         });
     }
 
-    let unexcluded = crate::commands::repo_exclude::missing(project_root, &[])?;
+    let unexcluded = crate::commands::repo_exclude::missing(project_root)?;
     if let Some(first) = unexcluded.first() {
         issues.push(Issue {
             kind: IssueKind::PmFilesNotExcluded,

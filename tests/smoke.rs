@@ -1721,7 +1721,7 @@ fn a_registered_projects_symlinked_main_resolves_to_the_project() {
             .args(["docs"])
             .assert()
             .success()
-            .stdout(predicate::str::contains("no categories"));
+            .stdout(predicate::str::contains("issues.md"));
     }
     s.pm(s.home())
         .args(["workflow", "show", "--project", "app", "--scope", "main"])
