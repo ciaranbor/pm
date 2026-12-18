@@ -390,7 +390,8 @@ that go through a GitHub PR. Such a feature's `pm feat merge` merges the PR
 on GitHub, then pulls the base and removes the PR's branch from the remote.
 It refuses a draft, closed or conflicting PR, one with failing checks or
 targeting another base, and one whose head isn't the local branch (push
-first). A PR already merged on GitHub, squashed or not, is only cleaned up,
+first). A PR already merged on GitHub into the feature's base, squashed or
+not, is only cleaned up,
 so a merge that stopped partway can just be run again. Cleanup deletes the
 local branch, so `pm feat merge`, `pm feat delete` and `pm delete` refuse
 while it has commits the merged PR lacks, and name them; this holds even for

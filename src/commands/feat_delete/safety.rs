@@ -50,15 +50,16 @@ pub fn check_safety(
     })
 }
 
-/// The head commit of PR `pr` when GitHub has merged it; `None` when there
-/// is no PR, it is not merged, or `gh` can't say.
-pub fn merged_pr_head(repo: &Path, pr: &str) -> Option<String> {
+/// The head commit of PR `pr` when GitHub has merged it into `base`; `None`
+/// when there is no PR, it is not merged, it was merged into another
+/// branch, or `gh` can't say.
+pub fn merged_pr_head(repo: &Path, pr: &str, base: &str) -> Option<String> {
     if pr.is_empty() {
         return None;
     }
     gh::pr_merge_state(repo, pr)
         .ok()
-        .filter(|pr| pr.state == "MERGED")
+        .filter(|pr| pr.state == "MERGED" && pr.base_ref == base)
         .map(|pr| pr.head_oid)
 }
 

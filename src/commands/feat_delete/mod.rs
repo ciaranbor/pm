@@ -64,7 +64,7 @@ pub fn feat_delete(
 
     // A PR merged on GitHub stands in for git's merged and pushed checks
     // (git can't see a squash merge), but only for the commits it has.
-    let merged_head = merged_pr_head(base_repo, &state.pr);
+    let merged_head = merged_pr_head(base_repo, &state.pr, base);
     let pr_merged = merged_head.is_some();
     if !force
         && let Some(head) = &merged_head

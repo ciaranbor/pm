@@ -150,15 +150,16 @@ impl TestServer {
         crate::git::commit(worktree, message).unwrap();
     }
 
-    /// Link `feature` to PR `pr`, which a faked GitHub reports merged at
-    /// the head the returned cell holds: at first, the feature's commit.
+    /// Link `feature` to PR `pr`, which a faked GitHub reports merged as the
+    /// returned cell holds it: at first, at the feature's commit and into
+    /// its base.
     pub(crate) fn link_merged_pr(
         project_path: &Path,
         feature: &str,
         pr: &'static str,
     ) -> (
         crate::gh::fake::Fake,
-        std::rc::Rc<std::cell::RefCell<String>>,
+        std::rc::Rc<std::cell::RefCell<MergedPr>>,
     ) {
         let features = crate::state::paths::features_dir(project_path);
         let mut state = crate::state::feature::FeatureState::load(&features, feature).unwrap();
@@ -167,18 +168,24 @@ impl TestServer {
         let head = crate::git::branch_commit(&project_path.join(feature), feature)
             .unwrap()
             .unwrap();
-        let head = std::rc::Rc::new(std::cell::RefCell::new(head));
+        let merged = std::rc::Rc::new(std::cell::RefCell::new(MergedPr {
+            head,
+            base: state.base_branch("main").to_string(),
+        }));
         let gh = crate::gh::fake::install({
-            let head = head.clone();
+            let merged = merged.clone();
             move |args| match args {
-                ["pr", "view", n, ..] if *n == pr => Ok(serde_json::json!(
-                    {"state": "MERGED", "headRefOid": *head.borrow()}
-                )
-                .to_string()),
+                ["pr", "view", n, ..] if *n == pr => {
+                    let merged = merged.borrow();
+                    Ok(serde_json::json!(
+                        {"state": "MERGED", "headRefOid": merged.head, "baseRefName": merged.base}
+                    )
+                    .to_string())
+                }
                 other => panic!("unexpected gh call: {other:?}"),
             }
         });
-        (gh, head)
+        (gh, merged)
     }
 
     /// Leave a rebase paused in `worktree` with a clean tree: every replayed
@@ -201,4 +208,10 @@ pub fn bare_project(dir: &Path) -> PathBuf {
     std::fs::create_dir_all(crate::state::paths::features_dir(dir)).unwrap();
     std::fs::create_dir_all(crate::state::paths::main_worktree(dir)).unwrap();
     dir.to_path_buf()
+}
+
+/// A PR the fake GitHub of [`TestServer::link_merged_pr`] reports merged.
+pub(crate) struct MergedPr {
+    pub head: String,
+    pub base: String,
 }
