@@ -13,15 +13,19 @@ use crate::tmux;
 ///
 /// Adds each agent respawned to `launched`; returns the spawn errors. A
 /// session that had agents respawned lands on its first agent window.
+/// `first_window`, the shell of a session open just created, takes the
+/// first agent ([`agent_spawn::agent_spawn_all`]).
 pub(super) fn respawn_agents_for_scope(
     project_root: &Path,
     scope: &str,
     session_name: &str,
+    first_window: Option<&str>,
     agents_dir: &Path,
     tmux_server: Option<&str>,
     launched: &mut Vec<Launch>,
 ) -> Result<Vec<String>> {
-    let spawn_result = agent_spawn::agent_spawn_all(project_root, scope, tmux_server)?;
+    let spawn_result =
+        agent_spawn::agent_spawn_all(project_root, scope, first_window, tmux_server)?;
     let spawned = spawn_result.spawned_count;
     launched.extend(spawn_result.launched().map(|agent| Launch {
         project_root: project_root.to_path_buf(),

@@ -249,19 +249,18 @@ pub fn feat_new(params: &FeatNewParams<'_>) -> Result<String> {
         }
 
         // Step 4: Create tmux session
-        tmux::create_session(params.tmux_server, &session_name, &worktree_path)?;
+        let first_window = tmux::create_session(params.tmux_server, &session_name, &worktree_path)?;
 
         // Step 4.5: Spawn the workflow's full agent team (if any), with or
-        // without --context. The first agent reuses window :0 so we don't
+        // without --context. The first agent reuses the first window so we don't
         // leave an empty default shell behind; subsequent agents go into
         // fresh windows.
         if !team.is_empty() {
-            let reuse_target = format!("{session_name}:0");
             feat_common::spawn_team(
                 params.project_root,
                 &feature_name,
                 team,
-                Some(&reuse_target),
+                Some(&first_window),
                 params.tmux_server,
             )?;
         }

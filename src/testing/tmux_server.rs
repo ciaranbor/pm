@@ -322,6 +322,29 @@ impl TestServer {
         tmux_stdout(self.name(), args)
     }
 
+    /// `session`'s window names, in index order.
+    pub fn window_names(&self, session: &str) -> Vec<String> {
+        self.tmux_stdout(&["list-windows", "-t", session, "-F", "#{window_name}"])
+            .lines()
+            .map(String::from)
+            .collect()
+    }
+
+    /// Poll until `session` has no window named `name`. Panics with its
+    /// windows on timeout.
+    pub fn wait_for_window_gone(&self, session: &str, name: &str) {
+        for _ in 0..500 {
+            if !self.window_names(session).iter().any(|w| w == name) {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        panic!(
+            "wait_for_window_gone: '{name}' still in {session}: {:?}",
+            self.window_names(session)
+        );
+    }
+
     /// Poll a window's agent pane's scrollback until `needle` appears (the shell echoes
     /// typed commands, so this observes what a spawn actually launched).
     /// Panics with the captured text on timeout.

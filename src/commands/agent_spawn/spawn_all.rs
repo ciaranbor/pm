@@ -7,7 +7,7 @@ use crate::error::Result;
 use crate::state::agent::{AgentRegistry, AgentType};
 use crate::state::paths;
 
-use super::agent_spawn;
+use super::{agent_spawn, agent_spawn_in};
 
 /// Result of `agent_spawn_all`, providing structured counts alongside messages.
 pub struct SpawnAllResult {
@@ -65,9 +65,13 @@ impl SpawnAllResult {
 /// Respawn all registered agents for a feature (excludes user-type entries).
 /// Best-effort: tries every agent and collects errors rather than failing
 /// on the first bad entry.
+///
+/// `first_window`, a fresh session's shell window, takes the first agent
+/// that spawns instead of a new window of its own.
 pub fn agent_spawn_all(
     project_root: &Path,
     feature: &str,
+    first_window: Option<&str>,
     tmux_server: Option<&str>,
 ) -> Result<SpawnAllResult> {
     let agents_dir = paths::agents_dir(project_root);
@@ -95,10 +99,18 @@ pub fn agent_spawn_all(
     let mut launched = Vec::new();
     // `agent_spawn` reads the stored `agent_definition` from the registry
     // when called with `None`, so respawns automatically preserve aliases.
+    let mut first_window = first_window;
     for name in &agent_names {
-        match agent_spawn(project_root, feature, name, None, None, tmux_server) {
+        let spawned = match first_window {
+            Some(pane) => {
+                agent_spawn_in(project_root, feature, name, None, pane, false, tmux_server)
+            }
+            None => agent_spawn(project_root, feature, name, None, None, tmux_server),
+        };
+        match spawned {
             Ok((outcome, msg, _)) => {
                 if outcome.is_new_window() {
+                    first_window = None;
                     spawned_count += 1;
                     launched.push((successes.len(), name.clone()));
                 }
@@ -122,7 +134,7 @@ mod tests {
     use crate::commands::agent_spawn::test_support::*;
     use crate::commands::agent_spawn::*;
     use crate::commands::launch_check::Launch;
-    use crate::state::agent::AgentRegistry;
+    use crate::state::agent::{AgentEntry, AgentRegistry};
     use crate::testing::{TestServer, agent_entry};
     use tempfile::tempdir;
 
@@ -142,7 +154,7 @@ mod tests {
         tmux::create_session(server.name(), &session_name, &worktree).unwrap();
 
         // Respawn all
-        let result = agent_spawn_all(dir.path(), &feature, server.name()).unwrap();
+        let result = agent_spawn_all(dir.path(), &feature, None, server.name()).unwrap();
         assert_eq!(result.spawned_count, 2);
         assert_eq!(result.successes.len(), 2);
         assert!(result.errors.is_empty());
@@ -157,7 +169,7 @@ mod tests {
         agent_spawn(dir.path(), &feature, "tester", None, None, server.name()).unwrap();
         tmux::kill_window(server.name(), &format!("{session_name}:tester")).unwrap();
 
-        let mut result = agent_spawn_all(dir.path(), &feature, server.name()).unwrap();
+        let mut result = agent_spawn_all(dir.path(), &feature, None, server.name()).unwrap();
         assert_eq!(result.spawned_count, 1);
         result.record_failures(vec![FailedLaunch {
             launch: Launch {
@@ -202,7 +214,7 @@ mod tests {
         tmux::create_session(server.name(), &session_name, &worktree).unwrap();
 
         // Respawn all — should only spawn reviewer
-        let result = agent_spawn_all(dir.path(), &feature, server.name()).unwrap();
+        let result = agent_spawn_all(dir.path(), &feature, None, server.name()).unwrap();
         assert_eq!(result.spawned_count, 1);
         assert_eq!(result.successes.len(), 1);
         assert!(result.successes[0].contains("reviewer"));
@@ -234,7 +246,7 @@ mod tests {
         agent_spawn(dir.path(), &feature, "tester", None, None, server.name()).unwrap();
 
         // Call spawn_all without killing windows: every agent is already active.
-        let result = agent_spawn_all(dir.path(), &feature, server.name()).unwrap();
+        let result = agent_spawn_all(dir.path(), &feature, None, server.name()).unwrap();
 
         assert_eq!(
             result.spawned_count, 0,
@@ -258,7 +270,7 @@ mod tests {
         let dir = tempdir().unwrap();
         let (_session_name, feature) = setup_project(dir.path(), &server);
 
-        let result = agent_spawn_all(dir.path(), &feature, server.name()).unwrap();
+        let result = agent_spawn_all(dir.path(), &feature, None, server.name()).unwrap();
         assert_eq!(result.spawned_count, 0);
         assert_eq!(result.successes, vec!["No agents to respawn"]);
         assert!(result.errors.is_empty());
@@ -287,7 +299,7 @@ mod tests {
         let session_name = tmux::session_name(&config.project.name, &feature);
         tmux::kill_session(server.name(), &session_name).unwrap();
 
-        let result = agent_spawn_all(dir.path(), &feature, server.name()).unwrap();
+        let result = agent_spawn_all(dir.path(), &feature, None, server.name()).unwrap();
 
         // Both should fail, but we get errors for both — not just the first
         assert_eq!(result.spawned_count, 0);
@@ -295,6 +307,38 @@ mod tests {
         assert_eq!(result.errors.len(), 2);
         assert!(result.errors[0].contains("Failed to spawn"));
         assert!(result.errors[1].contains("Failed to spawn"));
+    }
+
+    #[test]
+    fn spawn_all_hands_the_first_window_to_the_next_agent_when_the_first_fails() {
+        let server = TestServer::new();
+        let dir = tempdir().unwrap();
+        let (session_name, feature) = setup_project(dir.path(), &server);
+        let agents_dir = paths::agents_dir(dir.path());
+        let mut registry = AgentRegistry::default();
+        // Registry order is by name, so the broken one comes first.
+        registry.register(
+            "a-broken",
+            AgentEntry {
+                agent_definition: Some("no-such-definition".into()),
+                ..agent_entry("a-broken")
+            },
+        );
+        registry.register("reviewer", agent_entry("reviewer"));
+        registry.save(&agents_dir, &feature).unwrap();
+        tmux::kill_session(server.name(), &session_name).unwrap();
+        let first =
+            tmux::create_session(server.name(), &session_name, &dir.path().join("login")).unwrap();
+
+        let result = agent_spawn_all(dir.path(), &feature, Some(&first), server.name()).unwrap();
+
+        assert_eq!(result.errors.len(), 1, "{:?}", result.errors);
+        assert!(
+            result.errors[0].contains("a-broken"),
+            "{}",
+            result.errors[0]
+        );
+        assert_eq!(server.window_names(&session_name), ["reviewer"]);
     }
 
     #[test]
@@ -321,7 +365,7 @@ mod tests {
         let worktree = dir.path().join("login");
         tmux::create_session(server.name(), &session_name, &worktree).unwrap();
 
-        let result = agent_spawn_all(dir.path(), &feature, server.name()).unwrap();
+        let result = agent_spawn_all(dir.path(), &feature, None, server.name()).unwrap();
         assert_eq!(result.spawned_count, 1);
 
         // Window restored under the display name

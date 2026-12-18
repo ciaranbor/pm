@@ -150,9 +150,8 @@ fn feat_new_with_context_creates_claude_window() {
     })
     .unwrap();
 
-    // implement-and-review spawns the full team (implementer + reviewer).
-    // 3 windows: reused window :0 (implementer) + reviewer + hook window.
-    let output =
-        tmux::list_windows(server.name(), &tmux::session_name(&project_name, "login")).unwrap();
-    assert_eq!(output, 3);
+    // implement-and-review spawns the full team; the first takes the shell.
+    let session = tmux::session_name(&project_name, "login");
+    server.wait_for_window_gone(&session, "hook");
+    assert_eq!(server.window_names(&session), ["implementer", "reviewer"]);
 }

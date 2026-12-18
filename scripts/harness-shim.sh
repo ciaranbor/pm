@@ -101,4 +101,6 @@ while [ -e "$HOME/shim-turns" ]; do
   pm msg read >/dev/null 2>&1
   pm harness hooks stop </dev/null >/dev/null 2>&1
 done
-exec sleep 600
+# Not exec: a real harness stays alive under its own name, which is what the
+# launch check waits to see.
+sleep 600

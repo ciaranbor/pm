@@ -1,12 +1,17 @@
 //! Lifecycle hooks: the user's `.pm/hooks/*.sh` scripts, run in a `hook`
 //! window of the session they concern.
 //!
+//! Each run types the hook into a new window's interactive shell, so the
+//! hook gets the user's rc environment (PATH from nvm and the like) and
+//! never types into another run's still-busy shell. The line ends in
+//! `&& exit`: the window closes when the hook succeeds and stays at the
+//! prompt, showing its output, when it fails.
+//!
 //! A hook's context reaches it as `PM_*` variables on the command line
 //! (`env PM_…=… <script>`), so the contract is per invocation and scoped to
 //! the hook process. Session-scoped `tmux set-environment` would collide
-//! when two projects fire hooks at once and only reaches newly created
-//! panes, which the found-or-created hook window is not reliably; the
-//! user's shell profile is not pm's to write.
+//! when two projects fire hooks at once; the user's shell profile is not
+//! pm's to write.
 
 use std::path::{Path, PathBuf};
 
@@ -195,14 +200,21 @@ fn write_default_hook(project_root: &Path, rel_path: &str, content: &str) -> Res
     Ok(())
 }
 
-/// Run a hook in a named "hook" window within the context's session (non-fatal).
+/// Run a hook in a new detached "hook" window of the context's session
+/// (non-fatal).
 pub fn run_hook(tmux_server: Option<&str>, ctx: &HookContext, hook_path: &Path) {
     if !hook_path.is_file() {
         return;
     }
-    let cmd = hook_command(ctx, hook_path);
-    match tmux::find_or_create_window(tmux_server, &ctx.session, HOOK_WINDOW_NAME, &ctx.worktree)
-        .and_then(|target| tmux::send_line(tmux_server, &target, &cmd))
+    let cmd = format!("{} && exit", hook_command(ctx, hook_path));
+    match tmux::new_window(
+        tmux_server,
+        &ctx.session,
+        &ctx.worktree,
+        Some(HOOK_WINDOW_NAME),
+        true,
+    )
+    .and_then(|target| tmux::send_line(tmux_server, &target, &cmd))
     {
         Ok(()) => {}
         Err(e) => eprintln!("warning: hook failed: {e}"),

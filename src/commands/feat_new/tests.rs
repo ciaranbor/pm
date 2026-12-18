@@ -169,7 +169,7 @@ fn feat_new_worktree_failure_cleans_up_branch_and_state() {
 }
 
 #[test]
-fn feat_new_without_context_has_shell_and_hook_windows() {
+fn feat_new_without_a_team_keeps_its_shell_and_closes_the_hook_window() {
     let dir = tempdir().unwrap();
     let server = TestServer::new();
     let (project_path, projects_dir, project_name) = server.setup_project(dir.path());
@@ -182,13 +182,10 @@ fn feat_new_without_context_has_shell_and_hook_windows() {
     ))
     .unwrap();
 
-    // 2 windows: default shell + hook window
+    // No team takes the shell, and the default post-create hook succeeds.
     let session = tmux::session_name(&project_name, "login");
-    let windows = tmux::list_windows(server.name(), &session).unwrap();
-    assert_eq!(windows, 2);
-    // Hook window should be named "hook"
-    let target = tmux::find_window(server.name(), &session, "hook").unwrap();
-    assert!(target.is_some());
+    server.wait_for_window_gone(&session, "hook");
+    assert_eq!(tmux::list_windows(server.name(), &session).unwrap(), 1);
 
     // No context → no TASK.md (ever) and no queued messages.
     let task_md = project_path.join("login").join("TASK.md");

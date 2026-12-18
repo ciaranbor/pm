@@ -205,18 +205,17 @@ pub fn feat_adopt(params: &FeatAdoptParams<'_>) -> Result<String> {
         }
 
         // Step 3: Create tmux session
-        tmux::create_session(params.tmux_server, &session_name, &worktree_path)?;
+        let first_window = tmux::create_session(params.tmux_server, &session_name, &worktree_path)?;
 
         // Step 3.5: Spawn the workflow's full agent team (if any), with or
-        // without --context. The first agent reuses window :0 to avoid
+        // without --context. The first agent reuses the first window to avoid
         // leaving an empty shell.
         if !team.is_empty() {
-            let reuse_target = format!("{session_name}:0");
             feat_common::spawn_team(
                 params.project_root,
                 &feature_name,
                 team,
-                Some(&reuse_target),
+                Some(&first_window),
                 params.tmux_server,
             )?;
         }
@@ -550,15 +549,14 @@ mod tests {
         })
         .unwrap();
 
-        // implement-and-review spawns the full team (implementer + reviewer).
-        // 3 windows: reused window :0 (implementer) + reviewer + hook window.
-        let output =
-            tmux::list_windows(server.name(), &tmux::session_name(&project_name, "login")).unwrap();
-        assert_eq!(output, 3);
+        // implement-and-review spawns the full team; the first takes the shell.
+        let session = tmux::session_name(&project_name, "login");
+        server.wait_for_window_gone(&session, "hook");
+        assert_eq!(server.window_names(&session), ["implementer", "reviewer"]);
     }
 
     #[test]
-    fn feat_adopt_without_context_has_shell_and_hook_windows() {
+    fn feat_adopt_without_a_team_keeps_its_shell_and_closes_the_hook_window() {
         let dir = tempdir().unwrap();
         let server = TestServer::new();
         let (project_path, projects_dir, project_name) = server.setup_project(dir.path());
@@ -572,12 +570,9 @@ mod tests {
         ))
         .unwrap();
 
-        // 2 windows: default shell + hook
         let session = tmux::session_name(&project_name, "login");
-        let output = tmux::list_windows(server.name(), &session).unwrap();
-        assert_eq!(output, 2);
-        let target = tmux::find_window(server.name(), &session, "hook").unwrap();
-        assert!(target.is_some());
+        server.wait_for_window_gone(&session, "hook");
+        assert_eq!(tmux::list_windows(server.name(), &session).unwrap(), 1);
     }
 
     #[test]

@@ -131,12 +131,11 @@ fn setup_review(
         )?;
 
         // Step 3: Create tmux session
-        tmux::create_session(tmux_server, &session_name, &worktree_path)?;
+        let first_window = tmux::create_session(tmux_server, &session_name, &worktree_path)?;
 
         // Step 3.5: Spawn the reviewer agent with no prompt; the Stop hook
         // blocks until the PR-review context queued above is available.
-        // Reuse window :0 so the reviewer takes over the default shell.
-        let reuse_target = format!("{session_name}:0");
+        // Reuse the first window so the reviewer takes over the default shell.
         let spawned = agent_spawn::spawn_session(&agent_spawn::SpawnParams {
             project_root,
             feature: feature_name,
@@ -147,7 +146,7 @@ fn setup_review(
             prompt: None,
             resume_session: None,
             fork_session: false,
-            reuse_window: Some(&reuse_target),
+            reuse_window: Some(&first_window),
             idle: false,
             tmux_server,
         })?;
@@ -294,7 +293,7 @@ mod tests {
     }
 
     #[test]
-    fn review_creates_claude_and_hook_windows() {
+    fn review_puts_the_reviewer_in_the_sessions_only_window() {
         let dir = tempdir().unwrap();
         let server = TestServer::new();
         let (project_path, _, project_name) = server.setup_project(dir.path());
@@ -303,13 +302,9 @@ mod tests {
 
         setup_review(&project_path, &details, "review-42", server.name()).unwrap();
 
-        // 2 windows: reused window :0 (now reviewer) + hook
-        let windows = tmux::list_windows(
-            server.name(),
-            &tmux::session_name(&project_name, "review-42"),
-        )
-        .unwrap();
-        assert_eq!(windows, 2);
+        let session = tmux::session_name(&project_name, "review-42");
+        server.wait_for_window_gone(&session, "hook");
+        assert_eq!(server.window_names(&session), ["reviewer"]);
     }
 
     #[test]

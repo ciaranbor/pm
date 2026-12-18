@@ -161,3 +161,26 @@ fn open_idempotent_reports_zero_agents_respawned() {
         "no agents should be respawned on idempotent re-run"
     );
 }
+
+#[test]
+fn open_leaves_a_recreated_session_only_its_agent_windows() {
+    let dir = tempdir().unwrap();
+    let server = TestServer::new();
+    let (project_path, projects_dir, name) = server.setup_project_with_feature(dir.path(), "login");
+    let mut registry = AgentRegistry::default();
+    registry.register("implementer", agent_entry("implementer"));
+    registry.register("reviewer", agent_entry("reviewer"));
+    registry
+        .save(&paths::agents_dir(&project_path), "login")
+        .unwrap();
+    let session = tmux::session_name(&name, "login");
+    tmux::kill_session(server.name(), &session).unwrap();
+
+    let result = open(&project_path, &projects_dir, server.name()).unwrap();
+
+    assert_eq!(result.agents_respawned, 2);
+    server.wait_for_window_gone(&session, "hook");
+    let mut windows = server.window_names(&session);
+    windows.sort();
+    assert_eq!(windows, ["implementer", "reviewer"]);
+}

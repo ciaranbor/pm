@@ -161,6 +161,7 @@ fn open_project(
             continue;
         };
         let session_name = tmux::session_name(project_name, &scope);
+        let mut first_window = None;
         if !tmux::has_session(tmux_server, &session_name)? {
             if !worktree.exists() {
                 if scope == scope::MAIN {
@@ -175,15 +176,7 @@ fn open_project(
                 ));
                 continue;
             }
-            tmux::create_session(tmux_server, &session_name, &worktree)?;
-            hooks::run_hook(
-                tmux_server,
-                &hooks::HookContext {
-                    worktree,
-                    ..hooks::HookContext::scope(project_root, project_name, &scope)
-                },
-                &restore_hook,
-            );
+            first_window = Some(tmux::create_session(tmux_server, &session_name, &worktree)?);
             sessions_restored += 1;
         }
         // agent_spawn skips agents whose windows still exist, so a session
@@ -192,10 +185,23 @@ fn open_project(
             project_root,
             &scope,
             &session_name,
+            first_window.as_deref(),
             &agents_dir,
             tmux_server,
             &mut launched,
         )?);
+        // After the agents, so a hook that splits the active window never
+        // splits the shell the first agent is typed into.
+        if first_window.is_some() {
+            hooks::run_hook(
+                tmux_server,
+                &hooks::HookContext {
+                    worktree,
+                    ..hooks::HookContext::scope(project_root, project_name, &scope)
+                },
+                &restore_hook,
+            );
+        }
     }
 
     Ok(OpenResult {

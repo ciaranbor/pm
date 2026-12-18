@@ -797,7 +797,9 @@ project-specific steps: `post-create.sh` (after `pm feat new`/`adopt`/
 (when `pm open` recreates a session). They run asynchronously in a `hook`
 tmux window of the session they concern — the new feature's for
 `post-create`, the base's for `post-merge`, each recreated session's for
-`restore` — with that session's worktree as the working directory. Use them
+`restore` — with that session's worktree as the working directory. The
+window closes when the hook succeeds and stays open with its output when
+it fails. Use them
 to install deps or run migrations (gitignored secrets are simpler copied
 by [`.worktreeinclude`](#features-and-worktrees)); remove a script to
 disable it. pm only writes a hook script that is missing, so your edits

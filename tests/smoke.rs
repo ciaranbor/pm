@@ -672,7 +672,10 @@ fn close_all_from_inside_a_project_that_is_not_last() {
 }
 
 /// Catches: `pm open` rebuilding sessions and respawning registered agents
-/// from the registry alone, outside any tmux client.
+/// from the registry alone, outside any tmux client; its launch check
+/// seeing the shim stay up (a shim that `exec`s away runs it to its
+/// deadline); and a recreated session holding only its agent windows once
+/// the restore hook has run.
 #[test]
 #[ignore]
 fn open_restores_sessions_and_respawns_agents_from_the_registry() {
@@ -683,19 +686,37 @@ fn open_restores_sessions_and_respawns_agents_from_the_registry() {
 
     s.pm(&main).arg("close").assert().success();
     assert!(!s.sessions().iter().any(|n| n.starts_with("proj/")));
+    // A queued message ends the shim's Stop-hook wait, so it reaches its
+    // trailing sleep, where the launch check looks for the harness's name.
+    s.pm(&main)
+        .args(["msg", "send", "--scope", "login", "reviewer", "hi"])
+        .assert()
+        .success();
 
+    let started = Instant::now();
     s.pm(&main)
         .arg("open")
         .assert()
         .success()
         .stdout(predicate::str::contains("Respawned 1 agents"))
         .stderr(predicate::str::is_empty());
+    let took = started.elapsed();
+    assert!(took < Duration::from_secs(10), "pm open took {took:?}");
 
     let sessions = s.sessions();
     assert!(sessions.iter().any(|n| n == "proj/main"), "{sessions:?}");
     assert!(sessions.iter().any(|n| n == "proj/login"), "{sessions:?}");
     let records = s.argv_records("reviewer", 2);
     assert_eq!(records.len(), 2);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while s.find_window("proj/login", "hook").is_some() {
+        assert!(
+            Instant::now() < deadline,
+            "the restore hook's window stayed"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(s.window_names("proj/login"), ["reviewer"]);
 }
 
 /// Catches: the codex host's TUI command line, reached through the real
