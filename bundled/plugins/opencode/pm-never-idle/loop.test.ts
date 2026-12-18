@@ -148,6 +148,15 @@ test("a read consumed a message only if it printed one and advanced the queue", 
     consumedMessage("shell", "pm msg read", "--- from main@login [002] 2026-01-01 00:00:00 UTC ---\nhi"),
     true,
   )
+  // From another project's agent: `name@scope@project`.
+  assert.equal(
+    consumedMessage(
+      "shell",
+      "pm msg read",
+      "--- from lead@main@beta [003] 2026-12-18 09:00:00 UTC ---\nhi\n\nReply: pm msg reply <<'EOF' ... EOF\n",
+    ),
+    true,
+  )
   // A message may itself say what an empty inbox says.
   assert.equal(consumedMessage("shell", "pm msg read", message + "reply with: No new messages\n"), true)
 

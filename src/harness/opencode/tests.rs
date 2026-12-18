@@ -4,7 +4,7 @@ use super::api::detached;
 use super::test_support::fake_opencode;
 use super::*;
 use crate::state::paths;
-use crate::testing::{fake_opencode_argv, fake_opencode_calls};
+use crate::testing::fake_opencode_calls;
 
 fn cfg() -> OpenCodeConfig {
     OpenCodeConfig::default()
@@ -57,6 +57,14 @@ fn env_of<'a>(pre: &'a PreLaunch, key: &str) -> Option<&'a str> {
 fn written_config(pre: &PreLaunch) -> Value {
     let path = env_of(pre, CONFIG_ENV).expect("every spawn names a config file");
     serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+}
+
+/// The opencode calls in `dir` but a spawn's reach check (`config.get`).
+fn session_calls(dir: &Path) -> Vec<Vec<String>> {
+    fake_opencode_calls(dir)
+        .into_iter()
+        .filter(|call| !call.iter().any(|arg| arg == "config.get"))
+        .collect()
 }
 
 /// The JSON body of an `api … --data <body>` call.
@@ -197,7 +205,7 @@ fn pre_launch_creates_a_session_for_the_definition_in_the_worktree() {
         )
     );
 
-    let calls = fake_opencode_calls(dir.path());
+    let calls = session_calls(dir.path());
     assert_eq!(calls.len(), 1, "{calls:?}");
     assert_eq!(
         &calls[0][..4],
@@ -261,7 +269,7 @@ fn pre_launch_vanilla_session_names_no_agent() {
     let dir = tempfile::tempdir().unwrap();
     let cfg = fake_opencode(dir.path(), r#"{"data":{"id":"ses_new"}}"#, 0);
     pre_launch(&ctx(dir.path(), "plain"), &with_model(), &cfg).unwrap();
-    let body = body_of(&fake_opencode_argv(dir.path()));
+    let body = body_of(session_calls(dir.path()).last().unwrap());
     assert!(body.get("agent").is_none(), "{body}");
 }
 
@@ -406,7 +414,7 @@ fn a_model_row_is_pinned_on_the_session_and_limits_the_agent_to_its_provider() {
     .unwrap();
 
     assert_eq!(
-        body_of(&fake_opencode_argv(dir.path()))["model"],
+        body_of(session_calls(dir.path()).last().unwrap())["model"],
         json!({
             "providerID": "local",
             "id": "mlx-community/Qwen3.8-27B-4bit",
@@ -464,7 +472,7 @@ fn pre_launch_resume_pins_the_row_as_it_is_now() {
     )
     .unwrap();
     assert_eq!(pre.session_id.as_deref(), Some("ses_stored"));
-    let calls = fake_opencode_calls(dir.path());
+    let calls = session_calls(dir.path());
     assert_eq!(calls.len(), 1, "{calls:?}");
     assert_eq!(
         &calls[0][..5],
@@ -514,7 +522,7 @@ fn resuming_a_session_opencode_no_longer_has_starts_a_fresh_one_and_says_so() {
         pre.notes,
         ["opencode no longer has session ses_gone; previous session not resumed"]
     );
-    let calls = fake_opencode_calls(dir.path());
+    let calls = session_calls(dir.path());
     assert_eq!(calls[1][2], "session.create");
     assert_eq!(body_of(&calls[1])["agent"], "reviewer");
 }
@@ -696,7 +704,7 @@ fn pre_launch_fork_asks_opencode_for_a_new_session_and_pins_the_row_on_it() {
     )
     .unwrap();
     assert_eq!(pre.session_id.as_deref(), Some("ses_fork"));
-    let calls = fake_opencode_calls(dir.path());
+    let calls = session_calls(dir.path());
     assert_eq!(
         calls[0],
         [
@@ -762,4 +770,50 @@ fn pre_launch_errors_when_the_binary_is_missing_or_answers_without_an_id() {
             .to_string();
         assert!(err.contains("returned no session id"), "{answer}: {err}");
     }
+}
+
+#[test]
+fn pre_launch_warns_of_providers_and_subagents_out_of_the_agents_reach() {
+    let dir = tempfile::tempdir().unwrap();
+    let user = dir.path().join("user");
+    std::fs::create_dir_all(user.join("agents")).unwrap();
+    for (name, model) in [("helper", "userlocal/qwen"), ("sibling", "local/other")] {
+        std::fs::write(
+            user.join(format!("agents/{name}.md")),
+            format!("---\nmodel: {model}\nmode: subagent\n---\nbody\n"),
+        )
+        .unwrap();
+    }
+    // opencode 2.0.23's answer to `config.get`, after the session's.
+    let sources = format!(
+        r#"[{{"type":"document","path":"/home/u/.config/opencode/opencode.json",
+             "info":{{"providers":{{"userlocal":{{}},"local":{{}}}}}}}},
+            {{"type":"directory","path":"{}"}}]"#,
+        user.display()
+    );
+    let cfg = OpenCodeConfig {
+        binary: Some(crate::testing::fake_opencode_sequence(
+            dir.path(),
+            &[r#"{"data":{"id":"ses_new"}}"#, &sources],
+            0,
+        )),
+        ..Default::default()
+    };
+    let pre = pre_launch(&ctx(dir.path(), "rev"), &with_model(), &cfg).unwrap();
+    assert_eq!(pre.notes.len(), 2, "{:?}", pre.notes);
+    assert!(
+        pre.notes[0].starts_with(
+            "opencode provider 'userlocal' is defined only in \
+             /home/u/.config/opencode/opencode.json, so neither agent 'rev' nor its \
+             subagents can use it"
+        ),
+        "{:?}",
+        pre.notes
+    );
+    assert!(
+        pre.notes[1].contains("helper.md runs on 'userlocal/qwen'")
+            && pre.notes[1].contains("so agent 'rev' cannot run it"),
+        "{:?}",
+        pre.notes
+    );
 }

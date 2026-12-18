@@ -20,6 +20,9 @@ const DEFINITION_DIRS: &[&str] = &["agent", "agents"];
 pub(super) struct Reach<'a> {
     pub(super) defined: &'a [&'a str],
     pub(super) rows: &'a [&'a str],
+    /// The one agent the remarks are about, whose row's provider is the
+    /// only one in `rows`; `None` for remarks about every pm agent.
+    pub(super) agent: Option<&'a str>,
 }
 
 impl Reach<'_> {
@@ -28,7 +31,7 @@ impl Reach<'_> {
     }
 
     /// A remark for each provider a config document `shown` defines that
-    /// no pm agent can reach.
+    /// is out of reach: of every pm agent, or of [`Self::agent`].
     pub(super) fn unreachable_providers(&self, info: &Value, shown: &str) -> Vec<String> {
         info["providers"]
             .as_object()
@@ -36,18 +39,23 @@ impl Reach<'_> {
             .flat_map(|providers| providers.keys())
             .filter(|id| !self.defined(id) && !self.rows.contains(&id.as_str()))
             .map(|id| {
+                let who = match self.agent {
+                    Some(agent) => format!("neither agent '{agent}' nor its subagents can"),
+                    None => "no pm agent or subagent can".to_string(),
+                };
                 format!(
-                    "opencode provider '{id}' is defined only in {shown}, so no pm agent or \
-                     subagent can use it: an opencode agent reaches only the providers pm \
-                     config defines and the one its own [agents.models] row names; define it \
-                     as [harness.opencode.providers.{id}] to make it reachable"
+                    "opencode provider '{id}' is defined only in {shown}, so {who} use it: \
+                     an opencode agent reaches only the providers pm config defines and the \
+                     one its own [agents.models] row names; define it as \
+                     [harness.opencode.providers.{id}] to make it reachable"
                 )
             })
             .collect()
     }
 
     /// A remark for each definition in config directory `dir` whose `model`
-    /// names a provider pm config does not define.
+    /// names a provider pm config does not define, unless it is on
+    /// [`Self::agent`]'s own row, which that agent reaches.
     pub(super) fn unreachable_definitions(&self, dir: &Path) -> Vec<String> {
         let mut files = Vec::new();
         for name in DEFINITION_DIRS {
@@ -65,16 +73,20 @@ impl Reach<'_> {
             let Ok(model) = ModelRef::parse(&row) else {
                 continue;
             };
-            if self.defined(model.provider) {
+            let on_row = self.rows.contains(&model.provider);
+            if self.defined(model.provider) || (on_row && self.agent.is_some()) {
                 continue;
             }
-            let who = if self.rows.contains(&model.provider) {
+            let who = if on_row {
                 format!(
                     "only an agent whose own [agents.models] row is on '{}' can run it",
                     model.provider
                 )
             } else {
-                "no pm agent can run it".to_string()
+                match self.agent {
+                    Some(agent) => format!("agent '{agent}' cannot run it"),
+                    None => "no pm agent can run it".to_string(),
+                }
             };
             notes.push(format!(
                 "opencode definition {} runs on '{row}', and pm config does not define \
@@ -134,6 +146,7 @@ mod tests {
         let reach = Reach {
             defined: &["near"],
             rows: &[],
+            agent: None,
         };
         let notes = reach.unreachable_definitions(dir.path());
         assert_eq!(notes.len(), 2, "{notes:?}");

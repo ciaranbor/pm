@@ -2,7 +2,8 @@
 //! pm refuses to render ([`super::providers`]), and what only opencode's own
 //! reading of its merged config shows — an entry it dropped, a provider
 //! restriction elsewhere that replaces pm's, and providers out of pm's
-//! agents' reach ([`super::reach`]) — plus keys that look unset.
+//! agents' reach ([`super::reach`]) — plus keys that look unset. A spawn
+//! warns of what is out of its own agent's reach ([`spawn_notes`]).
 
 use std::path::Path;
 
@@ -44,7 +45,15 @@ pub(super) fn config_issues(
         .filter_map(|row| ModelRef::parse(row).ok())
         .map(|model| model.provider)
         .collect();
-    let merged = merged_config_issues(cfg, worktree, rendered, &row_providers).unwrap_or_default();
+    let defined: Vec<&str> = cfg.providers.keys().map(String::as_str).collect();
+    let reach = Reach {
+        defined: &defined,
+        rows: &row_providers,
+        agent: None,
+    };
+    let merged = doctor_file(rendered)
+        .and_then(|(file, ids)| merged_config_issues(cfg, worktree, file.path(), &ids, &reach))
+        .unwrap_or_default();
     invalid.extend(merged.invalid);
 
     let mut issues: Vec<ConfigIssue> = invalid
@@ -72,15 +81,31 @@ struct Merged {
     unreachable: Vec<String>,
 }
 
-/// [`Merged`] for the config documents and directories opencode reads in
-/// `worktree`. `None` when opencode cannot be asked or answers something
-/// else than its config sources.
-fn merged_config_issues(
+/// What a spawn warns of for `agent`, on `provider`, whose opencode config
+/// is the file `own`: the providers and definitions in the config opencode
+/// reads in `worktree` that the agent cannot reach. A subagent on one fails
+/// only once used, so these are warnings. Nothing when opencode cannot be
+/// asked; `pm doctor` says so.
+pub(super) fn spawn_notes(
     cfg: &OpenCodeConfig,
     worktree: &Path,
-    rendered: Map<String, Value>,
-    row_providers: &[&str],
-) -> Option<Merged> {
+    own: &Path,
+    agent: &str,
+    provider: &str,
+) -> Vec<String> {
+    let defined: Vec<&str> = cfg.providers.keys().map(String::as_str).collect();
+    let reach = Reach {
+        defined: &defined,
+        rows: &[provider],
+        agent: Some(agent),
+    };
+    merged_config_issues(cfg, worktree, own, &[], &reach)
+        .map(|merged| merged.unreachable)
+        .unwrap_or_default()
+}
+
+/// A config file holding only the `rendered` providers, and their ids.
+fn doctor_file(rendered: Map<String, Value>) -> Option<(tempfile::NamedTempFile, Vec<String>)> {
     let file = tempfile::Builder::new()
         .prefix("pm-opencode-doctor-")
         .suffix(".json")
@@ -92,9 +117,22 @@ fn merged_config_issues(
         Value::Object(rendered),
     )]));
     std::fs::write(file.path(), config.to_string()).ok()?;
+    Some((file, ids))
+}
 
+/// [`Merged`] for the config documents and directories opencode reads in
+/// `worktree` with pm's config file `own`, whose providers `ids` it should
+/// keep. `None` when opencode cannot be asked or answers something else
+/// than its config sources.
+fn merged_config_issues(
+    cfg: &OpenCodeConfig,
+    worktree: &Path,
+    own: &Path,
+    ids: &[String],
+    reach: &Reach<'_>,
+) -> Option<Merged> {
     let mut command = command(cfg, &["api"], &["config.get"]);
-    command.env(CONFIG_ENV, file.path()).current_dir(worktree);
+    command.env(CONFIG_ENV, own).current_dir(worktree);
     let out = match bounded::run(&mut command, CALL) {
         Ok(out) => out,
         Err(failure @ bounded::Failure::TimedOut { .. }) => {
@@ -111,12 +149,7 @@ fn merged_config_issues(
     let response: Value = serde_json::from_slice(&out.stdout).ok()?;
     let sources = response.get("data").unwrap_or(&response).as_array()?;
 
-    let own = file.path().canonicalize().ok()?;
-    let defined: Vec<&str> = cfg.providers.keys().map(String::as_str).collect();
-    let reach = Reach {
-        defined: &defined,
-        rows: row_providers,
-    };
+    let own = own.canonicalize().ok()?;
     let mut merged = Merged::default();
     for source in sources {
         let Some(path) = source["path"].as_str().map(Path::new) else {
@@ -133,7 +166,7 @@ fn merged_config_issues(
         }
         let info = &source["info"];
         if path.canonicalize().is_ok_and(|path| path == own) {
-            for id in &ids {
+            for id in ids {
                 if info["providers"].get(id).is_none() {
                     merged.invalid.push(format!(
                         "opencode dropped [harness.opencode.providers.{id}]: a field of it has \

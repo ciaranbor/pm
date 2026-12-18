@@ -792,9 +792,9 @@ fn codex_async_question_reads_asking_and_is_answered_through_serve() {
 /// ends a turn (no Stop hook runs), whether the message came before the Esc
 /// or after it — and pm's sandbox lost on a resume or a fork, where the TUI
 /// takes no permission flags: a read-only agent must still write pm's
-/// state and nothing else. Then that stopping the agents leaves no server
-/// to run a wake as a turn nobody sees. A few turns on codex's default
-/// model.
+/// state, here-documents included, and nothing else. Then that stopping
+/// the agents leaves no server to run a wake as a turn nobody sees. A few
+/// turns on codex's default model.
 #[test]
 #[ignore]
 fn codex_is_woken_without_typing_and_keeps_its_sandbox() {
@@ -871,13 +871,16 @@ fn codex_is_woken_without_typing_and_keeps_its_sandbox() {
             agent,
             &format!(
                 "Run exactly these two shell commands, each on its own, and reply with their \
-                 exit statuses: `touch {}` and `touch {}`.",
+                 exit statuses. First:\n\ncat > {} <<'EOF'\nok\nEOF\n\nThen: `touch {}`.",
                 allowed.display(),
                 denied.display()
             ),
         );
         idle_and_read(agent);
-        assert!(allowed.exists(), "{agent} could not write pm's state");
+        assert!(
+            allowed.exists(),
+            "{agent} could not write pm's state through a here-document"
+        );
         assert!(!denied.exists(), "{agent} wrote its read-only worktree");
     };
     s.pm(&main)
@@ -1132,10 +1135,8 @@ impl FakeModel {
 /// pane in copy mode, where nothing would be typed; then its server and the
 /// plugin's wait outliving the window. No model cost: the model is a fake.
 ///
-/// The agent is unarmed by killing the plugin's wait, which the plugin
-/// replaces a second later; the send must land in that second. Every
-/// steadier way to unarm it (a tripped or stopped loop) also makes pm leave
-/// it alone, so a slow sandbox can fail this with no re-arm reported.
+/// The agent is unarmed by killing the plugin's wait: every steadier way
+/// (a tripped or stopped loop) also makes pm leave it alone.
 #[test]
 #[ignore]
 fn opencode_an_unarmed_agent_is_woken_through_its_server() {
@@ -1178,15 +1179,25 @@ fn opencode_an_unarmed_agent_is_woken_through_its_server() {
     let url = address["url"].as_str().unwrap().to_string();
 
     s.tmux_ok(&["copy-mode", "-t", "proj/main:plain"]);
-    // The plugin arms again a second after its wait dies; the send must
-    // land in between.
-    let pid = waiter().unwrap();
-    std::process::Command::new("kill")
-        .args(["-9", &pid.to_string()])
-        .status()
-        .unwrap();
-    while alive(pid) {
-        std::thread::sleep(Duration::from_millis(10));
+    // The plugin arms again after a wait that died, 1 s, 5 s, then 15 s
+    // after it (its `RETRY_MS`), and stops at five in a row: killing three
+    // leaves 15 s for the send to find the agent unarmed.
+    let mut pid = waiter().unwrap();
+    for round in 1..=3 {
+        std::process::Command::new("kill")
+            .args(["-9", &pid.to_string()])
+            .status()
+            .unwrap();
+        while alive(pid) {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        if round < 3 {
+            let killed = pid;
+            wait_for("the plugin to arm again", WAIT, &s, || {
+                waiter().is_some_and(|new| new != killed && alive(new))
+            });
+            pid = waiter().unwrap();
+        }
     }
     let out = s
         .pm(&main)

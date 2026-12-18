@@ -171,8 +171,11 @@ unattended:
   tmux-touching command fails. Under `workspace-write` those are writable
   roots; `read-only` has none, so pm swaps it for a permission profile of
   its own (`pm-read-only`: the disk readable, only those dirs writable) and
-  the worktree stays read-only. pm applies these over codex's API as each
-  launch's first turn starts, and they hold through restarts and forks.
+  the worktree stays read-only. A `read-only` agent's temp dir (`TMPDIR`,
+  and zsh's `TMPPREFIX`) is `.pm/runtime/<scope>/<agent>/tmp`, so
+  here-documents (`pm msg send … <<'EOF'`) and `mktemp` work. pm applies
+  these over codex's API as each launch's first turn starts, and they hold
+  through restarts and forks.
 - **Role delivery.** Codex has no `--agent`; the definition, baseline, and
   notice boards reach it through the SessionStart hook, on start and on
   every resume.
@@ -252,7 +255,8 @@ bash`. What differs:
 - **A provider only your own opencode config defines is out of reach** of
   pm's agents and their subagents, as is a definition whose `model` names
   one: pm limits an agent to the providers pm config defines and its own
-  row's. `pm doctor` reports both; define the provider in pm config.
+  row's. `pm doctor` reports both, and a spawn warns of what is out of
+  its agent's reach; define the provider in pm config.
 - An `apiKey` replaces any `Authorization` header of the same provider.
 
 ## Antigravity
