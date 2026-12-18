@@ -16,7 +16,6 @@ use super::install::{
     Applied, enabled_items, install_items, install_items_dry_run, install_messages,
     prune_empty_parents, uninstall_in,
 };
-use super::legacy_workflows::{self, remove_legacy_copies};
 use super::projection::{project_global, project_global_from};
 use super::{BASELINE_FILE, CANONICAL_DIR};
 
@@ -57,11 +56,6 @@ impl GlobalStore {
 
     pub fn workflows_dir(&self) -> PathBuf {
         paths::bundled_workflows_dir_in(&self.data_dir)
-    }
-
-    /// Where releases before the data dir installed the bundled workflows.
-    pub fn legacy_workflows_dir(&self) -> PathBuf {
-        paths::custom_workflows_dir_in(&self.config_dir)
     }
 
     pub fn baseline_path(&self) -> PathBuf {
@@ -192,10 +186,6 @@ pub fn install_global_in(store: &GlobalStore) -> Result<Vec<String>> {
             .into_iter()
             .map(|item| format!("Removed disabled {item} (global)")),
     );
-    lines.extend(legacy_workflows::report(
-        &remove_legacy_copies(store, false)?,
-        false,
-    ));
     for kind in BundledKind::ALL {
         let label = kind.label();
         for (item, applied) in install_items(&store.dir(kind), enabled_items(kind, &disabled))? {
@@ -228,10 +218,6 @@ pub fn install_global_dry_run_in(store: &GlobalStore) -> Result<Vec<String>> {
             .into_iter()
             .map(|item| format!("Would remove disabled {item} (global)")),
     );
-    lines.extend(legacy_workflows::report(
-        &remove_legacy_copies(store, true)?,
-        true,
-    ));
     for kind in BundledKind::ALL {
         for line in install_items_dry_run(&store.dir(kind), enabled_items(kind, &disabled))? {
             lines.push(format!("{line} (global)"));
@@ -326,37 +312,6 @@ mod tests {
         disabled_still_installed_in, global_store_missing_in, unprojected_global_definitions_in,
     };
     use crate::commands::skills::test_support::*;
-
-    #[test]
-    fn install_global_keeps_an_edited_old_copy_and_the_old_ignore_block() {
-        let home = tempfile::tempdir().unwrap();
-        let store = GlobalStore::at(home.path());
-        let old = store.legacy_workflows_dir();
-        for (name, content) in [("solo", "# my edits\n"), ("mine", "description = \"x\"\n")] {
-            fs::create_dir_all(old.join(name)).unwrap();
-            fs::write(old.join(name).join("config.toml"), content).unwrap();
-        }
-        let gitignore = store.config_dir.join(".gitignore");
-        let old_block = "*.lock\n\n# >>> managed by pm — regenerated, edit outside this block >>>\n\
-                         /workflows/solo/\n# <<< managed by pm <<<\n";
-        fs::write(&gitignore, old_block).unwrap();
-
-        let dry = install_global_dry_run_in(&store).unwrap();
-        let lines = install_global_in(&store).unwrap();
-        for out in [&dry, &lines] {
-            assert!(
-                out.iter().any(|l| l.starts_with(&format!(
-                    "Kept {}: edited",
-                    old.join("solo").display()
-                ))),
-                "{out:?}"
-            );
-        }
-        assert_eq!(fs::read_to_string(&gitignore).unwrap(), old_block);
-        assert!(old.join("solo/config.toml").is_file());
-        assert!(old.join("mine/config.toml").is_file());
-        assert!(store.workflows_dir().join("solo/config.toml").is_file());
-    }
 
     #[test]
     fn install_global_writes_every_kind_and_projects_into_harness_dirs() {

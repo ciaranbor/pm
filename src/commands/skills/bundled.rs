@@ -341,15 +341,6 @@ pub fn is_bundled_workflow(name: &str) -> bool {
     items_of_kind(BundledKind::Workflow).any(|i| i.name == name)
 }
 
-/// The bundled workflow names, sorted.
-pub fn bundled_workflow_names() -> Vec<&'static str> {
-    let mut names: Vec<_> = items_of_kind(BundledKind::Workflow)
-        .map(|i| i.name)
-        .collect();
-    names.sort_unstable();
-    names
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

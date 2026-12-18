@@ -76,9 +76,6 @@ pub enum IssueKind {
     DisabledStillInstalled,
     /// Something pm or a workflow needs is disabled and no custom provides it.
     BundledDisabledDangling,
-    /// A bundled workflow's copy is left where releases before the data dir
-    /// installed it.
-    LegacyBundledWorkflow,
     /// A project override whose content equals the bundled asset it shadows.
     RedundantOverride,
     /// A project custom skill the harness resolves its global namesake over.
@@ -86,12 +83,6 @@ pub enum IssueKind {
     /// Files pm wrote into the repo's worktrees that its exclude block does
     /// not list, so git reports them as untracked.
     PmFilesNotExcluded,
-    /// An agent registered as `default` in a project `pm update` has not yet
-    /// migrated to `plain` (`commands::vanilla_rename`).
-    LegacyVanillaAgentName,
-    /// An `[agents.*]` row keyed `default`, which names no definition: it
-    /// reads as a catch-all but matches only an agent defined as `default`.
-    LegacyVanillaConfigRow,
     /// A harness's hooks file has an entry in a shape the harness silently
     /// registers nothing for.
     HooksMalformed,
@@ -216,8 +207,6 @@ enum FixAction {
     TrustWorktree { harness: Harness, path: PathBuf },
     /// Rewrite the registry entry's `main_branch`.
     RecordMainBranch { branch: String },
-    /// Point registered `default` agents at `plain` (`vanilla_rename`).
-    MigrateVanillaAgents,
     /// `pm harness pull` the feature.
     PullFeatureAssets,
     /// Rewrite the repo's exclude block (`repo_exclude`).

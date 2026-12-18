@@ -37,8 +37,6 @@ fn is_open_recoverable(kind: IssueKind) -> bool {
         | IssueKind::RedundantOverride
         | IssueKind::SkillShadowedByGlobal
         | IssueKind::PmFilesNotExcluded
-        | IssueKind::LegacyVanillaAgentName
-        | IssueKind::LegacyVanillaConfigRow
         | IssueKind::HooksMalformed
         | IssueKind::HookUntrusted
         | IssueKind::WorktreeUntrusted
@@ -61,7 +59,6 @@ fn is_open_recoverable(kind: IssueKind) -> bool {
         | IssueKind::BundledUnknown
         | IssueKind::DisabledStillInstalled
         | IssueKind::BundledDisabledDangling
-        | IssueKind::LegacyBundledWorkflow
         | IssueKind::AgentLaunchStale => false,
     }
 }

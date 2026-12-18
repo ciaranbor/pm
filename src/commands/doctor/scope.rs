@@ -3,11 +3,9 @@
 
 use std::path::Path;
 
-use super::agents::{agent_issues, legacy_vanilla_agent_issues};
+use super::agents::agent_issues;
 use super::assets::{DefinitionProjections, asset_issues, feature_projection_issues};
-use super::config::{
-    harness_config_issues, legacy_vanilla_row_issues, unread_key_issues, workflow_config_issues,
-};
+use super::config::{harness_config_issues, unread_key_issues, workflow_config_issues};
 use super::hooks::hook_issues;
 use super::{Depth, Finding, Fix, FixAction, Issue, IssueKind, PROJECT};
 use crate::commands::bundled_disable::Disabled;
@@ -28,7 +26,7 @@ use crate::{gh, git, tmux};
 /// config, asset tiers, the registry's main branch) when it has issues, then
 /// one finding per scope — main, then each feature — healthy ones included;
 /// callers can filter by inspecting [`Finding::issues`]. Every scope is
-/// checked for a paused rebase, legacy agent names and, while active, its
+/// checked for a paused rebase and, while active, its
 /// session and agents; a feature also for its worktree, branch,
 /// initializing, workflow and projection, and PR drift at [`Depth::Full`].
 pub fn diagnose(
@@ -218,7 +216,6 @@ fn project_issues(
     issues.extend(harness_config_issues(project_root)?);
     issues.extend(unread_key_issues(project_root));
     issues.extend(workflow_config_issues(project_root)?);
-    issues.extend(legacy_vanilla_row_issues(project_root)?);
     issues.extend(pr_poll_issue(project_root));
     issues.extend(asset_issues(project_root, projections)?);
     issues.extend(
@@ -236,8 +233,8 @@ struct ScopeCheck<'a> {
 }
 
 impl ScopeCheck<'_> {
-    /// Checks every scope shares: a paused rebase, legacy vanilla agent
-    /// names, and, while `active`, its tmux session and agent windows.
+    /// Checks every scope shares: a paused rebase and, while `active`, its
+    /// tmux session and agent windows.
     fn issues(&self, scope: &str, worktree: &Path, active: bool) -> Result<Vec<Issue>> {
         let dir_exists = worktree.exists();
         let mut issues = Vec::new();
@@ -269,7 +266,6 @@ impl ScopeCheck<'_> {
         if dir_exists {
             issues.extend(rebase_issue(worktree));
         }
-        issues.extend(legacy_vanilla_agent_issues(self.project_root, scope));
         Ok(issues)
     }
 }

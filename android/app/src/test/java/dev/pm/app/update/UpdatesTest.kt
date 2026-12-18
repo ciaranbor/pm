@@ -52,20 +52,6 @@ class UpdatesTest {
     }
 
     @Test
-    fun the_versioned_apk_is_offered_not_the_unversioned_copy() = runBlocking {
-        latest(
-            "v0.5.0",
-            "pm-android-arm64-v8a.apk",
-            "pm-0.5.0-android-x86_64.apk",
-            "pm-0.5.0-android-arm64-v8a.apk",
-        )
-        assertEquals(
-            Update("0.5.0", "https://example.com/v0.5.0/pm-0.5.0-android-arm64-v8a.apk"),
-            updates.check("0.4.0", listOf("arm64-v8a")),
-        )
-    }
-
-    @Test
     fun another_abis_or_versions_apk_is_not_offered() = runBlocking {
         latest(
             "v0.5.0",

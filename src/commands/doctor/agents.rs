@@ -1,6 +1,6 @@
 //! Active agents in a live session: dead windows and harnesses, stopped
 //! loops, stale launches, sessions that never started or reported no wake
-//! channel, legacy names.
+//! channel.
 
 use std::path::Path;
 use std::time::{Duration, SystemTime};
@@ -8,14 +8,13 @@ use std::time::{Duration, SystemTime};
 use super::{Fix, FixAction, Issue, IssueKind};
 use crate::commands::agent_restart::restart_command;
 use crate::commands::attention::{self, AgentState};
+use crate::commands::launch_stamp;
 use crate::commands::running_agents::Windows;
-use crate::commands::{launch_stamp, vanilla_rename};
 use crate::error::Result;
 use crate::state::agent::{AgentEntry, AgentRegistry, AgentType};
 use crate::state::paths;
 use crate::state::project::{GlobalConfig, ProjectConfig};
 use crate::state::runtime;
-use crate::state::workflow::{LEGACY_VANILLA_AGENT, VANILLA_AGENT};
 
 /// How long after its spawn an agent may go without its session starting,
 /// or a loaded never-idle loop, before that is reported.
@@ -186,34 +185,6 @@ fn loop_issue(
     })
 }
 
-/// One warning per agent in `scope` registered as `default` before this
-/// project's `plain` migration.
-pub(super) fn legacy_vanilla_agent_issues(project_root: &Path, scope: &str) -> Vec<Issue> {
-    let Ok(registry) = AgentRegistry::load(&paths::agents_dir(project_root), scope) else {
-        return Vec::new();
-    };
-    if vanilla_rename::is_migrated(project_root) {
-        return Vec::new();
-    }
-    registry
-        .agents
-        .iter()
-        .filter(|(name, entry)| {
-            entry.agent_type == AgentType::Agent
-                && entry.effective_definition(name) == LEGACY_VANILLA_AGENT
-        })
-        .map(|(name, _)| Issue {
-            kind: IssueKind::LegacyVanillaAgentName,
-            message: format!(
-                "agent '{name}' was spawned as vanilla agent '{LEGACY_VANILLA_AGENT}', now \
-                 '{VANILLA_AGENT}': it cannot be restarted until it is migrated (run `pm \
-                 upgrade`)"
-            ),
-            fix: Fix::Auto(FixAction::MigrateVanillaAgents),
-        })
-        .collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -313,55 +284,6 @@ mod tests {
 
         spawn();
         assert!(loop_issues("login", &opencode).is_empty());
-    }
-
-    #[test]
-    fn unmigrated_default_agent_is_flagged_and_fix_migrates_it() {
-        let dir = tempdir().unwrap();
-        let server = TestServer::new();
-        let (project_path, projects_dir, _) =
-            server.setup_project_with_feature(dir.path(), "login");
-        let agents_dir = paths::agents_dir(&project_path);
-        let mut registry = AgentRegistry::load(&agents_dir, "login").unwrap();
-        registry.register(
-            "default",
-            crate::state::agent::AgentEntry {
-                active: false,
-                ..agent_entry("default")
-            },
-        );
-        registry.save(&agents_dir, "login").unwrap();
-        let flagged = |lines: &[String]| {
-            lines
-                .iter()
-                .any(|l| l.contains("agent 'default' was spawned as vanilla agent"))
-        };
-
-        // A project born after the rename: `default` is an ordinary name.
-        let lines = doctor(&project_path, &projects_dir, false, server.name())
-            .unwrap()
-            .lines();
-        assert!(!flagged(&lines), "{lines:?}");
-
-        std::fs::remove_file(paths::migrations_dir(&project_path).join("plain-agent")).unwrap();
-        let lines = doctor(&project_path, &projects_dir, false, server.name())
-            .unwrap()
-            .lines();
-        assert!(flagged(&lines), "{lines:?}");
-
-        doctor(&project_path, &projects_dir, true, server.name()).unwrap();
-        let entry = AgentRegistry::load(&agents_dir, "login").unwrap();
-        assert_eq!(
-            entry
-                .get("default")
-                .unwrap()
-                .effective_definition("default"),
-            VANILLA_AGENT
-        );
-        let lines = doctor(&project_path, &projects_dir, false, server.name())
-            .unwrap()
-            .lines();
-        assert!(!flagged(&lines), "{lines:?}");
     }
 
     #[test]

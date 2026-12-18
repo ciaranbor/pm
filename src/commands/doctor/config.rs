@@ -1,5 +1,5 @@
 //! `[agents.*]` and `[harness.*]` config: rows a spawn would refuse or
-//! remark on, legacy `default` rows, and which harnesses each worktree needs.
+//! remark on, and which harnesses each worktree needs.
 
 use std::path::{Path, PathBuf};
 
@@ -14,7 +14,7 @@ use crate::state::project::{
     AgentsConfig, CodexConfig, GlobalConfig, ProjectConfig, WILDCARD_AGENT, harness_config,
     resolve_agent_settings,
 };
-use crate::state::workflow::{self, LEGACY_VANILLA_AGENT, VANILLA_AGENT};
+use crate::state::workflow;
 use crate::state::{paths, scope};
 
 /// Main-scope findings about what each harness in use is configured with:
@@ -265,41 +265,6 @@ pub(super) fn worktree_harnesses(project_root: &Path) -> Result<Vec<(PathBuf, Ve
     Ok(out)
 }
 
-/// One warning per `[agents.*]` row keyed `default` while no `default`
-/// definition exists: the row matches nothing, and was likely meant as `"*"`
-/// (every agent) or `plain` (the vanilla agent).
-pub(super) fn legacy_vanilla_row_issues(project_root: &Path) -> Result<Vec<Issue>> {
-    if workflow::definition_exists(
-        project_root,
-        LEGACY_VANILLA_AGENT,
-        paths::home_dir().ok().as_deref(),
-    ) {
-        return Ok(Vec::new());
-    }
-    let (project, global) = agents_configs(project_root)?;
-    let mut issues = Vec::new();
-    for (tier, config) in [("project", &project), ("global", &global)] {
-        for (table, rows) in [
-            ("harness", &config.harness),
-            ("models", &config.models),
-            ("permissions", &config.permissions),
-        ] {
-            if rows.contains_key(LEGACY_VANILLA_AGENT) {
-                issues.push(Issue {
-                    kind: IssueKind::LegacyVanillaConfigRow,
-                    message: format!(
-                        "{tier} [agents.{table}] row '{LEGACY_VANILLA_AGENT}' matches no agent \
-                         definition: use \"{WILDCARD_AGENT}\" for every agent or \
-                         '{VANILLA_AGENT}' for the vanilla agent"
-                    ),
-                    fix: Fix::None,
-                });
-            }
-        }
-    }
-    Ok(issues)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -475,37 +440,6 @@ mod tests {
                  [harness.opencode.providers.local] declares (qwen); if it is a typo, every turn \
                  fails at the endpoint"]
         );
-    }
-
-    #[test]
-    fn config_row_keyed_default_is_flagged_until_a_default_definition_exists() {
-        let dir = tempdir().unwrap();
-        let server = TestServer::new();
-        let (project_path, _, _) = server.setup_project_no_tmux(dir.path());
-        let pm_dir = paths::pm_dir(&project_path);
-        let mut config = ProjectConfig::load(&pm_dir).unwrap();
-        config
-            .agents
-            .permissions
-            .insert("default".into(), "auto".into());
-        config.agents.models.insert("plain".into(), "opus".into());
-        config.save(&pm_dir).unwrap();
-
-        assert_eq!(
-            messages(
-                &legacy_vanilla_row_issues(&project_path).unwrap(),
-                IssueKind::LegacyVanillaConfigRow
-            ),
-            [
-                "project [agents.permissions] row 'default' matches no agent definition: use \
-                 \"*\" for every agent or 'plain' for the vanilla agent"
-            ]
-        );
-
-        let defs = paths::main_worktree(&project_path).join(".agents/agents");
-        std::fs::create_dir_all(&defs).unwrap();
-        std::fs::write(defs.join("default.md"), "stub").unwrap();
-        assert!(legacy_vanilla_row_issues(&project_path).unwrap().is_empty());
     }
 
     #[test]

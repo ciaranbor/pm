@@ -80,8 +80,7 @@ pub fn bundled_workflows_dir_in(data_dir: &Path) -> PathBuf {
     data_dir.join(WORKFLOWS_DIR_NAME)
 }
 
-/// Global custom workflows: `<config dir>/workflows/`, where releases before
-/// the data dir also installed the bundled ones.
+/// Global custom workflows: `<config dir>/workflows/`.
 pub fn custom_workflows_dir_in(config_dir: &Path) -> PathBuf {
     config_dir.join(WORKFLOWS_DIR_NAME)
 }

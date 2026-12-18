@@ -99,7 +99,7 @@ pub(crate) fn protected_dirs(project_root: &Path, scope: &str) -> Vec<std::path:
 }
 
 /// The definition that reaches the harness: the effective definition, except
-/// the reserved vanilla name (any alias), which launches a definition-less
+/// the reserved vanilla name, which launches a definition-less
 /// session even if a matching definition file happens to exist.
 pub(crate) fn definition_flag(effective_definition: &str) -> Option<&str> {
     (!workflow::is_vanilla(effective_definition)).then_some(effective_definition)

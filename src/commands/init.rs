@@ -175,7 +175,6 @@ pub(super) fn scaffold_state(path: &Path, name: &str, global: &GlobalStore) -> R
     hooks_install::install_quietly(&global.home)?;
     skills::install_global_in(global)?;
     skills::write_migration_marker(path)?;
-    super::vanilla_rename::write_marker(path)?;
     Ok(())
 }
 
