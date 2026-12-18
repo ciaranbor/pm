@@ -201,6 +201,35 @@ class TerminalTest {
     @Test
     @Config(qualifiers = "w360dp-h640dp-440dpi")
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun the_screen_stays_put_under_a_pinch_and_follows_the_bottom_once_it_ends() {
+        var rows by mutableStateOf(List(100) { "%03d ".format(it) + "x".repeat(76) })
+        compose.setContent { PmTheme { TerminalView(rows) } }
+        val view = compose.onRoot().fetchSemanticsNode().size
+        val at = Offset(view.width * 0.5f, view.height * 0.5f)
+        val root = compose.onRoot()
+        root.performTouchInput {
+            down(0, at - Offset(100f, 0f))
+            down(1, at + Offset(100f, 0f))
+            move()
+        }
+        compose.waitForIdle()
+        val before = cellUnder(rows, at)
+
+        rows = rows + List(20) { "%03d ".format(100 + it) + "y".repeat(76) }
+        compose.waitForIdle()
+        assertEquals("row under the fingers", before.y, cellUnder(rows, at).y, 1f)
+
+        root.performTouchInput {
+            up(1)
+            up(0)
+        }
+        compose.waitForIdle()
+        assertEquals("row under the fingers", before.y + 20, cellUnder(rows, at).y, 1f)
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h640dp-440dpi")
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
     fun a_pinch_scrolled_right_keeps_the_cell_under_the_fingers() {
         aPinchKeepsTheCellUnderTheFingers(scrolledRight = true)
     }

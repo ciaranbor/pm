@@ -1,6 +1,5 @@
 package dev.pm.app.ui
 
-import android.os.Looper
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -45,7 +44,6 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
-import org.robolectric.Shadows.shadowOf
 
 @RunWith(RobolectricTestRunner::class)
 class LifecycleUiTest {
@@ -126,16 +124,15 @@ class LifecycleUiTest {
         model = AppViewModel(Repository(store, OkHttpClient(), scope)) {}
         shown = target
         compose.setContent { PmTheme { App(model, shown, targetShown = {}) } }
-        compose.waitUntil(WAIT) { model.snapshot.value != null }
+        compose.waitOnMain(WAIT) { model.snapshot.value != null }
     }
 
     /**
-     * Wait for the event stream to be live. The paused looper's clock stands still unless moved, so
-     * it is moved here: a first connect that fails then retries after the app's own backoff.
+     * Wait for the event stream to be live. The looper's clock moves, so a first connect that fails
+     * retries after the app's own backoff.
      */
     private fun awaitLive() =
-        compose.waitUntil(WAIT) {
-            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100))
+        compose.waitOnMain(WAIT, Duration.ofMillis(100)) {
             model.connection.value == Connection.Live
         }
 

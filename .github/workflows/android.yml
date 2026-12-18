@@ -4,9 +4,9 @@ name: android
 on:
   push:
     branches: [main]
-    paths: ["android/**", ".github/workflows/android.yml"]
+    paths: ["android/**", ".github/workflows/android.yml", ".github/actions/gradle-cache/**"]
   pull_request:
-    paths: ["android/**", ".github/workflows/android.yml"]
+    paths: ["android/**", ".github/workflows/android.yml", ".github/actions/gradle-cache/**"]
 
 permissions:
   contents: read
@@ -26,5 +26,8 @@ jobs:
         with:
           distribution: temurin
           java-version: "21"
-          cache: gradle
-      - run: android/gradlew -p android ktfmtCheck lint test
+      # Saved only from main, like check.yml's caches.
+      - uses: ./.github/actions/gradle-cache
+        with:
+          save: ${{ github.ref == 'refs/heads/main' }}
+      - run: android/gradlew --no-daemon -p android ktfmtCheck lint test

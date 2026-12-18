@@ -1,0 +1,44 @@
+name: Gradle cache
+description: >-
+  Restore what the Android build downloads (dependencies, Gradle plugins, the
+  Gradle distribution, Robolectric's Android jars), falling back to the newest
+  entry when the build files have changed, so a run fetches only what is new.
+  With save, a run that ends in success saves an entry for its key.
+inputs:
+  save:
+    description: Save an entry after the job, unless one exists for this key.
+    default: "false"
+runs:
+  using: composite
+  steps:
+    # Robolectric fetches its Android jars into ~/.m2 while tests run, outside
+    # Gradle's cache.
+    - id: spec
+      shell: bash
+      env:
+        HASH: ${{ hashFiles('android/**/*.gradle.kts', 'android/gradle/libs.versions.toml', 'android/gradle/wrapper/gradle-wrapper.properties', 'android/app/src/test/resources/robolectric.properties') }}
+      run: |
+        echo "prefix=gradle-$RUNNER_OS-" >> "$GITHUB_OUTPUT"
+        echo "key=gradle-$RUNNER_OS-$HASH" >> "$GITHUB_OUTPUT"
+        {
+          echo 'paths<<EOF'
+          echo '~/.gradle/caches/modules-2'
+          echo '~/.gradle/wrapper/dists'
+          echo '~/.m2/repository/org/robolectric'
+          echo '!~/.gradle/caches/modules-2/*.lock'
+          echo '!~/.gradle/caches/modules-2/gc.properties'
+          echo '!~/.gradle/wrapper/dists/**/*.lck'
+          echo 'EOF'
+        } >> "$GITHUB_OUTPUT"
+    - if: inputs.save == 'true'
+      uses: actions/cache@v6
+      with:
+        path: ${{ steps.spec.outputs.paths }}
+        key: ${{ steps.spec.outputs.key }}
+        restore-keys: ${{ steps.spec.outputs.prefix }}
+    - if: inputs.save != 'true'
+      uses: actions/cache/restore@v6
+      with:
+        path: ${{ steps.spec.outputs.paths }}
+        key: ${{ steps.spec.outputs.key }}
+        restore-keys: ${{ steps.spec.outputs.prefix }}
