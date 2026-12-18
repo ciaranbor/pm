@@ -353,7 +353,14 @@ pub fn attention(feature: &FeatureSnapshot) -> Attention {
         );
     }
     match feature.lifecycle {
-        FeatureStatus::Merged => return of(AttentionKind::Cleanup, Some("PR merged".into()), None),
+        FeatureStatus::Merged => {
+            let detail = if feature.pr.is_some() {
+                "PR merged"
+            } else {
+                "merged"
+            };
+            return of(AttentionKind::Cleanup, Some(detail.into()), None);
+        }
         FeatureStatus::Stale => return of(AttentionKind::Cleanup, Some("stale".into()), None),
         _ => {}
     }

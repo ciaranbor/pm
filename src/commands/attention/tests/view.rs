@@ -32,6 +32,14 @@ fn a_merged_or_stale_feature_needs_deleting_whatever_its_progress() {
 }
 
 #[test]
+fn a_merged_feature_names_its_pr_only_when_it_has_one() {
+    let mut f = feature(Progress::Wip, FeatureStatus::Merged);
+    assert_eq!(attention(&f).detail.as_deref(), Some("merged"));
+    f.pr = Some("7".into());
+    assert_eq!(attention(&f).detail.as_deref(), Some("PR merged"));
+}
+
+#[test]
 fn ready_progress_or_an_approved_pr_can_merge() {
     let mut f = feature(Progress::Ready, FeatureStatus::Review);
     f.agents = vec![agent("implementer", AgentState::Dead, 0)];

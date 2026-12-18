@@ -171,7 +171,7 @@ first of these that applies, most urgent first:
 |---|---|
 | `asking` | an agent's harness shows a dialog: a question, a permission prompt, a plan to approve, or a startup prompt (folder or hook trust, login) still up a minute after spawn; it stops that agent now, so it outranks even `blocked`, which may be old |
 | `blocked` | status `blocked`: an agent asked you a question |
-| `cleanup` | its PR merged, or it went stale: delete it |
+| `cleanup` | it merged, or it went stale: delete it |
 | `ready` | status `ready`, or PR approved, and no agent busy: merge it |
 | `dead` | an agent's window is gone from an open session, or its harness exited |
 | `unarmed` | an agent sits at its prompt where no message wakes it ([why](#agents-are-message-processors)) |

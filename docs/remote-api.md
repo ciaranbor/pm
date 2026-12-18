@@ -289,7 +289,7 @@ applies; here is each kind's detail:
 |---|---|
 | `asking` | `<agent>: <what it asks>` |
 | `blocked` | `<agent>: <question>`, the agent that set it (in JSON, `agent` and `detail`) |
-| `cleanup` | `PR merged` or `stale` |
+| `cleanup` | `PR merged`, `merged` (no PR), or `stale` |
 | `ready` | the summary's first line, or `PR approved` |
 | `dead` | `<agent>: window missing` or `<agent>: harness exited` |
 | `unarmed` | `<agent>: <cause>` |
