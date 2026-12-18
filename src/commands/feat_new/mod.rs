@@ -13,6 +13,11 @@ use crate::state::project::{ProjectConfig, ProjectEntry};
 use crate::state::scope;
 use crate::{git, tmux};
 
+mod start;
+
+use start::Start;
+pub use start::resolve_base;
+
 /// Derive a feature name from a branch name, replacing `/` with `-`.
 /// If `name_override` is provided, validate it and use that instead. A
 /// feature may not take the main scope's name.
@@ -72,64 +77,6 @@ fn resolve_stdin_context_from(
     match context {
         Some("-") => Ok(Some(read_to_string(stdin)?)),
         other => Ok(other.map(str::to_string)),
-    }
-}
-
-/// Resolve the base branch for a new feature: the explicit `base`, else the
-/// branch checked out at `cwd` (the main worktree when `cwd` is outside the
-/// project), else `main_branch` when HEAD there is detached or not a repo.
-pub fn resolve_base(
-    project_root: &Path,
-    main_branch: &str,
-    base: Option<&str>,
-    cwd: &Path,
-) -> Result<String> {
-    if let Some(b) = base {
-        return Ok(b.to_string());
-    }
-    let main_worktree = paths::main_worktree(project_root);
-    let detect_from = if cwd.starts_with(project_root) {
-        cwd
-    } else {
-        main_worktree.as_path()
-    };
-    Ok(git::head_branch(detect_from).unwrap_or_else(|_| main_branch.to_string()))
-}
-
-/// The remote-tracking ref a new feature's branch starts from instead of
-/// `base`, fetched now, or `None` to start from `base`. `fresh` unset means
-/// fresh when `base` is the main branch and the `fresh_base` config says so;
-/// a fetch that fails then warns and keeps the local `base`, where an
-/// explicit `fresh` fails.
-fn fresh_start(
-    project_root: &Path,
-    main_branch: &str,
-    base: &str,
-    fresh: Option<bool>,
-) -> Result<Option<String>> {
-    let wanted = fresh
-        .unwrap_or_else(|| base == main_branch && crate::state::project::fresh_base(project_root));
-    if !wanted {
-        return Ok(None);
-    }
-    let main_worktree = paths::main_worktree(project_root);
-    let remote = git::branch_remote(&main_worktree, base)?.unwrap_or_else(|| "origin".to_string());
-    let fetched = git::fetch_branch(&main_worktree, &remote, base).map_err(|e| match e {
-        PmError::Git(said) => said,
-        other => other.to_string(),
-    });
-    match fetched {
-        Ok(()) => Ok(Some(format!("{remote}/{base}"))),
-        Err(e) if fresh == Some(true) => Err(PmError::Git(format!(
-            "--fresh could not fetch '{base}' from '{remote}': {e}"
-        ))),
-        Err(e) => {
-            eprintln!(
-                "warning: fresh_base: could not fetch '{base}' from '{remote}', \
-                 starting from the local '{base}': {e}"
-            );
-            Ok(None)
-        }
     }
 }
 
@@ -242,19 +189,16 @@ pub fn feat_new(params: &FeatNewParams<'_>) -> Result<String> {
     // Resolve context upfront (file contents or literal text)
     let resolved_context = params.context.map(resolve_context).transpose()?;
 
-    // Resolve base branch (explicit, or detected from the agent's worktree or the CWD)
     let main_branch = ProjectEntry::load(params.projects_dir, project_name)?.main_branch;
-    let cwd = paths::agent_dir()?;
-    let base = match params.fresh {
-        Some(true) => Some(main_branch.as_str()),
-        _ => params.base,
-    };
-    let resolved_base = resolve_base(params.project_root, &main_branch, base, &cwd)?;
-    let fresh_start = fresh_start(
+    let Start {
+        base: resolved_base,
+        fresh: fresh_start,
+    } = start::resolve(
         params.project_root,
         &main_branch,
-        &resolved_base,
+        params.base,
         params.fresh,
+        &paths::agent_dir()?,
     )?;
 
     // Step 1: Write state with status = initializing
