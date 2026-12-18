@@ -26,7 +26,7 @@ pub enum ServeCommands {
     Install {
         /// Loopback port to listen on, saved as `[serve] port`
         #[arg(long)]
-        port: Option<u16>,
+        port: Option<std::num::NonZeroU16>,
         /// Tailnet HTTPS port `tailscale serve` puts the server on, saved as
         /// `[serve] https_port` (default 443); pm's entry on the port it was
         /// on is turned off

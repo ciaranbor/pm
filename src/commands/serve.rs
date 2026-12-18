@@ -100,7 +100,7 @@ pub fn configured_port(config_dir: &std::path::Path) -> u16 {
     crate::state::project::GlobalConfig::load(config_dir)
         .ok()
         .and_then(|c| c.serve.port)
-        .unwrap_or(DEFAULT_PORT)
+        .map_or(DEFAULT_PORT, std::num::NonZeroU16::get)
 }
 
 /// The tailnet HTTPS port: `[serve] https_port` in the global config at

@@ -150,7 +150,7 @@ fn print_pairing(pairing: &Pairing) -> Result<()> {
 
 /// The ports `pm serve install` was given.
 struct Ports {
-    port: Option<u16>,
+    port: Option<NonZeroU16>,
     https_port: Option<NonZeroU16>,
 }
 

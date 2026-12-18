@@ -7,17 +7,17 @@ use super::*;
 /// subscription JSON it registers.
 fn subscriber(endpoint: &str) -> (web_push_native::p256::SecretKey, [u8; 16], String) {
     use base64ct::{Base64UrlUnpadded, Encoding};
-    use web_push_native::p256::elliptic_curve::sec1::ToEncodedPoint;
+    use web_push_native::p256::elliptic_curve::sec1::ToSec1Point;
     let mut bytes = [0u8; 32];
     getrandom::fill(&mut bytes).unwrap();
     let secret = web_push_native::p256::SecretKey::from_slice(&bytes).unwrap();
     let mut auth = [0u8; 16];
     getrandom::fill(&mut auth).unwrap();
-    let p256dh = secret.public_key().to_encoded_point(false);
+    let p256dh = secret.public_key().to_uncompressed_point();
     let json = serde_json::json!({
         "endpoint": endpoint,
         "keys": {
-            "p256dh": Base64UrlUnpadded::encode_string(p256dh.as_bytes()),
+            "p256dh": Base64UrlUnpadded::encode_string(&p256dh),
             "auth": Base64UrlUnpadded::encode_string(&auth),
         },
     });

@@ -105,14 +105,11 @@ fn builder(push: &Push) -> std::result::Result<WebPushBuilder, String> {
         .ok()
         .and_then(|bytes| p256::PublicKey::from_sec1_bytes(&bytes).ok())
         .ok_or("keys.p256dh is no P-256 public key")?;
-    let auth = Base64UrlUnpadded::decode_vec(push.auth.trim_end_matches('='))
+    let auth: Auth = Base64UrlUnpadded::decode_vec(push.auth.trim_end_matches('='))
         .ok()
-        .filter(|bytes| bytes.len() == 16)
+        .and_then(|bytes| bytes.try_into().ok())
         .ok_or("keys.auth is no 16-byte secret")?;
-    Ok(
-        WebPushBuilder::new(endpoint, p256dh, Auth::clone_from_slice(&auth))
-            .with_valid_duration(TTL),
-    )
+    Ok(WebPushBuilder::new(endpoint, p256dh, auth).with_valid_duration(TTL))
 }
 
 /// What a push says: a transition without its detail, which may be long
