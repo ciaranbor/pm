@@ -13,7 +13,8 @@
 //! one not yet shown). The hook ends without printing anything once its
 //! dialog closes another way:
 //!
-//! - its harness ends it, or is gone ([`hook_process`]): Claude Code
+//! - its harness ends it, or is gone
+//!   ([`hook_process`](crate::commands::hook_process)): Claude Code
 //!   signals the hook of a dialog rejected or cancelled at the terminal,
 //!   and opencode's plugin that of an ask settled at the TUI;
 //! - the waiting hook closes its record, on the event that says it was
@@ -37,7 +38,7 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use crate::commands::agent_input::{self, Refusal};
-use crate::commands::hook_process::{self, Caller, Signals};
+use crate::commands::hook_process::{Caller, Signals};
 use crate::commands::{hooks_waiting, running_agents};
 use crate::error::Result;
 use crate::harness::Harness;
@@ -192,7 +193,7 @@ pub fn open_dialogs(
 /// Whether `record`'s dialog is still held: by its hook, alive, or, for a
 /// dialog answered by typing, by its harness until it closes.
 fn held(record: &DialogRecord) -> bool {
-    record.pid.is_none_or(hook_process::pid_alive)
+    record.pid.is_none_or(crate::process::pid_alive)
 }
 
 /// Close the agent's dialogs that are answered by typing, as its harness
@@ -308,7 +309,7 @@ pub fn answer(
     loop {
         let pending = runtime::answer_pending(project_root, scope, agent, id);
         let held = runtime::read_dialog(project_root, scope, agent, id).is_some();
-        let hook_alive = hook_process::pid_alive(pid);
+        let hook_alive = crate::process::pid_alive(pid);
         if !held && runtime::dialog_answer_taken(project_root, scope, agent, id) {
             return Ok(Answered::Taken);
         }

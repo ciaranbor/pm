@@ -145,22 +145,12 @@ fn remove_abandoned_temps(dir: &Path) -> Result<()> {
         if entry.file_type()?.is_dir() {
             remove_abandoned_temps(&path)?;
         } else if atomic_temp_writer(&entry.file_name().to_string_lossy())
-            .is_some_and(|pid| !process_alive(pid))
+            .is_some_and(|pid| !crate::process::pid_alive(pid))
         {
             absent_if_vanished(std::fs::remove_file(&path).map_err(Into::into))?;
         }
     }
     Ok(())
-}
-
-pub fn process_alive(pid: u32) -> bool {
-    let Ok(pid) = libc::pid_t::try_from(pid) else {
-        return false;
-    };
-    // Safety: signal 0 delivers nothing; it only checks the pid.
-    let sent = unsafe { libc::kill(pid, 0) };
-    // EPERM is a live process owned by someone else.
-    sent == 0 || std::io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH)
 }
 
 static TMP_COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);

@@ -5,8 +5,10 @@
 //!
 //! Several waiters sweep the store at once
 //! ([`msg_scheduled`](crate::commands::msg_scheduled)): one claims a due
-//! send by renaming `<id>.json` to `<id>.json.<pid>`, and the others find
-//! it gone. A claim whose process died is unclaimed again.
+//! send by renaming `<id>.json` to `<id>.json.<pid>.<start>`, and the
+//! others find it gone. A claim whose process died is unclaimed again; the
+//! start time ([`Process`]) keeps a later process given the dead one's pid
+//! from holding the claim.
 
 use std::path::{Path, PathBuf};
 
@@ -15,7 +17,8 @@ use serde::{Deserialize, Serialize};
 
 use super::{created, root};
 use crate::error::{PmError, Result};
-use crate::fs_utils::{process_alive, write_atomic};
+use crate::fs_utils::write_atomic;
+use crate::process::Process;
 
 const DIR: &str = ".scheduled";
 const EXT: &str = ".json";
@@ -88,9 +91,9 @@ pub fn schedule(project_root: &Path, mut send: Scheduled) -> Result<Scheduled> {
     Ok(send)
 }
 
-/// Each stored file: its path, its record, and the pid of the process that
-/// claimed it, if one did. Unreadable files are skipped.
-fn entries(project_root: &Path) -> Result<Vec<(PathBuf, Scheduled, Option<u32>)>> {
+/// Each stored file: its path, its record, and the process that claimed
+/// it, if one did. Unreadable files are skipped.
+fn entries(project_root: &Path) -> Result<Vec<(PathBuf, Scheduled, Option<Process>)>> {
     let read = match std::fs::read_dir(dir(project_root)) {
         Ok(read) => read,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
@@ -103,9 +106,9 @@ fn entries(project_root: &Path) -> Result<Vec<(PathBuf, Scheduled, Option<u32>)>
             continue;
         };
         let claimer = match name.split_once(&format!("{EXT}.")) {
-            Some((_, pid)) => match pid.parse() {
-                Ok(pid) => Some(pid),
-                Err(_) => continue,
+            Some((_, claim)) => match parse_claim(claim) {
+                Some(process) => Some(process),
+                None => continue,
             },
             None if name.ends_with(EXT) => None,
             None => continue,
@@ -119,6 +122,26 @@ fn entries(project_root: &Path) -> Result<Vec<(PathBuf, Scheduled, Option<u32>)>
         entries.push((path, send, claimer));
     }
     Ok(entries)
+}
+
+/// The claim suffix naming `process`; without a start time when none
+/// could be read.
+fn claim_suffix(process: Process) -> String {
+    match process.started {
+        Some(started) => format!("{}.{started}", process.pid),
+        None => process.pid.to_string(),
+    }
+}
+
+fn parse_claim(suffix: &str) -> Option<Process> {
+    let (pid, started) = match suffix.split_once('.') {
+        Some((pid, started)) => (pid, Some(started.parse().ok()?)),
+        None => (suffix, None),
+    };
+    Some(Process {
+        pid: pid.parse().ok()?,
+        started,
+    })
 }
 
 /// Every stored send, soonest due first.
@@ -155,7 +178,7 @@ pub fn remove(project_root: &Path, prefix: &str) -> Result<Scheduled> {
     };
     let delivering =
         || PmError::Messaging(format!("Scheduled send '{}' is being delivered", send.id));
-    if claimer.is_some_and(process_alive) {
+    if claimer.is_some_and(|c| c.alive()) {
         return Err(delivering());
     }
     match std::fs::remove_file(&path) {
@@ -170,16 +193,14 @@ pub fn remove(project_root: &Path, prefix: &str) -> Result<Scheduled> {
 /// Claim every send due by `now` that has not failed, soonest due first:
 /// unclaimed ones, and those whose claimer died.
 pub fn claim_due(project_root: &Path, now: Timestamp) -> Result<Vec<Claimed>> {
-    let own = std::process::id();
+    let own = Process::current();
     let mut claimed = Vec::new();
     for (path, send, claimer) in entries(project_root)? {
-        if send.due > now
-            || send.failed.is_some()
-            || claimer.is_some_and(|pid| pid == own || process_alive(pid))
+        if send.due > now || send.failed.is_some() || claimer.is_some_and(|c| c == own || c.alive())
         {
             continue;
         }
-        let ours = dir(project_root).join(format!("{}{EXT}.{own}", send.id));
+        let ours = dir(project_root).join(format!("{}{EXT}.{}", send.id, claim_suffix(own)));
         match std::fs::rename(&path, &ours) {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
             other => other?,
@@ -290,6 +311,84 @@ mod tests {
         let claimed = claim_due(dir.path(), now).unwrap();
         assert_eq!(claimed.len(), 1);
         assert_eq!(claimed[0].send.id, stored.id);
+    }
+
+    /// Kills and reaps its child when dropped, so a failing test leaves
+    /// no process behind.
+    struct Reaped(std::process::Child);
+
+    impl Drop for Reaped {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
+    fn older(process: Process) -> Process {
+        Process {
+            started: Some(process.started.expect("start time") - 1),
+            ..process
+        }
+    }
+
+    #[test]
+    fn a_claim_whose_pid_was_reused_is_claimed_again_and_can_be_cancelled() {
+        let dir = tempdir().unwrap();
+        let now = Timestamp::now();
+        let reuser = Reaped(
+            std::process::Command::new("sleep")
+                .arg("30")
+                .spawn()
+                .unwrap(),
+        );
+        let live = Process::of(reuser.0.id());
+        let store = super::dir(dir.path());
+        let claim_as = |id: &str, claimer: Process| {
+            let stored = put(dir.path(), id, now);
+            std::fs::rename(
+                store.join(format!("{id}.json")),
+                store.join(format!("{id}.json.{}", claim_suffix(claimer))),
+            )
+            .unwrap();
+            stored
+        };
+
+        let held = claim_as("abc123", live);
+        let bare = claim_as(
+            "bcd234",
+            Process {
+                started: None,
+                ..live
+            },
+        );
+        for id in ["abc", "bcd"] {
+            let err = remove(dir.path(), id).unwrap_err().to_string();
+            assert!(err.contains("being delivered"), "{err}");
+        }
+        assert!(claim_due(dir.path(), now).unwrap().is_empty());
+
+        let stale = claim_as("def456", older(live));
+        let stale_own = claim_as("efa567", older(Process::current()));
+        let mut claimed: Vec<_> = claim_due(dir.path(), now)
+            .unwrap()
+            .into_iter()
+            .map(|c| c.send.id.clone())
+            .collect();
+        claimed.sort();
+        assert_eq!(claimed, [stale.id.clone(), stale_own.id.clone()]);
+
+        claim_as("fed789", older(live));
+        remove(dir.path(), "fed").unwrap();
+        let left: Vec<_> = list(dir.path())
+            .unwrap()
+            .into_iter()
+            .map(|s| s.id)
+            .collect();
+        assert!(!left.contains(&"fed789".to_string()), "{left:?}");
+        assert!(
+            left.contains(&held.id) && left.contains(&bare.id),
+            "{left:?}"
+        );
     }
 
     #[test]

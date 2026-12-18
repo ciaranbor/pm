@@ -16,8 +16,9 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use crate::error::{PmError, Result};
-use crate::fs_utils::{process_alive, write_atomic};
+use crate::fs_utils::write_atomic;
 use crate::launchd;
+use crate::process::pid_alive;
 use crate::state::dirs::{Dirs, XDG_VARS};
 use crate::state::paths;
 use crate::state::serve_files::ServeFiles;
@@ -79,7 +80,7 @@ pub fn install(tmux_server: Option<&str>) -> Result<Installed> {
         }
         if start.elapsed() > WAIT {
             let holder = state
-                .filter(|s| process_alive(s.pid) && state::held(&files).unwrap_or(false))
+                .filter(|s| pid_alive(s.pid) && state::held(&files).unwrap_or(false))
                 .map(|s| s.pid);
             break Err(holder);
         }

@@ -138,16 +138,3 @@ pub fn claude_key(path: &std::path::Path) -> String {
         .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
         .collect()
 }
-
-/// Check whether a pid refers to a live process. Uses `kill(pid, 0)` which
-/// returns 0 for live processes and sets errno to ESRCH for dead ones.
-fn pid_is_alive(pid: u32) -> bool {
-    // Safety: kill with sig=0 performs permission/existence check only.
-    let ret = unsafe { libc::kill(pid as libc::pid_t, 0) };
-    if ret == 0 {
-        return true;
-    }
-    // EPERM means a live process we don't own — still alive. Only ESRCH
-    // indicates the pid is truly gone.
-    std::io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH)
-}
