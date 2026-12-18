@@ -1,3 +1,4 @@
+use std::io::IsTerminal;
 use std::path::Path;
 use std::process::Command;
 
@@ -216,13 +217,19 @@ pub fn attach_session(server: Option<&str>, name: &str) -> Result<()> {
     }
 }
 
-/// Connect the current terminal to `session`. `tmux_env` is the caller's
-/// `$TMUX`: a client of `server` is switched to it; anything else, a pane of
-/// another server included, attaches a fresh client.
-pub fn connect_session(server: Option<&str>, session: &str, tmux_env: Option<&str>) -> Result<()> {
+/// Connect the current terminal to `session`; whether it did. `tmux_env` is
+/// the caller's `$TMUX`: a client of `server` is switched to it; anything
+/// else, a pane of another server included, attaches a fresh client, which
+/// needs a terminal on stdin and stdout, so without both nothing connects.
+pub fn connect_session(
+    server: Option<&str>,
+    session: &str,
+    tmux_env: Option<&str>,
+) -> Result<bool> {
     match tmux_env {
-        Some(env) if names_server(server, env) => switch_client(server, session),
-        _ => attach_session(server, session),
+        Some(env) if names_server(server, env) => switch_client(server, session).map(|()| true),
+        _ if !(std::io::stdin().is_terminal() && std::io::stdout().is_terminal()) => Ok(false),
+        _ => attach_session(server, session).map(|()| true),
     }
 }
 

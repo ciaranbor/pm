@@ -22,11 +22,17 @@ pub(super) fn tmux_server_from_env() -> Option<String> {
         .filter(|s| !s.is_empty())
 }
 
-/// Leave the user in `session` rather than detached.
-pub(super) fn connect(server: Option<&str>, session: &str) {
+/// Leave the user in `session` rather than detached; whether it did. With
+/// no terminal to attach (a script or an agent's tool call) it quietly
+/// doesn't.
+pub(super) fn connect(server: Option<&str>, session: &str) -> bool {
     let tmux_env = std::env::var("TMUX").ok();
-    if let Err(e) = tmux::connect_session(server, session, tmux_env.as_deref()) {
-        eprintln!("warning: could not connect to {session}: {e}");
+    match tmux::connect_session(server, session, tmux_env.as_deref()) {
+        Ok(connected) => connected,
+        Err(e) => {
+            eprintln!("warning: could not connect to {session}: {e}");
+            false
+        }
     }
 }
 
