@@ -17,7 +17,10 @@
 //!   again is told again, and once per conflict, told again only after
 //!   GitHub has found the PR mergeable since. Mergeability GitHub has yet
 //!   to compute changes nothing. A feature whose session is closed is not
-//!   told — a send would reopen it — and so is told once it is open again.
+//!   told — a send would reopen it — and so is told once it is open again;
+//! - announces a ready feature to `main` again once checks that failed all
+//!   pass ([`ready_notice::reannounce`]); a head with no checks yet, as
+//!   just after a push, has not passed them.
 //!
 //! No timer process runs it. Every waiter of the project checks at its
 //! sweep whether a poll is [`due`] — [`INTERVAL`] since the last, or
@@ -33,7 +36,7 @@ use std::path::Path;
 use jiff::{SignedDuration, Timestamp};
 
 use super::agent_send::{Home, Sender, send_as};
-use super::{feat_sync, ship_gate};
+use super::{feat_sync, ready_notice, ship_gate};
 use crate::error::{PmError, Result};
 use crate::gh::{self, Mergeable, OpenPr, PrInfo};
 use crate::state::feature::{FeatureState, FeatureStatus};
@@ -237,6 +240,25 @@ impl Poll<'_> {
             }
             Some(_) => {}
             None => watch.ci_told = None,
+        }
+        if !watch.failing.is_empty() {
+            watch.ci_red = true;
+        } else if watch.ci_red && watch.pending.is_empty() && watch.checks > 0 {
+            let why = format!("PR #{}'s checks pass again after failing.", feature.pr);
+            match ready_notice::reannounce(self.project_root, name, SENDER, &why, self.tmux_server)
+            {
+                Ok(told) => {
+                    watch.ci_red = false;
+                    if told {
+                        lines.push(format!(
+                            "  {name}: checks pass again; announced to main again"
+                        ));
+                    }
+                }
+                Err(e) => lines.push(format!(
+                    "  {name}: checks pass again; could not tell main: {e}"
+                )),
+            }
         }
         if watch.conflicting && !watch.conflict_told {
             let body = conflict_message(&feature.pr, &watch.base);

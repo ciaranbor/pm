@@ -427,7 +427,8 @@ PR as `pm feat sync` would, and shows a PR whose checks fail or that
 conflicts with its base as `ci-failing` or `conflicts`, never `ready`. It
 messages the feature's summary owner once per failure — again after a new
 push fails — and once per conflict, but not while the feature's session is
-closed; it never messages `main`. The summary owner is the workflow's
+closed. It messages `main` only to announce a `ready` feature again once
+its failing checks all pass. The summary owner is the workflow's
 `summary_owner` ([Workflows and agents](#workflows-and-agents)); `pm doctor`
 names a feature whose workflow has none, and a poll that could not reach
 GitHub.
