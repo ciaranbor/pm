@@ -347,7 +347,8 @@ asks which one the supervisor runs on (`--harness` skips that question),
 and saves the answer as `[agents.harness] supervisor`.
 Then it creates the home project and leaves you in its `home/main`
 session with the supervisor, which starts by onboarding you. Run it again
-any time: once home exists it just opens home.
+any time: once home exists it just opens home, and a home that `pm delete`
+left on disk is taken back with what its `main/` holds.
 
 Home is an ordinary project at `$XDG_DATA_HOME/pm/home` (default
 `~/.local/share/pm/home`). Its `main/` is an empty repo, and its

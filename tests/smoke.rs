@@ -85,8 +85,8 @@ fn init_starts_main_in_the_main_session() {
 }
 
 /// Catches: `pm onboard` not rooting home under the real XDG data dir, not
-/// starting the supervisor in home's main session, or launching it without
-/// the real config dir to edit.
+/// starting the supervisor in home's main session, launching it without
+/// the real config dir to edit, or refusing the home `pm delete` leaves.
 #[test]
 #[ignore]
 fn onboard_starts_the_supervisor_in_home() {
@@ -128,6 +128,23 @@ fn onboard_starts_the_supervisor_in_home() {
         .success()
         .stdout(predicate::str::contains("Opening home"));
     assert_eq!(s.window_names("home/main"), ["supervisor"]);
+
+    s.pm(&home.join("main"))
+        .args(["agent", "stop", "supervisor", "--force"])
+        .assert()
+        .success();
+    s.pm(s.home())
+        .args(["delete", "--project", "home", "--yes"])
+        .assert()
+        .success();
+    s.pm(s.home())
+        .args(["onboard", "--harness", "claude-code"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("Took back home"))
+        .stdout(predicate::str::contains("Spawned agent 'supervisor'"));
+    let records = s.argv_records("supervisor", 2);
+    assert_eq!(Path::new(&records[1].cwd), home.join("main"));
 }
 
 /// Catches: `pm notes` not finding its editor in the inherited env — an

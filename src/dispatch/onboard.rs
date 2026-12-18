@@ -5,7 +5,7 @@ use std::io::{BufRead, IsTerminal, Write};
 use std::path::{Path, PathBuf};
 
 use pm::commands;
-use pm::commands::onboard::{self, Readiness};
+use pm::commands::onboard::{self, Found, Readiness};
 use pm::commands::skills::GlobalStore;
 use pm::error::{PmError, Result};
 use pm::harness::Harness;
@@ -19,7 +19,7 @@ pub(super) fn run(harness: Option<Harness>, server: Option<&str>) -> Result<()> 
     let projects_dir = paths::global_projects_dir()?;
     let root = onboard::home_root(&dirs);
     let root = match onboard::find(&projects_dir, &root)? {
-        Some(root) => {
+        Found::Here(root) => {
             if harness.is_some() {
                 eprintln!(
                     "warning: home exists, so --harness is ignored; `pm config set --global \
@@ -31,8 +31,16 @@ pub(super) fn run(harness: Option<Harness>, server: Option<&str>) -> Result<()> 
             println!("Opening home at {}", display(&root));
             root
         }
-        None => {
-            create(&root, &projects_dir, &dirs.config, harness, server)?;
+        found @ (Found::Leftover | Found::Absent) => {
+            let leftover = found == Found::Leftover;
+            create(
+                &root,
+                leftover,
+                &projects_dir,
+                &dirs.config,
+                harness,
+                server,
+            )?;
             root
         }
     };
@@ -63,9 +71,11 @@ pub(super) fn run(harness: Option<Harness>, server: Option<&str>) -> Result<()> 
     Ok(())
 }
 
-/// Choose the supervisor's harness and create home at `root`.
+/// Choose the supervisor's harness and create home at `root`, or take back
+/// the `leftover` one there.
 fn create(
     root: &Path,
+    leftover: bool,
     projects_dir: &Path,
     config_dir: &Path,
     harness: Option<Harness>,
@@ -106,8 +116,13 @@ fn create(
     for line in onboard::set_harness(config_dir, chosen)? {
         println!("{line}");
     }
-    onboard::create(root, projects_dir, &store, server)?;
-    println!("Created home at {}", display(root));
+    if leftover {
+        onboard::adopt(root, projects_dir, &store, server)?;
+        println!("Took back home at {}", display(root));
+    } else {
+        onboard::create(root, projects_dir, &store, server)?;
+        println!("Created home at {}", display(root));
+    }
     Ok(())
 }
 
