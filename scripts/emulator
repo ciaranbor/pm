@@ -34,6 +34,8 @@ Usage: scripts/emulator [-n NAME] COMMAND [ARGS]
   adb ARGS...           adb against this instance
   install APK           install APK, granting its runtime permissions
   launch                start the pm app
+  poll                  run the app's poll for notifications once, now,
+                        even with a push subscription (debug builds)
   reverse PORT          make the emulator's 127.0.0.1:PORT reach the
                         host's 127.0.0.1:PORT
   pair -s SANDBOX -p PORT [--device D]
@@ -50,7 +52,19 @@ Usage: scripts/emulator [-n NAME] COMMAND [ARGS]
                         dump order
   tap [--nth N] --class CLASS
                         tap the node of class CLASS, likewise
+  tap --at X Y          tap the pixel X Y
+  double-tap [--nth N] TEXT | --class CLASS | --at X Y
+                        two taps in quick succession on a node, as tap
+                        picks it, or on a pixel
+  pinch [--at X Y] [--ms MS] FROM TO
+                        two fingers on a horizontal line through X Y
+                        (default: the screen's center) move from FROM to
+                        TO pixels apart over about MS ms (default 500):
+                        FROM < TO zooms in. Portrait only
   type TEXT             type TEXT into the focused field
+  paste FILE            paste FILE's text (UTF-8) into the focused field
+                        through the clipboard, as one paste; the first
+                        paste builds a helper with the SDK's d8 and a JDK
   screenshot FILE       save a PNG of the screen
 
   -n NAME   instance name (default: "default", or $PM_EMULATOR); give each
@@ -290,6 +304,10 @@ up() {
   fi
   eadb shell svc power stayon true >/dev/null 2>&1 || true
   eadb shell wm dismiss-keyguard >/dev/null 2>&1 || true
+  # The virtual touchscreen reports stylus buttons, so after touches sent
+  # through the console the keyboard opens its handwriting tutorial over
+  # the app at the next text field.
+  eadb shell settings put secure stylus_handwriting_enabled 0 >/dev/null 2>&1 || true
   echo "emulator: $serial up" >&2
 }
 
@@ -498,17 +516,33 @@ centers() {
   ' "$1" "$2"
 }
 
-tap() {
-  local attrs="text|content-desc" value="" nth="" found count xy
+# Whether every argument is a whole number.
+numbers() {
+  local n
+  for n in "$@"; do case $n in ""|*[!0-9]*) return 1 ;; esac; done
+}
+
+# Sets xy to the "X Y" a tap or double-tap aims at: --at X Y, or a node
+# picked as `tap` documents.
+aim() {
+  local attrs="text|content-desc" value="" nth="" found count
+  xy=""
   while [ "$#" -gt 0 ]; do
     case $1 in
+      --at) [ "$#" -ge 3 ] || die "--at needs X and Y"
+            numbers "$2" "$3" || die "--at takes pixel coordinates"
+            xy="$2 $3"; shift 3 ;;
       --class) [ "$#" -ge 2 ] || die "--class needs a value"; attrs=class; value=$2; shift 2 ;;
       --nth) [ "$#" -ge 2 ] || die "--nth needs a value"; nth=$2; shift 2 ;;
-      *) [ -z "$value" ] || die "tap takes one TEXT (quote text with spaces)"; value=$1; shift ;;
+      *) [ -z "$value" ] || die "one TEXT only (quote text with spaces)"; value=$1; shift ;;
     esac
   done
-  [ -n "$value" ] || die "tap: no text"
-  case $nth in *[!0-9]*) die "--nth takes a number" ;; esac
+  if [ -n "$xy" ]; then
+    [ -z "$value" ] && [ -z "$nth" ] || die "--at or a node, not both"
+    return
+  fi
+  [ -n "$value" ] || die "no text"
+  [ -z "$nth" ] || numbers "$nth" || die "--nth takes a number"
   found=$(centers "$attrs" "$value")
   count=$(grep -c . <<<"$found" || true)
   [ "$count" -gt 0 ] || die "no node with ${attrs//|/ or } '$value' on screen"
@@ -518,15 +552,176 @@ tap() {
   fi
   xy=$(sed -n "${nth}p" <<<"$found")
   [ -n "$xy" ] || die "only $count nodes with ${attrs//|/ or } '$value' on screen"
+}
+
+tap() {
+  aim "$@"
   # shellcheck disable=SC2086
   eadb shell input tap $xy
 }
 
-# `input text` reads %s as a space and runs through the device's shell.
-type_text() {
-  local t=${1// /%s}
-  t=${t//\'/\'\\\'\'}
-  eadb shell "input text '$t'"
+# Touches go in through the emulator console, as the touchscreen's own
+# events: `input` has one pointer, and the shell user may not write
+# /dev/input. The console's axes run 0-32767 across the screen in its
+# natural (portrait) orientation; screen_size sets the pixels they span.
+screen_size() {
+  local size
+  size=$(eadb shell wm size | tr -d '\r' | sed -n 's/^[A-Za-z]* size: //p' | tail -n1)
+  width=${size%x*}
+  height=${size#*x}
+  case $width$height in ""|*[!0-9]*) die "cannot read the screen size: $size" ;; esac
+}
+
+contact=0
+# One frame of touches, each "SLOT down|move X Y" or "SLOT up".
+touch_frame() {
+  local events=() t slot what x y out
+  for t in "$@"; do
+    read -r slot what x y <<<"$t"
+    events+=("EV_ABS:ABS_MT_SLOT:$slot")
+    case $what in
+      up) events+=("EV_ABS:ABS_MT_TRACKING_ID:-1"); continue ;;
+      down) contact=$((contact + 1))
+            events+=("EV_ABS:ABS_MT_TRACKING_ID:$contact" "EV_ABS:ABS_MT_TOOL_TYPE:0") ;;
+    esac
+    events+=("EV_ABS:ABS_MT_POSITION_X:$((x * 32767 / (width - 1)))"
+      "EV_ABS:ABS_MT_POSITION_Y:$((y * 32767 / (height - 1)))" "EV_ABS:ABS_MT_PRESSURE:50")
+  done
+  out=$(eadb emu event send "${events[@]}" EV_SYN:0:0 | tr -d '\r')
+  case $out in *KO*) die "the console refused a touch: $out" ;; esac
+}
+
+# Fails unless pixel X Y is on the screen screen_size read.
+on_screen_xy() {
+  [ "$1" -lt "$width" ] && [ "$2" -lt "$height" ] \
+    || die "$1 $2 is off the screen (${width}x$height)"
+}
+
+double_tap() {
+  local x y
+  aim "$@"
+  read -r x y <<<"$xy"
+  screen_size
+  on_screen_xy "$x" "$y"
+  touch_frame "0 down $x $y"; sleep 0.04; touch_frame "0 up"
+  sleep 0.08
+  touch_frame "0 down $x $y"; sleep 0.04; touch_frame "0 up"
+}
+
+pinch() {
+  local cx="" cy="" from="" to="" ms=500 steps i d pause
+  while [ "$#" -gt 0 ]; do
+    case $1 in
+      --at) [ "$#" -ge 3 ] || die "--at needs X and Y"
+            numbers "$2" "$3" || die "--at takes pixel coordinates"
+            cx=$2; cy=$3; shift 3 ;;
+      --ms) [ "$#" -ge 2 ] || die "--ms needs a value"
+            numbers "$2" || die "--ms takes milliseconds"
+            ms=$2; shift 2 ;;
+      *) if [ -z "$from" ]; then from=$1; elif [ -z "$to" ]; then to=$1
+         else die "pinch takes FROM and TO"; fi; shift ;;
+    esac
+  done
+  [ -n "$to" ] || die "pinch needs FROM and TO"
+  numbers "$from" "$to" || die "pinch takes FROM and TO in whole pixels"
+  screen_size
+  cx=${cx:-$((width / 2))}
+  cy=${cy:-$((height / 2))}
+  on_screen_xy "$cx" "$cy"
+  for d in "$from" "$to"; do
+    [ "$((cx - d / 2))" -ge 0 ] && [ "$((cx + d / 2))" -lt "$width" ] \
+      || die "fingers $d px apart around x=$cx leave the screen (width $width)"
+  done
+  steps=$((ms / 20))
+  [ "$steps" -ge 2 ] || steps=2
+  pause=$(awk "BEGIN { print $ms / $steps / 1000 }")
+  touch_frame "0 down $((cx - from / 2)) $cy" "1 down $((cx + from / 2)) $cy"
+  for (( i = 1; i <= steps; i++ )); do
+    sleep "$pause"
+    d=$((from + (to - from) * i / steps))
+    touch_frame "0 move $((cx - d / 2)) $cy" "1 move $((cx + d / 2)) $cy"
+  done
+  touch_frame "0 up" "1 up"
+}
+
+# Puts stdin on the device's clipboard as plain text, run by app_process as
+# the shell user: no shell command sets the clipboard. setPrimaryClip's
+# parameters differ by release; past the clip come the calling package,
+# then an attribution tag, then the user and device ids.
+clip_source() {
+  cat <<'JAVA'
+import android.content.ClipData;
+import android.os.IBinder;
+import java.io.ByteArrayOutputStream;
+import java.lang.reflect.Method;
+import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
+
+public final class Clip {
+    public static void main(String[] args) throws Exception {
+        ByteArrayOutputStream in = new ByteArrayOutputStream();
+        byte[] buf = new byte[65536];
+        for (int n; (n = System.in.read(buf)) > 0; ) in.write(buf, 0, n);
+        String text = new String(in.toByteArray(), StandardCharsets.UTF_8);
+        ClipData clip = ClipData.newPlainText(null, text);
+        IBinder binder = (IBinder) Class.forName("android.os.ServiceManager")
+                .getMethod("getService", String.class).invoke(null, "clipboard");
+        Object service = Class.forName("android.content.IClipboard$Stub")
+                .getMethod("asInterface", IBinder.class).invoke(null, binder);
+        for (Method m : service.getClass().getMethods()) {
+            if (!m.getName().equals("setPrimaryClip")) continue;
+            Class<?>[] types = m.getParameterTypes();
+            Object[] values = new Object[types.length];
+            boolean named = false;
+            for (int i = 0; i < types.length; i++) {
+                if (types[i] == ClipData.class) values[i] = clip;
+                else if (types[i] == String.class) {
+                    values[i] = named ? null : "com.android.shell";
+                    named = true;
+                } else if (types[i] == int.class) values[i] = 0;
+                else throw new IllegalStateException("setPrimaryClip" + Arrays.toString(types));
+            }
+            m.invoke(service, values);
+            System.out.println(text.length());
+            return;
+        }
+        throw new IllegalStateException("no setPrimaryClip on " + service.getClass());
+    }
+}
+JAVA
+}
+
+# The helper's dex, built once per version of its source.
+clip_dex() {
+  local sum out jar d8 work jdk
+  sum=$(clip_source | shasum | cut -c1-12)
+  out=$state_root/.clip/$sum.dex
+  if [ ! -s "$out" ]; then
+    jdk=$(java_home) || exit 1
+    jar=$(ls -d "$sdk"/platforms/*/android.jar 2>/dev/null | sort -V | tail -n1)
+    d8=$(ls -d "$sdk"/build-tools/*/d8 2>/dev/null | sort -V | tail -n1)
+    [ -n "$jar" ] && [ -n "$d8" ] || die "paste needs an SDK platform and build-tools (android.jar, d8) in $sdk"
+    work=$(mktemp -d)
+    clip_source > "$work/Clip.java"
+    "$jdk/bin/javac" --release 17 -nowarn -cp "$jar" -d "$work" "$work/Clip.java" >&2 \
+      && JAVA_HOME=$jdk "$d8" --min-api 30 --output "$work" "$work/Clip.class" >&2 \
+      || { rm -rf "$work"; die "could not build the clipboard helper"; }
+    mkdir -p "${out%/*}"
+    mv "$work/classes.dex" "$out"
+    rm -rf "$work"
+  fi
+  echo "$out"
+}
+
+paste_file() {
+  local dex n
+  [ -f "$1" ] || die "no file $1"
+  dex=$(clip_dex)
+  eadb push "$dex" /data/local/tmp/pm-clip.dex >/dev/null 2>&1 || die "could not push the clipboard helper"
+  n=$(eadb shell 'CLASSPATH=/data/local/tmp/pm-clip.dex app_process / Clip' < "$1" | tr -d '\r' | tail -n1)
+  case $n in ""|*[!0-9]*) die "could not set the clipboard: $n" ;; esac
+  eadb shell input keyevent KEYCODE_PASTE
+  echo "emulator: pasted $n characters" >&2
 }
 
 pair() {
@@ -603,6 +798,11 @@ case $cmd in
   adb) require_up; eadb "$@" ;;
   install) require_up; [ "$#" -eq 1 ] || die "install APK"; eadb install -r -g "$1" ;;
   launch) require_up; launch ;;
+  poll) require_up
+        case $(eadb shell am broadcast -n "$package/.push.PollNowReceiver") in
+          *result=-1*) ;;
+          *) die "the app's poll receiver did not answer: is a debug build installed?" ;;
+        esac ;;
   reverse) require_up; [ "$#" -eq 1 ] || die "reverse PORT"
            eadb reverse "tcp:$1" "tcp:$1" >/dev/null ;;
   pair) require_up; pair "$@" ;;
@@ -611,6 +811,9 @@ case $cmd in
       if [ "$#" -ge 1 ]; then eadb exec-out cat /sdcard/pm-ui.xml > "$1"
       else eadb exec-out cat /sdcard/pm-ui.xml; echo; fi ;;
   tap) require_up; tap "$@" ;;
+  double-tap) require_up; double_tap "$@" ;;
+  pinch) require_up; pinch "$@" ;;
+  paste) require_up; [ "$#" -eq 1 ] || die "paste FILE"; paste_file "$1" ;;
   type) require_up; [ "$#" -eq 1 ] || die "type TEXT"; type_text "$1" ;;
   screenshot) require_up; [ "$#" -eq 1 ] || die "screenshot FILE"
               eadb exec-out screencap -p > "$1" ;;
