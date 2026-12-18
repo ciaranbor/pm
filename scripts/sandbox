@@ -77,11 +77,14 @@ open; so are `launchctl` (always: launchd's domain is the user's),
 `tailscale` (always: a fake tailnet kept as files under $HOME/tailscale, not
 connected until `tailscale connect`; scripts/tailscale-shim.py says how to
 drive it), and `gh` (always: a fake GitHub kept as files under $HOME/gh;
-scripts/gh-shim.py says how to drive it). `run` and `shell`
-unset TMUX (the caller's names the real server); windows on the sandbox
-server get their own TMUX from tmux, as in production. Nor does the sandbox
-inherit what a harness session sets for its processes (CLAUDECODE,
-CLAUDE_CODE_*, CODEX_*, OPENCODE*), or a sandbox agent run from inside
+scripts/gh-shim.py says how to drive it). `tmux` is a wrapper that always
+targets the sandbox's server and refuses a -L/-S naming another, and the
+sandbox unsets the caller's TMUX and TMUX_PANE, which name the real server
+(and ZDOTDIR, whose rc files could put the real tmux back first on PATH);
+windows on the sandbox server get their own TMUX from tmux, as in
+production. An absolute path to tmux still reaches the default server. Nor
+does the sandbox inherit what a harness session sets for its processes
+(CLAUDECODE, CLAUDE_CODE_*, CODEX_*, OPENCODE*), or a sandbox agent run from inside
 Claude Code would take the caller's messaging socket as its wake channel;
 credentials (CLAUDE_CODE_OAUTH_TOKEN, CLAUDE_CODE_USE_*, CODEX_API_KEY) pass
 through.
@@ -128,7 +131,20 @@ case $name in
 esac
 
 tmpbase=$(cd "${TMPDIR:-/tmp}" && pwd -P)
-sockdir="${TMUX_TMPDIR:-/tmp}/tmux-$(id -u)"
+# Resolved as tmux resolves it (/tmp is a link on macOS), so the wrapper
+# can match a -S path tmux reports.
+sockbase=$(cd "${TMUX_TMPDIR:-/tmp}" 2>/dev/null && pwd -P) || sockbase=${TMUX_TMPDIR:-/tmp}
+sockdir="$sockbase/tmux-$(id -u)"
+# The tmux binary, never a sandbox's own wrapper (when run from inside one).
+real_tmux=$(
+  IFS=:
+  set -f
+  for d in $PATH; do
+    case ${d%/} in "$tmpbase"/pm-test-home-*/bin) continue ;; esac
+    [ -f "$d/tmux" ] && [ -x "$d/tmux" ] && { echo "$d/tmux"; break; }
+  done
+)
+[ -n "$real_tmux" ] || die "no tmux on PATH"
 caller_path=$PATH caller_agent=${PM_AGENT_NAME:-}
 
 # A real sandbox's Claude Code token: exported (so it reaches the tmux
@@ -164,7 +180,7 @@ select_sandbox() {
   home="$tmpbase/pm-test-home-$name"
   server="pm-test-$name"
   socket="$sockdir/$server"
-  sandbox_env=(-u TMUX -u XDG_CONFIG_HOME -u XDG_DATA_HOME -u XDG_STATE_HOME
+  sandbox_env=(-u TMUX -u TMUX_PANE -u ZDOTDIR -u XDG_CONFIG_HOME -u XDG_DATA_HOME -u XDG_STATE_HOME
     -u XDG_CACHE_HOME -u XDG_RUNTIME_DIR -u PM_AGENT_NAME -u PM_AGENT_WORKTREE -u PM_OPENCODE_SESSION
     -u GIT_CONFIG_GLOBAL -u GIT_AUTHOR_NAME -u GIT_AUTHOR_EMAIL
     -u GIT_COMMITTER_NAME -u GIT_COMMITTER_EMAIL
@@ -175,7 +191,7 @@ select_sandbox() {
 }
 select_sandbox "$name"
 scrubbed() { env "${sandbox_env[@]}" "$@"; }
-stmux() { scrubbed tmux -L "$server" "$@"; }
+stmux() { scrubbed "$real_tmux" -L "$server" "$@"; }
 exists() { [ -d "$home" ]; }
 # The pm `up` installed, recorded as its last step and removed as the first
 # of `down`; empty if the sandbox is incomplete.
@@ -192,6 +208,48 @@ require() {
     || die "sandbox '$name' at $home is incomplete (an interrupted up or down), so its pm build may be missing: scripts/sandbox up -n $name replaces it"
 }
 
+# A bare `tmux` inside the sandbox would reach the default server, the
+# user's: the wrapper first on PATH holds every call to the sandbox's, and
+# refuses one that names another server.
+install_tmux_wrapper() {
+  {
+    echo '#!/usr/bin/env bash'
+    printf 'real=%q server=%q socket=%q\n' "$real_tmux" "$server" "$socket"
+    cat <<'SHIM'
+refuse() {
+  echo "tmux (pm sandbox): $1 is not this sandbox's server; a bare tmux reaches $server" >&2
+  exit 1
+}
+i=1
+while [ "$i" -le $# ]; do
+  a=${!i}
+  case $a in ""|-|--|[!-]*) break ;; esac
+  flags=${a#-}
+  while [ -n "$flags" ]; do
+    f=${flags:0:1}
+    flags=${flags:1}
+    case $f in
+      c|f|L|S|T)
+        if [ -z "$flags" ]; then i=$((i + 1)); v=${!i-}; else v=$flags flags=; fi
+        case $f in
+          L) [ "$v" = "$server" ] || refuse "-L $v" ;;
+          S)
+            r=$v
+            if [ -n "$v" ] && d=$(cd "$(dirname "$v")" 2>/dev/null && pwd -P); then
+              r=$d/$(basename "$v")
+            fi
+            [ "$r" = "$socket" ] || refuse "-S $v" ;;
+        esac ;;
+    esac
+  done
+  i=$((i + 1))
+done
+exec "$real" -L "$server" "$@"
+SHIM
+  } > "$home/bin/tmux"
+  chmod +x "$home/bin/tmux"
+}
+
 up() {
   if exists; then
     [ -z "$(installed_pm)" ] || die "sandbox '$name' already exists at $home (down first)"
@@ -205,6 +263,7 @@ up() {
   [ -f "$pm_bin" ] || die "--pm $pm_bin: no such file"
   case $pm_bin in /*) ;; *) pm_bin=$(cd "$(dirname "$pm_bin")" && pwd)/$(basename "$pm_bin") ;; esac
   mkdir -p "$home/bin" "$home/log"
+  install_tmux_wrapper
   # Who made it, for `list` and `prune`.
   printf 'created=%s\nworktree=%s\nagent=%s\n' "$(date +%s)" "$here" "$caller_agent" \
     > "$home/.sandbox"
@@ -496,7 +555,7 @@ stale_reason() {
   local wt
   case ${1%%-*} in ""|*[!0-9]*) ;; *) echo "test run ${1%%-*} exited"; return ;; esac
   [ -d "$tmpbase/pm-test-home-$1" ] || { echo "no HOME"; return; }
-  tmux -L "pm-test-$1" has-session 2>/dev/null || { echo "server not running"; return; }
+  "$real_tmux" -L "pm-test-$1" has-session 2>/dev/null || { echo "server not running"; return; }
   wt=$(meta "$1" worktree)
   [ -z "$wt" ] || [ -d "$wt" ] || echo "worktree $wt gone"
 }
@@ -506,7 +565,7 @@ list() {
   now=$(date +%s)
   printf '%-20s %7s %6s  %-40s %s\n' NAME WINDOWS AGE CREATOR STALE
   for n in $(sandbox_names); do
-    windows=$(tmux -L "pm-test-$n" list-windows -a 2>/dev/null | wc -l | tr -d ' ')
+    windows=$("$real_tmux" -L "pm-test-$n" list-windows -a 2>/dev/null | wc -l | tr -d ' ')
     created=$(meta "$n" created)
     if [ -n "$created" ]; then age="$(( (now - created) / 3600 ))h"; else age="?"; fi
     reason=$(stale_reason "$n")

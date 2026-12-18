@@ -32,7 +32,8 @@ description: Exercise a pm build by hand or end to end without touching the real
   `--real` loads from outside the sandbox (`--help` says where); never copy
   it into the sandbox or print it.
 - `PM_TMUX_SERVER` is what points pm at the private server, named
-  `pm-test-<sandbox name>`. Pass `-L pm-test-<sandbox name>` on any hand-run
+  `pm-test-<sandbox name>`. Inside `run`/`shell`, a bare `tmux` reaches only
+  that server; outside them, pass `-L pm-test-<sandbox name>` on any hand-run
   `tmux` command.
 - `tests/smoke.rs` holds end-to-end scenarios driven through the same
   sandbox (`cargo test --test smoke -- --ignored`); read it for how to drive

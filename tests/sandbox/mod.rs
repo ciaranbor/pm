@@ -14,7 +14,7 @@ use assert_cmd::Command;
 use predicates::prelude::*;
 
 #[path = "../../src/testing/system_ptys.rs"]
-mod system_ptys;
+pub mod system_ptys;
 
 pub const SANDBOX: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/scripts/sandbox");
 
