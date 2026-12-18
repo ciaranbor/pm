@@ -4,7 +4,7 @@ use std::path::Path;
 
 use super::warnings::{
     baseline_capability_warnings, global_config_warning, keychain_warning, registry_warnings,
-    serve_warnings, wake_warnings,
+    serve_warnings, tmux_warning, wake_warnings,
 };
 use super::{Depth, Fix, FixAction, diagnose};
 use crate::commands::feat_delete::{self, CleanupParams};
@@ -155,6 +155,7 @@ fn run(
 ) -> Result<Report> {
     let mut warnings = baseline_capability_warnings(project_root, depth.probe())?;
     warnings.extend(wake_warnings(project_root, depth.probe())?);
+    warnings.extend(tmux_warning(tmux_server));
     warnings.extend(global_config_warning());
     warnings.extend(registry_warnings(projects_dir)?);
     warnings.extend(serve_warnings(depth));
@@ -375,6 +376,25 @@ mod tests {
             "got: {lines:?}"
         );
         assert!(tmux::has_session(server.name(), &session_name).unwrap());
+    }
+
+    #[test]
+    fn a_tmux_out_of_reach_is_warned_of_not_reported_as_missing_sessions() {
+        let dir = tempdir().unwrap();
+        let server = TestServer::own("doctor-unreachable");
+        let (project_path, projects_dir, _) =
+            server.setup_project_with_feature(dir.path(), "login");
+        let blocked = server.block_socket();
+
+        let report = offline(&project_path, &projects_dir, server.name()).unwrap();
+        drop(blocked);
+
+        assert_eq!(report.issue_count(), 0, "{:?}", report.lines());
+        assert!(
+            report.warnings.iter().any(|w| w.contains("not checked")),
+            "{:?}",
+            report.warnings
+        );
     }
 
     #[test]

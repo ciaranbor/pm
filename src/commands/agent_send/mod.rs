@@ -228,9 +228,10 @@ pub fn send_as(
     // stored definition from the registry entry — preserving aliases. Only
     // a heal that happened is reported.
     //
-    // The message is already queued, so a heal failure (e.g. the tmux
-    // socket is unreachable from a sandbox) is not a delivery failure: a
-    // warning, not an error, so the sender never thinks the message was lost.
+    // The message is already queued, so a heal failure is not a delivery
+    // failure: a warning, not an error, so the sender never thinks the
+    // message was lost. From a sandbox that blocks the tmux socket the
+    // recipient's state is unknown, and the warning must not say it is down.
     let mut heal = None;
     let mut warnings = Vec::new();
     match super::agent_spawn::agent_spawn(target_root, feature, recipient, None, None, tmux_server)
@@ -261,9 +262,15 @@ pub fn send_as(
                 e.reason()
             )),
         },
+        Err(PmError::TmuxUnreachable(_)) => warnings.push(format!(
+            "message {index:03} is queued for '{recipient}@{feature}'; whether that agent is \
+             running could not be checked from here, as tmux is out of reach (inside a \
+             sandbox?). A running agent reads it at its next wait: do not resend."
+        )),
         Err(e) => warnings.push(format!(
             "message {index:03} is queued for '{recipient}@{feature}', but its tmux window could \
-             not be respawned: {e}\n  It will be read if and when that agent next runs."
+             not be checked or respawned: {e}\n  It will be read when that agent next waits on \
+             its inbox."
         )),
     }
 

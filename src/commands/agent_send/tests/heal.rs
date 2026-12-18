@@ -170,9 +170,9 @@ fn send_leaves_an_agent_whose_harness_is_still_starting_alone() {
 
 #[test]
 fn send_delivers_when_heal_fails() {
-    // The heal runs after the message is durably queued, so when tmux is
-    // unreachable (the sandboxed-agent case) the send still succeeds and
-    // the message is in the inbox.
+    // The heal runs after the message is durably queued, so when it fails
+    // (here: no tmux server, so no session to open a window in) the send
+    // still succeeds, the message is in the inbox, and the warning says why.
     let dir = tempdir().unwrap();
     let root = setup_project_files(dir.path(), "proj");
     create_agent_definition(&root, "reviewer");
@@ -188,11 +188,10 @@ fn send_delivers_when_heal_fails() {
     );
     registry.save(&agents_dir, "login").unwrap();
 
-    // No tmux server exists under this socket name, so every tmux call
-    // in the heal fails the way an unreachable socket does.
+    // No tmux server exists under this socket name.
     let bogus_server = format!("pm-test-no-server-{}", std::process::id());
 
-    let status = agent_send(
+    let sent = agent_send(
         &root,
         "login",
         None,
@@ -201,16 +200,60 @@ fn send_delivers_when_heal_fails() {
         "heal-test message",
         Some(&bogus_server),
     )
-    .unwrap()
-    .status;
+    .unwrap();
     assert_eq!(
-        status,
+        sent.status,
         "Message 001 sent to 'reviewer' (from 'implementer')"
     );
+    let [warning] = sent.warnings.as_slice() else {
+        panic!("{:?}", sent.warnings);
+    };
+    assert!(warning.contains("is not running"), "{warning}");
 
     let messages_dir = paths::messages_dir(&root);
     let msg = messages::read_at(&messages_dir, "login", "reviewer", "implementer@login", 1)
         .unwrap()
         .unwrap();
     assert_eq!(msg.body.trim(), "heal-test message");
+}
+
+#[test]
+fn a_send_that_cannot_reach_tmux_queues_and_does_not_call_the_recipient_down() {
+    let server = TestServer::own("unreachable");
+    let dir = tempdir().unwrap();
+    let (root, _, feature) = setup_project_with_tmux(dir.path(), &server);
+    create_agent_definition(&root, "reviewer");
+    crate::commands::agent_spawn::agent_spawn(
+        &root,
+        &feature,
+        "reviewer",
+        None,
+        None,
+        server.name(),
+    )
+    .unwrap();
+    let blocked = server.block_socket();
+
+    let sent = agent_send(
+        &root,
+        &feature,
+        None,
+        "reviewer",
+        "implementer",
+        "hi",
+        server.name(),
+    )
+    .unwrap();
+    drop(blocked);
+
+    assert!(sent.heal.is_none());
+    let [warning] = sent.warnings.as_slice() else {
+        panic!("{:?}", sent.warnings);
+    };
+    assert!(warning.contains("do not resend"), "{warning}");
+    assert!(!warning.contains("not running"), "{warning}");
+    assert_eq!(
+        crate::messages::unread_count(&paths::messages_dir(&root), &feature, "reviewer"),
+        1
+    );
 }

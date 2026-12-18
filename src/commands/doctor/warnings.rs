@@ -1,5 +1,5 @@
 //! Project-independent warnings: the global config, the registry,
-//! `pm serve`, the macOS login keychain, and whether each harness can
+//! `pm serve`, the macOS login keychain, tmux's reachability, and whether each harness can
 //! deliver the shared baseline.
 
 use std::path::Path;
@@ -10,6 +10,17 @@ use crate::error::Result;
 use crate::harness::{Harness, Probe};
 use crate::state::paths;
 use crate::state::project::{GlobalConfig, Presence, ProjectEntry, harness_config};
+
+/// tmux out of reach of this process, as from inside a harness's sandbox:
+/// the session and window checks are skipped rather than report every
+/// session missing.
+pub(super) fn tmux_warning(tmux_server: Option<&str>) -> Option<String> {
+    let reason = crate::tmux::unreachable_reason(tmux_server)?;
+    Some(format!(
+        "tmux — can't be reached from here, inside a sandbox? ({reason}): sessions and agent \
+         windows were not checked"
+    ))
+}
 
 /// Warn when the global `config.toml` exists but doesn't parse. Every reader
 /// falls back to defaults on a parse error so that a bad file can never block a

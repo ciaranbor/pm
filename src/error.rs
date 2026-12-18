@@ -120,6 +120,9 @@ pub enum PmError {
     #[error("tmux error: {0}")]
     Tmux(String),
 
+    #[error("tmux server can't be reached from here (inside a sandbox?): {0}")]
+    TmuxUnreachable(String),
+
     #[error("gh error: {0}")]
     Gh(String),
 
