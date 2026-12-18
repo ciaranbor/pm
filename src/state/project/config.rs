@@ -163,7 +163,7 @@ pub struct ServeConfig {
     /// The loopback port `pm serve` listens on (`commands::serve::DEFAULT_PORT`
     /// when unset).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub port: Option<u16>,
+    pub port: Option<std::num::NonZeroU16>,
     /// The tailnet HTTPS port `pm serve install` has `tailscale serve` put
     /// the server on (`commands::serve::DEFAULT_HTTPS_PORT` when unset).
     #[serde(default, skip_serializing_if = "Option::is_none")]

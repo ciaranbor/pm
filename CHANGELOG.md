@@ -6,6 +6,9 @@ notes.
 
 ## Unreleased
 
+- `[serve] port = 0` is refused, by `pm config set`, `pm serve install --port`
+and when the config is loaded, as `https_port = 0` already was.
+
 ## 0.7.4 — 2026-12-02
 
 - Antigravity CLI (`agy`) is a fourth harness: `[agents.harness] <name> =
