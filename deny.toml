@@ -6,17 +6,6 @@ all-features = true
 [advisories]
 version = 2
 yanked = "deny"
-ignore = [
-    # The Marvin attack (RSA decryption timing) has no fixed `rsa` release.
-    # It reaches pm only through web-push-native's jwt-simple, and VAPID
-    # signs with ES256: pm never runs RSA.
-    { id = "RUSTSEC-2023-0071", reason = "pm never runs RSA; no fixed release" },
-    # crypto-bigint's timing fixes are only in 0.7.6+; web-push-native 0.5
-    # (the latest) pins elliptic-curve 0.13, hence crypto-bigint 0.5. Its keys
-    # are pm's VAPID signing key and per-message ephemeral ECDH keys, used
-    # locally where no attacker can time them repeatedly.
-    { id = "RUSTSEC-2026-0387", reason = "pinned by web-push-native; no 0.5.x fix" },
-]
 
 # Licences a dependency of an MIT-licensed binary may carry.
 [licenses]
@@ -39,8 +28,8 @@ allow = [
 # File-level copyleft: the crate's own files stay MPL, and pm only links it.
 exceptions = [{ crate = "option-ext", allow = ["MPL-2.0"] }]
 
-# Duplicates are reported, not failed: most come from web-push-native
-# lagging the RustCrypto releases pm's own dependencies use.
+# Duplicates are reported, not failed: transitive dependencies lag major
+# releases of shared crates.
 [bans]
 multiple-versions = "warn"
 wildcards = "deny"

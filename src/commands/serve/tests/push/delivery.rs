@@ -47,7 +47,6 @@ fn a_transition_and_its_end_are_pushed_encrypted_to_each_subscriber_until_its_se
         "{authorization}"
     );
     assert_eq!(pushed.header("urgency"), Some("high"));
-    let auth = web_push_native::Auth::clone_from_slice(&auth);
     let decrypt = |body: Vec<u8>| -> serde_json::Value {
         serde_json::from_slice(&web_push_native::decrypt(body, &secret, &auth).unwrap()).unwrap()
     };
