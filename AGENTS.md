@@ -119,7 +119,7 @@ Design decisions you can't recover by reading the tree. Preserve them.
   channel, kept until `main` deletes it. `ready` asks `main` to review it for
   gaps, never again for the same summary nor within one ready period before
   `main` answered, unless its PR's checks recover (`ready_notice`); the always-sent
-  merge/delete notice, naming which, is the sole triage trigger. `blocked` never messages `main`; nothing pm sends resets it.
+  `no-reply-*` merge/delete notice, naming which, is the sole triage trigger. `blocked` never messages `main`; nothing pm sends resets it.
 - Team status and the PR-derived `status` are separate: sync can't clobber it.
   `main` has a team status too, `wip` or `blocked`, never `ready`, kept
   outside `features/` so main never lists as a feature.

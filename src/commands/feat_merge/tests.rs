@@ -106,7 +106,7 @@ fn merge_tells_main_the_feature_merged_and_keeps_its_summary() {
         &paths::messages_dir(&project_path),
         "main",
         "main",
-        "login@login",
+        crate::commands::feat_delete::END_SENDER,
         1,
     )
     .unwrap()

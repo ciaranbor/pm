@@ -8,7 +8,7 @@ mod timing;
 
 pub use base::{MissingBase, base_scope};
 pub(crate) use cleanup::cleanup_feature_with_timing;
-pub use cleanup::{CleanupParams, Ended, Ending, cleanup_feature};
+pub use cleanup::{CleanupParams, END_SENDER, Ended, Ending, cleanup_feature};
 pub use safety::{SafetyReport, check_safety, merged_pr_head, unshipped};
 pub use timing::TimingLog;
 

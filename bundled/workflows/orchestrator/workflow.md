@@ -19,10 +19,10 @@ feature only on these notices about its summary
   PR's checks pass again after failing, which needs no new review. If the
   feature has already ended (its end notice is queued too, or it is not in
   `pm feat list`), go straight to triage.
-- **"Feature 'X' was merged" / "was deleted …"**: triage the summary
-  immediately, whether or not it was ready, then propose the next queued
-  item in the information store to the user. A notice saying it left no
-  summary has nothing to triage.
+- **"Feature 'X' was merged" / "was deleted …"**, from pm, with no one to
+  reply to: triage the summary immediately, whether or not it was ready,
+  then propose the next queued item in the information store to the user.
+  A notice saying it left no summary has nothing to triage.
 
 ## any other agent
 
