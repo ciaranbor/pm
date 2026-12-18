@@ -38,7 +38,7 @@ pub fn compose_spawn_prompt(
     let global = paths::global_config_dir()?.join("notices.md");
     let project = paths::pm_dir(project_root).join("notices.md");
     let out = crate::state::runtime::agent_dir(project_root, scope, agent)?.join("prompt.md");
-    compose_from(&baseline, &global, &project, &out)
+    compose_from(baseline.as_deref(), &global, &project, &out)
 }
 
 /// The text [`compose_spawn_prompt`] would deliver, for a harness that takes
@@ -48,7 +48,7 @@ pub fn compose_spawn_prompt_text(project_root: &Path) -> Result<Option<String>> 
     let baseline = crate::commands::skills::baseline_path(project_root);
     let global = paths::global_config_dir()?.join("notices.md");
     let project = paths::pm_dir(project_root).join("notices.md");
-    Ok(compose_text(&baseline, &global, &project)?.text)
+    Ok(compose_text(baseline.as_deref(), &global, &project)?.text)
 }
 
 /// The composed prompt text and whether any notice board contributed to it.
@@ -60,7 +60,7 @@ struct Composed {
 /// Inner composer over explicit paths, so it can be unit-tested without the
 /// real global config dir. See [`compose_spawn_prompt`].
 fn compose_from(
-    baseline: &Path,
+    baseline: Option<&Path>,
     global: &Path,
     project: &Path,
     out_path: &Path,
@@ -69,19 +69,19 @@ fn compose_from(
     // No board content → behave exactly like seeding the baseline alone.
     if !composed.boards {
         return Ok(baseline
-            .exists()
-            .then(|| baseline.to_string_lossy().into_owned()));
+            .filter(|b| b.exists())
+            .map(|b| b.to_string_lossy().into_owned()));
     }
     std::fs::write(out_path, composed.text.unwrap_or_default())?;
     Ok(Some(out_path.to_string_lossy().into_owned()))
 }
 
-fn compose_text(baseline: &Path, global: &Path, project: &Path) -> Result<Composed> {
+fn compose_text(baseline: Option<&Path>, global: &Path, project: &Path) -> Result<Composed> {
     let global_board = read_board(global);
     let project_board = read_board(project);
     let base = baseline
-        .exists()
-        .then(|| std::fs::read_to_string(baseline))
+        .filter(|b| b.exists())
+        .map(std::fs::read_to_string)
         .transpose()?;
 
     if global_board.is_none() && project_board.is_none() {
@@ -172,7 +172,7 @@ mod tests {
         let (baseline, global, project, out) = paths_in(dir.path());
         std::fs::write(&baseline, "BASELINE").unwrap();
 
-        let result = compose_from(&baseline, &global, &project, &out).unwrap();
+        let result = compose_from(Some(&baseline), &global, &project, &out).unwrap();
         assert_eq!(result.as_deref(), Some(baseline.to_string_lossy().as_ref()));
         // No composed file written in the common case.
         assert!(!out.exists());
@@ -181,10 +181,9 @@ mod tests {
     #[test]
     fn compose_nothing_returns_none() {
         let dir = tempdir().unwrap();
-        let (baseline, global, project, out) = paths_in(dir.path());
-        // baseline absent, no boards.
+        let (_, global, project, out) = paths_in(dir.path());
         assert!(
-            compose_from(&baseline, &global, &project, &out)
+            compose_from(None, &global, &project, &out)
                 .unwrap()
                 .is_none()
         );
@@ -197,7 +196,7 @@ mod tests {
         std::fs::write(&baseline, "BASELINE").unwrap();
         std::fs::write(&global, "global directive").unwrap();
 
-        let path = compose_from(&baseline, &global, &project, &out)
+        let path = compose_from(Some(&baseline), &global, &project, &out)
             .unwrap()
             .unwrap();
         assert_eq!(path, out.to_string_lossy());
@@ -219,7 +218,7 @@ mod tests {
         std::fs::write(&baseline, "BASELINE").unwrap();
         std::fs::write(&project, "project directive").unwrap();
 
-        compose_from(&baseline, &global, &project, &out).unwrap();
+        compose_from(Some(&baseline), &global, &project, &out).unwrap();
         let content = std::fs::read_to_string(&out).unwrap();
         assert!(content.contains("# Notice board — project"));
         assert!(content.contains("project directive"));
@@ -234,7 +233,7 @@ mod tests {
         std::fs::write(&global, "GLOBALDIR").unwrap();
         std::fs::write(&project, "PROJECTDIR").unwrap();
 
-        compose_from(&baseline, &global, &project, &out).unwrap();
+        compose_from(Some(&baseline), &global, &project, &out).unwrap();
         let content = std::fs::read_to_string(&out).unwrap();
         let b = content.find("BASELINE").unwrap();
         let g = content.find("GLOBALDIR").unwrap();
@@ -248,11 +247,10 @@ mod tests {
     #[test]
     fn compose_board_without_baseline_frames_board_only() {
         let dir = tempdir().unwrap();
-        let (baseline, global, project, out) = paths_in(dir.path());
-        // baseline absent
+        let (_, global, project, out) = paths_in(dir.path());
         std::fs::write(&global, "global directive").unwrap();
 
-        compose_from(&baseline, &global, &project, &out).unwrap();
+        compose_from(None, &global, &project, &out).unwrap();
         let content = std::fs::read_to_string(&out).unwrap();
         assert!(content.starts_with(LEAD));
         assert!(content.contains("# Notice board — global"));

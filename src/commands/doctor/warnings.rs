@@ -111,7 +111,7 @@ pub(super) fn baseline_capability_warnings(
     project_root: &Path,
     probe: Probe,
 ) -> Result<Vec<String>> {
-    if !crate::commands::skills::baseline_path(project_root).exists() {
+    if crate::commands::skills::baseline_path(project_root).is_none() {
         return Ok(Vec::new());
     }
     let config = harness_config(Some(project_root));
