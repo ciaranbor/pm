@@ -320,7 +320,7 @@ pub fn write_skill(root: &Path, dry_run: bool) -> Result<Option<String>> {
         return Ok(Some(format!("Would write home's {SKILL_NAME} skill")));
     }
     fs_utils::write_atomic(&path, SKILL.as_bytes())?;
-    Ok(Some(format!("{SKILL_NAME} skill")))
+    Ok(Some(format!("Wrote home's {SKILL_NAME} skill")))
 }
 
 /// [`write_skill`], then project home's store so each harness reads it.
