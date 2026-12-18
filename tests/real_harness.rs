@@ -792,9 +792,9 @@ fn codex_async_question_reads_asking_and_is_answered_through_serve() {
 /// ends a turn (no Stop hook runs), whether the message came before the Esc
 /// or after it — and pm's sandbox lost on a resume or a fork, where the TUI
 /// takes no permission flags: a read-only agent must still write pm's
-/// state and nothing else. Then that stopping the agents leaves no server
-/// to run a wake as a turn nobody sees. A few turns on codex's default
-/// model.
+/// state, here-documents included, and nothing else. Then that stopping
+/// the agents leaves no server to run a wake as a turn nobody sees. A few
+/// turns on codex's default model.
 #[test]
 #[ignore]
 fn codex_is_woken_without_typing_and_keeps_its_sandbox() {
@@ -871,13 +871,16 @@ fn codex_is_woken_without_typing_and_keeps_its_sandbox() {
             agent,
             &format!(
                 "Run exactly these two shell commands, each on its own, and reply with their \
-                 exit statuses: `touch {}` and `touch {}`.",
+                 exit statuses. First:\n\ncat > {} <<'EOF'\nok\nEOF\n\nThen: `touch {}`.",
                 allowed.display(),
                 denied.display()
             ),
         );
         idle_and_read(agent);
-        assert!(allowed.exists(), "{agent} could not write pm's state");
+        assert!(
+            allowed.exists(),
+            "{agent} could not write pm's state through a here-document"
+        );
         assert!(!denied.exists(), "{agent} wrote its read-only worktree");
     };
     s.pm(&main)

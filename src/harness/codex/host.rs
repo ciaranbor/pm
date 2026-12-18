@@ -44,6 +44,8 @@ use crate::state::{paths, runtime};
 const SOCKET_FILE: &str = "app-server.sock";
 /// Where the server's output goes, in its runtime dir.
 const SERVER_LOG: &str = "app-server.log";
+/// The temp dir of a `read-only` agent's commands, in its runtime dir.
+const TEMP_DIR: &str = "tmp";
 /// How long one exchange with the server may take.
 const CALL_LIMIT: Duration = Duration::from_secs(2);
 /// How long the TUI may take to open its thread: past it, the launch
@@ -121,6 +123,15 @@ impl CodexHost {
             args.extend(["-c".to_string(), kv]);
         }
         args
+    }
+
+    /// The temp dir of the agent's commands, given its runtime dir, if not
+    /// the system's. [`READ_ONLY_PROFILE`] leaves the system temp dirs
+    /// unwritable, where a shell's here-document and `mktemp` write, so a
+    /// `read-only` agent gets one in its runtime dir, inside pm's state.
+    /// Granting the system ones would make a project under them writable.
+    fn temp_dir(&self, runtime_dir: &Path) -> Option<PathBuf> {
+        (self.sandbox == READ_ONLY).then(|| runtime_dir.join(TEMP_DIR))
     }
 
     /// The TUI's arguments.

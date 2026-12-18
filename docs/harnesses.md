@@ -171,8 +171,11 @@ unattended:
   tmux-touching command fails. Under `workspace-write` those are writable
   roots; `read-only` has none, so pm swaps it for a permission profile of
   its own (`pm-read-only`: the disk readable, only those dirs writable) and
-  the worktree stays read-only. pm applies these over codex's API as each
-  launch's first turn starts, and they hold through restarts and forks.
+  the worktree stays read-only. A `read-only` agent's temp dir (`TMPDIR`,
+  and zsh's `TMPPREFIX`) is `.pm/runtime/<scope>/<agent>/tmp`, so
+  here-documents (`pm msg send … <<'EOF'`) and `mktemp` work. pm applies
+  these over codex's API as each launch's first turn starts, and they hold
+  through restarts and forks.
 - **Role delivery.** Codex has no `--agent`; the definition, baseline, and
   notice boards reach it through the SessionStart hook, on start and on
   every resume.

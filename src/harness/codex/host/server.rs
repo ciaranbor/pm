@@ -32,13 +32,12 @@ impl Server {
             if std::fs::symlink_metadata(socket).is_ok() {
                 std::fs::remove_file(socket)?;
             }
-            let group = Group::spawn(
-                Command::new(BINARY)
-                    .args(host.server_args(socket))
-                    .stdin(Stdio::null())
-                    .stdout(log.try_clone()?)
-                    .stderr(log.try_clone()?),
-            )?;
+            let mut command = command(host, socket)?;
+            command
+                .stdin(Stdio::null())
+                .stdout(log.try_clone()?)
+                .stderr(log.try_clone()?);
+            let group = Group::spawn(&mut command)?;
             std::fs::write(&pid_file, group.0.id().to_string())?;
             let mut server = Self(group);
             while !server.exited() {
@@ -64,6 +63,18 @@ impl Server {
     pub(super) fn exited(&mut self) -> bool {
         self.0.exited()
     }
+}
+
+/// The server's command for `host`, listening at `socket`, with the temp
+/// dir its agent's commands get, if not the system's, created.
+fn command(host: &CodexHost, socket: &Path) -> Result<Command> {
+    let mut command = Command::new(BINARY);
+    command.args(host.server_args(socket));
+    if let Some(dir) = socket.parent().and_then(|dir| host.temp_dir(dir)) {
+        std::fs::create_dir_all(&dir)?;
+        command.env("TMPPREFIX", dir.join("zsh")).env("TMPDIR", dir);
+    }
+    Ok(command)
 }
 
 /// End the server `pid_file` names, if it is still the one listening at
@@ -96,6 +107,42 @@ fn end_previous(pid_file: &Path, socket: &Path) {
         std::thread::sleep(Duration::from_millis(200));
         if signal == libc::SIGKILL && Instant::now() > deadline + Duration::from_secs(2) {
             return;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_read_only_agents_commands_get_a_temp_dir_in_its_runtime_dir() {
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("app-server.sock");
+        let env = |sandbox: &str| {
+            let host = CodexHost {
+                sandbox: sandbox.into(),
+                ..Default::default()
+            };
+            command(&host, &socket)
+                .unwrap()
+                .get_envs()
+                .map(|(k, v)| (k.to_owned(), v.map(|v| v.to_owned())))
+                .collect::<Vec<_>>()
+        };
+        let temp = dir.path().join("tmp");
+        let mut read_only = env("read-only");
+        read_only.sort();
+        assert_eq!(
+            read_only,
+            [
+                ("TMPDIR".into(), Some(temp.clone().into_os_string())),
+                ("TMPPREFIX".into(), Some(temp.join("zsh").into_os_string())),
+            ]
+        );
+        assert!(temp.is_dir());
+        for sandbox in ["workspace-write", "danger-full-access"] {
+            assert_eq!(env(sandbox), [], "{sandbox}");
         }
     }
 }
