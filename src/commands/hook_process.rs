@@ -16,14 +16,17 @@
 
 mod signals;
 
+use crate::process::Process;
+
 pub(crate) use signals::{Caught, Signals};
 
 /// The harness process that ran this hook, as it was when the hook started.
 pub(crate) struct Caller {
     parent: libc::pid_t,
-    /// This process is not the hook but a waiter it started detached, which
-    /// outlives it: the harness is no parent of ours, only a pid.
-    detached: bool,
+    /// The harness, when this process is not the hook but a waiter it
+    /// started detached, which outlives it: the harness is no parent of
+    /// ours, only a process to check on.
+    detached: Option<Process>,
 }
 
 impl Caller {
@@ -31,16 +34,16 @@ impl Caller {
         // SAFETY: getppid() takes no arguments and cannot fail.
         Self {
             parent: unsafe { libc::getppid() },
-            detached: false,
+            detached: None,
         }
     }
 
     /// The harness `pid`, for a waiter its hook started detached; `None`
     /// for no process's pid.
     pub(crate) fn detached(pid: libc::pid_t) -> Option<Self> {
-        (pid > 0).then_some(Self {
+        (pid > 0).then(|| Self {
             parent: pid,
-            detached: true,
+            detached: Some(Process::of(pid as u32)),
         })
     }
 
@@ -61,8 +64,8 @@ impl Caller {
 
     /// See the module docs for why both checks are needed.
     pub(crate) fn alive(&self) -> bool {
-        if self.detached {
-            return pid_alive(self.pid());
+        if let Some(harness) = self.detached {
+            return harness.alive();
         }
         // SAFETY: as above.
         let parent = unsafe { libc::getppid() };
@@ -82,17 +85,6 @@ fn peer_closed(fd: libc::c_int) -> bool {
     // SAFETY: one valid pollfd, count 1, zero timeout.
     let ready = unsafe { libc::poll(&mut pfd, 1, 0) };
     ready > 0 && pfd.revents & (libc::POLLHUP | libc::POLLERR) != 0
-}
-
-/// Whether process `pid` exists.
-pub(crate) fn pid_alive(pid: u32) -> bool {
-    let Ok(pid) = libc::pid_t::try_from(pid) else {
-        return false;
-    };
-    // SAFETY: signal 0 only checks that the process exists.
-    pid > 0
-        && (unsafe { libc::kill(pid, 0) } == 0
-            || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM))
 }
 
 #[cfg(test)]
@@ -132,14 +124,5 @@ mod tests {
             libc::WIFEXITED(status) && libc::WEXITSTATUS(status) == 0,
             "status {status}"
         );
-    }
-
-    #[test]
-    fn a_reaped_child_is_not_alive() {
-        let mut child = std::process::Command::new("true").spawn().unwrap();
-        let pid = child.id();
-        child.wait().unwrap();
-        assert!(pid_alive(std::process::id()));
-        assert!(!pid_alive(pid));
     }
 }

@@ -115,7 +115,7 @@ pub(super) mod test_support {
 mod tests {
     use super::test_support::{PrivateServer, private_socket_dir};
     use super::*;
-    use crate::testing::pid_is_alive;
+    use crate::process::pid_alive;
     use std::process::Command;
 
     fn dead_pid() -> u32 {
@@ -123,7 +123,7 @@ mod tests {
         let pid = child.id();
         let _ = child.wait_with_output();
         // Very rare flakes possible if the pid is reused immediately.
-        assert!(!pid_is_alive(pid), "pid {pid} unexpectedly alive");
+        assert!(!pid_alive(pid), "pid {pid} unexpectedly alive");
         pid
     }
 

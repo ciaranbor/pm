@@ -14,6 +14,7 @@ pub mod messages;
 pub mod notice;
 pub mod orphan;
 pub mod path_utils;
+pub mod process;
 pub mod state;
 pub mod tailscale;
 pub mod tar;

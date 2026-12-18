@@ -1,14 +1,14 @@
 //! Whether the test binary that left something behind is gone, for the
 //! sweep's reuse check (`mod.rs` describes the sweep).
 
-use super::pid_is_alive;
+use crate::process::{pid_alive, start_ticks};
 
 /// Whether the test binary `pid` that made something at `made()` (in Unix
 /// seconds, when known) is gone: its pid is dead, or now names a process
 /// started well after it, so a reused pid does not keep a dead run's
 /// leftovers. `made` is read only for a live pid.
 pub(super) fn owner_is_gone(pid: u32, made: impl FnOnce() -> Option<u64>) -> bool {
-    if !pid_is_alive(pid) {
+    if !pid_alive(pid) {
         return true;
     }
     matches!((made(), process_start_secs(pid)), (Some(made), Some(started)) if started > made + REUSE_MARGIN_SECS)
@@ -21,13 +21,13 @@ pub(super) fn owner_is_gone(pid: u32, made: impl FnOnce() -> Option<u64>) -> boo
 /// reuse. Both starts are read from the same boot-relative clock, so no
 /// margin is needed. `spawned` is read only for a live pid.
 pub(super) fn spawner_is_gone(pid: u32, spawned: impl FnOnce() -> Option<u32>) -> bool {
-    if !pid_is_alive(pid) {
+    if !pid_alive(pid) {
         return true;
     }
     let Some(spawned) = spawned() else {
         return false;
     };
-    matches!((process_start_ticks(pid), process_start_ticks(spawned)), (Some(started), Some(spawned)) if started > spawned)
+    matches!((start_ticks(pid), start_ticks(spawned)), (Some(started), Some(spawned)) if started > spawned)
 }
 
 /// How much later than its leftovers a live pid's process must have started
@@ -67,38 +67,7 @@ fn process_start_secs(pid: u32) -> Option<u64> {
         .ok()?;
     // SAFETY: sysconf has no preconditions.
     let hz = u64::try_from(unsafe { libc::sysconf(libc::_SC_CLK_TCK) }).ok()?;
-    Some(boot + process_start_ticks(pid)? / hz.max(1))
-}
-
-/// When process `pid` started, in mach absolute time units: comparable
-/// between processes, unaffected by wall-clock changes.
-#[cfg(target_os = "macos")]
-fn process_start_ticks(pid: u32) -> Option<u64> {
-    // SAFETY: an all-zero `rusage_info_v0` is valid, and the V0 flavor
-    // writes exactly that struct.
-    let mut info: libc::rusage_info_v0 = unsafe { std::mem::zeroed() };
-    let ret = unsafe {
-        libc::proc_pid_rusage(
-            pid as libc::c_int,
-            libc::RUSAGE_INFO_V0,
-            (&raw mut info).cast(),
-        )
-    };
-    (ret == 0).then_some(info.ri_proc_start_abstime)
-}
-
-/// When process `pid` started, in clock ticks since boot (`stat`'s 22nd
-/// field, the 20th after the command).
-#[cfg(not(target_os = "macos"))]
-fn process_start_ticks(pid: u32) -> Option<u64> {
-    std::fs::read_to_string(format!("/proc/{pid}/stat"))
-        .ok()?
-        .rsplit_once(')')?
-        .1
-        .split_whitespace()
-        .nth(19)?
-        .parse()
-        .ok()
+    Some(boot + start_ticks(pid)? / hz.max(1))
 }
 
 #[cfg(test)]
