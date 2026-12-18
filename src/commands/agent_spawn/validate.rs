@@ -36,11 +36,6 @@ fn validate_definition_resolves_with_home(
     if workflow::definition_exists(project_root, definition, home) {
         return Ok(());
     }
-    if definition == workflow::LEGACY_VANILLA_AGENT
-        && !crate::commands::vanilla_rename::is_migrated(project_root)
-    {
-        return Err(PmError::UnmigratedVanillaAgent);
-    }
     Err(disabled.explain(
         project_root,
         PmError::AgentDefinitionMissing {
@@ -121,29 +116,5 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         validate_definition_resolves_with_home(tmp.path(), "plain", None, &Disabled::default())
             .unwrap();
-    }
-
-    #[test]
-    fn legacy_vanilla_name_needs_a_definition_and_hints_upgrade_until_migrated() {
-        let tmp = tempfile::tempdir().unwrap();
-        assert!(matches!(
-            validate_definition_resolves_with_home(
-                tmp.path(),
-                "default",
-                None,
-                &Disabled::default()
-            ),
-            Err(PmError::UnmigratedVanillaAgent)
-        ));
-        crate::commands::vanilla_rename::write_marker(tmp.path()).unwrap();
-        assert!(matches!(
-            validate_definition_resolves_with_home(
-                tmp.path(),
-                "default",
-                None,
-                &Disabled::default()
-            ),
-            Err(PmError::AgentDefinitionMissing { .. })
-        ));
     }
 }

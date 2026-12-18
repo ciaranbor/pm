@@ -8,7 +8,6 @@ use std::path::{Path, PathBuf};
 use crate::error::Result;
 use crate::state::paths;
 use crate::state::project::{GlobalConfig, ProjectEntry};
-use crate::state::workflow::VANILLA_AGENT;
 
 use super::hooks_install;
 use super::onboard;
@@ -45,7 +44,6 @@ pub fn upgrade_project(project_root: &Path) -> Result<Vec<String>> {
         }
     }
 
-    let renamed = super::vanilla_rename::migrate(project_root, false)?;
     let rekeyed = crate::messages::rekey(&paths::messages_dir(project_root))?;
 
     // Harnesses read from their own dirs, not the canonical store. The
@@ -56,12 +54,6 @@ pub fn upgrade_project(project_root: &Path) -> Result<Vec<String>> {
 
     let summary = format!("Upgraded {} for main", updated.join(", "));
     let mut lines = vec![summary];
-    if !renamed.is_empty() {
-        lines.push(format!(
-            "Vanilla agents {} now launch as '{VANILLA_AGENT}'",
-            agent_list(&renamed)
-        ));
-    }
     if rekeyed > 0 {
         lines.push(format!(
             "{rekeyed} inbox messages moved to queues keyed by sender address"
@@ -104,14 +96,6 @@ fn upgrade_project_dry_run(project_root: &Path) -> Result<(Vec<String>, bool)> {
         )?));
     }
 
-    let renamed = super::vanilla_rename::migrate(project_root, true)?;
-    if !renamed.is_empty() {
-        actions.push(format!(
-            "Would relaunch vanilla agents {} as '{VANILLA_AGENT}'",
-            agent_list(&renamed)
-        ));
-    }
-
     let rekeyed = crate::messages::rekey_pending(&paths::messages_dir(project_root))?;
     if rekeyed > 0 {
         actions.push(format!(
@@ -123,15 +107,6 @@ fn upgrade_project_dry_run(project_root: &Path) -> Result<(Vec<String>, bool)> {
     actions.extend(skills::project_assets(project_root, true)?);
 
     Ok((actions, hooks_change))
-}
-
-/// `agents` as `'default' (login), …`.
-fn agent_list(agents: &[(String, String)]) -> String {
-    let names: Vec<String> = agents
-        .iter()
-        .map(|(scope, name)| format!("'{name}' ({scope})"))
-        .collect();
-    names.join(", ")
 }
 
 /// One line with a file count per worktree a migration would remove bundled
@@ -339,7 +314,7 @@ fn upgrade_in(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testing::{agent_entry, bare_project, project_entry};
+    use crate::testing::{bare_project, project_entry};
     use std::fs;
     use std::path::PathBuf;
     use tempfile::tempdir;
@@ -363,45 +338,6 @@ last_active = "2026-01-01T00:00:00Z"
             content,
         )
         .unwrap();
-    }
-
-    #[test]
-    fn upgrade_relaunches_registered_default_agents_as_plain() {
-        use crate::state::agent::{AgentEntry, AgentRegistry};
-        let dir = tempdir().unwrap();
-        let root = bare_project(dir.path());
-        skills::install_global().unwrap();
-        let agents_dir = paths::agents_dir(&root);
-        let mut registry = AgentRegistry::default();
-        registry.register(
-            "default",
-            AgentEntry {
-                session_id: "sid".to_string(),
-                ..agent_entry("default")
-            },
-        );
-        registry.save(&agents_dir, "login").unwrap();
-
-        let dry = upgrade_project_dry_run(&root).unwrap().0;
-        assert!(
-            dry.contains(&"Would relaunch vanilla agents 'default' (login) as 'plain'".to_string()),
-            "{dry:?}"
-        );
-        assert_eq!(AgentRegistry::load(&agents_dir, "login").unwrap(), registry);
-
-        let lines = upgrade_project(&root).unwrap();
-        assert!(
-            lines.contains(&"Vanilla agents 'default' (login) now launch as 'plain'".to_string()),
-            "{lines:?}"
-        );
-        let after = AgentRegistry::load(&agents_dir, "login").unwrap();
-        assert_eq!(
-            after
-                .get("default")
-                .unwrap()
-                .effective_definition("default"),
-            VANILLA_AGENT
-        );
     }
 
     #[test]

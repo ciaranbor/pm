@@ -198,9 +198,9 @@ fn refusal(scope: &str, e: &PmError) -> Option<(&'static str, String)> {
                  agent was stopped): open the project, then retry"
             ),
         ),
-        PmError::AgentDefinitionMissing { .. }
-        | PmError::UnmigratedVanillaAgent
-        | PmError::BundledDisabled { .. } => ("definition", e.to_string()),
+        PmError::AgentDefinitionMissing { .. } | PmError::BundledDisabled { .. } => {
+            ("definition", e.to_string())
+        }
         PmError::Unforkable(why) => ("fork", why.clone()),
         PmError::SafetyCheck(why) => ("mid-turn", why.clone()),
         _ => return None,

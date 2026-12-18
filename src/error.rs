@@ -167,12 +167,6 @@ pub enum PmError {
     },
 
     #[error(
-        "Workflow '{workflow}' lists 'default', which is no longer the vanilla agent and has \
-         no definition. Rename it to 'plain' in the workflow's config.toml."
-    )]
-    WorkflowNamesLegacyVanilla { workflow: String },
-
-    #[error(
         "{} sets `auto_spawn`, which pm no longer reads: list the team in `agents` and the \
          agents that get the brief in `brief_agents`.",
         .path.display()
@@ -201,12 +195,6 @@ pub enum PmError {
         agent: String,
         searched: Vec<PathBuf>,
     },
-
-    #[error(
-        "No agent definition 'default': the vanilla agent is now 'plain'. Run `pm update` to \
-         migrate agents spawned as 'default', or spawn 'plain'."
-    )]
-    UnmigratedVanillaAgent,
 
     #[error("Invalid agent name: {0}")]
     InvalidAgentName(String),

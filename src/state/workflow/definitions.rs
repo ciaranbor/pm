@@ -22,7 +22,7 @@ pub struct Definition {
 
 /// `plain` first, then every definition file in the project's store and
 /// the global one under `home`, sorted by name. A file whose name no agent
-/// may take, or that a vanilla alias shadows, is left out: no spawn could
+/// may take, or that the vanilla name shadows, is left out: no spawn could
 /// launch it.
 pub fn list_definitions(project_root: &Path, home: Option<&Path>) -> Result<Vec<Definition>> {
     let mut found: BTreeMap<String, Option<String>> = BTreeMap::new();

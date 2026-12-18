@@ -20,15 +20,12 @@
 //! every global install, an item the global `[bundled.disable]` table
 //! disables ([`bundled_disable`](super::bundled_disable)) and a file of an
 //! item pm no longer bundles whose content pm shipped (`RETIRED_ITEMS` in
-//! `bundled.rs`). Each global install also deletes the bundled workflows'
-//! shipped copies from their old home in the config dir
-//! (`legacy_workflows/`).
+//! `bundled.rs`).
 
 mod audit;
 mod bundled;
 mod global_store;
 mod install;
-mod legacy_workflows;
 mod migration;
 mod projection;
 
@@ -45,15 +42,12 @@ pub use audit::{
     global_store_missing_in, redundant_overrides, shadowed_project_skills,
     shadowed_project_skills_in, unprojected_global_definitions, unprojected_global_definitions_in,
 };
+pub use bundled::is_bundled_workflow;
 pub(crate) use bundled::{BundledKind, bundled_items, is_bundled};
-pub use bundled::{bundled_workflow_names, is_bundled_workflow};
 pub use global_store::{
     GlobalStore, install_global, install_global_dry_run, install_global_dry_run_in,
     install_global_in,
 };
-#[cfg(test)]
-pub(crate) use legacy_workflows::legacy_copies_of;
-pub use legacy_workflows::{LegacyCopies, legacy_copies};
 pub(crate) use migration::scoped_worktrees_on_disk;
 pub use migration::{
     is_migrated, migrate_project_to_global, stale_bundled_copies, write_migration_marker,

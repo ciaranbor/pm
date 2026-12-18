@@ -1,11 +1,7 @@
 //! The global registry repo's `.gitignore`.
 //!
 //! `pm state init --global` creates it with the machine-specific ephemera
-//! the registry may accumulate. Releases that installed the bundled
-//! workflows into the config dir also wrote a block naming them, and pm
-//! leaves that block in place: a machine sharing the registry may still run
-//! such a release, and without the block its next push would commit its
-//! bundled copies to every machine.
+//! the registry may accumulate.
 
 use std::path::{Path, PathBuf};
 

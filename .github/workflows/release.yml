@@ -116,9 +116,6 @@ jobs:
             echo "::error::the APK is not signed with pm's key"
             exit 1
           }
-          # Apps up to 0.4.0 look only for this unversioned name: drop it a few
-          # months after the first release after 0.4.0.
-          cp "dist/$APK" dist/pm-android-arm64-v8a.apk
       - name: Remove the signing key
         if: always()
         run: rm -f "$RUNNER_TEMP/pm-release.jks" "$RUNNER_TEMP/pm-release.properties"

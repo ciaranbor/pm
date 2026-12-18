@@ -324,9 +324,6 @@ fn apply_fix(
         FixAction::InstallGlobalAssets => {
             crate::commands::skills::install_global()?;
         }
-        FixAction::MigrateVanillaAgents => {
-            crate::commands::vanilla_rename::migrate(project_root, false)?;
-        }
         FixAction::RespawnAgent { agent_name } => {
             let (_, _, notes) =
                 agent_spawn::agent_spawn(project_root, name, agent_name, None, None, tmux_server)?;
