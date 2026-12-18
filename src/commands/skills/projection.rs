@@ -41,7 +41,7 @@ pub fn harnesses_in_use(project_root: &Path) -> Result<Vec<Harness>> {
 /// Project the main worktree's canonical store (the project's customs) into
 /// every harness in use, and refresh the repo's exclude block
 /// ([`repo_exclude`]). Returns one line per harness whose projection
-/// changed and one if the block gained files (`Would …` in `dry_run`, which
+/// changed and one each if the block gained or lost files (`Would …` in `dry_run`, which
 /// writes nothing); in sync yields no lines.
 pub fn project_assets(project_root: &Path, dry_run: bool) -> Result<Vec<String>> {
     let main = paths::main_worktree(project_root);
@@ -54,19 +54,34 @@ pub fn project_assets(project_root: &Path, dry_run: bool) -> Result<Vec<String>>
         lines.extend(line);
         written.extend(files.into_iter().map(|f| Path::new(h.config_dir()).join(f)));
     }
-    let excluded = if dry_run {
-        repo_exclude::missing(project_root, &written)?.len()
+    let change = if dry_run {
+        repo_exclude::preview(project_root, &written)?
     } else {
         repo_exclude::sync(project_root)?
     };
-    if excluded > 0 {
+    lines.extend(exclude_lines(change, dry_run));
+    Ok(lines)
+}
+
+fn exclude_lines(change: repo_exclude::BlockChange, dry_run: bool) -> Vec<String> {
+    let mut lines = Vec::new();
+    if change.added > 0 {
         let verb = if dry_run { "Would exclude" } else { "Excluded" };
         lines.push(format!(
-            "{verb} {excluded} file{} pm wrote from git (via the repo's info/exclude)",
-            if excluded == 1 { "" } else { "s" }
+            "{verb} {} file{} pm wrote from git (via the repo's info/exclude)",
+            change.added,
+            if change.added == 1 { "" } else { "s" }
         ));
     }
-    Ok(lines)
+    if change.dropped > 0 {
+        let verb = if dry_run { "Would drop" } else { "Dropped" };
+        lines.push(format!(
+            "{verb} {} stale entr{} from the repo's info/exclude",
+            change.dropped,
+            if change.dropped == 1 { "y" } else { "ies" }
+        ));
+    }
+    lines
 }
 
 /// Project the global canonical store into every supported harness's own
