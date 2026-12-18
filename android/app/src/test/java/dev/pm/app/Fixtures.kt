@@ -11,8 +11,7 @@ import okio.BufferedSink
 
 /**
  * docs/remote-api.md's example snapshot, with a field, kind, state and version detail this app
- * doesn't know, and login's attention `blocked` though its agent asks, which pm would rank
- * `asking`.
+ * doesn't know.
  */
 val SNAPSHOT =
     """
@@ -30,7 +29,7 @@ val SNAPSHOT =
       }],
       "features": [{
         "project": "app", "name": "login",
-        "attention": {"kind": "blocked", "detail": "which DB?", "agent": "implementer"},
+        "attention": {"kind": "asking", "detail": "implementer: Postgres or SQLite?", "agent": "implementer"},
         "progress": "blocked", "blocked_reason": "which DB?", "blocked_by": "implementer",
         "summary": null, "lifecycle": "wip", "pr": null,
         "session": "app/login", "session_exists": true,
