@@ -353,9 +353,10 @@ pub fn capture_screen(server: Option<&str>, target: &str) -> Result<String> {
     run_tmux(server, &["capture-pane", "-p", "-e", "-t", &exact(target)])
 }
 
-/// Find a window by name in a session. Returns the window target (e.g. "session:1") if found.
+/// Find a window by name in a session. Returns the window target (e.g. "session:1") if found;
+/// `None` when the session or the server is gone too.
 pub fn find_window(server: Option<&str>, session: &str, name: &str) -> Result<Option<String>> {
-    let output = run_tmux(
+    let output = match run_tmux(
         server,
         &[
             "list-windows",
@@ -364,7 +365,10 @@ pub fn find_window(server: Option<&str>, session: &str, name: &str) -> Result<Op
             "-F",
             "#{window_name}\t#{session_name}:#{window_index}",
         ],
-    )?;
+    ) {
+        Err(PmError::Tmux(msg)) if no_server(&msg) || no_session(&msg) => return Ok(None),
+        output => output?,
+    };
     for line in output.lines() {
         if let Some((wname, target)) = line.split_once('\t')
             && wname == name
@@ -417,6 +421,11 @@ fn no_server(msg: &str) -> bool {
     ]
     .iter()
     .any(|m| msg.contains(m))
+}
+
+/// Whether a tmux error says the targeted session doesn't exist.
+fn no_session(msg: &str) -> bool {
+    msg.contains("can't find session")
 }
 
 /// Select (focus) a specific window in a session.
@@ -525,6 +534,15 @@ mod tests {
         let name = format!("pm-test-{}-never", std::process::id());
         let sessions = list_sessions(Some(&name)).unwrap();
         assert!(sessions.is_empty());
+    }
+
+    #[test]
+    fn find_window_is_none_when_no_server() {
+        let name = format!("pm-test-{}-never", std::process::id());
+        assert_eq!(
+            find_window(Some(&name), "proj/main", "agent").unwrap(),
+            None
+        );
     }
 
     #[test]

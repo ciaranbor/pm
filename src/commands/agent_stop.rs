@@ -59,6 +59,8 @@ fn stop_entry(
 pub struct Ended {
     /// One per agent, in the order asked for, the caller's last.
     pub results: Vec<Result<String>>,
+    /// The agent each of `results` is for.
+    pub agents: Vec<String>,
     /// How many of `results`' errors are agents left running.
     pub left: usize,
     /// The window of the agent this process runs in, ended by
@@ -102,6 +104,7 @@ pub fn end_many(
     let settled = clean_stop::settle(&others, force, deadline, tmux_server);
     let mut ended = Ended {
         results: Vec::new(),
+        agents: Vec::new(),
         left: 0,
         own: None,
     };
@@ -122,6 +125,7 @@ pub fn end_many(
                 line
             }),
         };
+        ended.agents.push(name.clone());
         ended.results.push(result);
     }
     drop(settled);
@@ -130,9 +134,17 @@ pub fn end_many(
             ended.own = window;
             line
         });
+        ended.agents.push(name.clone());
         ended.results.push(result);
     }
     ended
+}
+
+/// `agent 'a'`, or `agents 'a', 'b'`.
+pub fn named_agents(agents: &[&str]) -> String {
+    let quoted: Vec<String> = agents.iter().map(|a| format!("'{a}'")).collect();
+    let s = if agents.len() == 1 { "" } else { "s" };
+    format!("agent{s} {}", quoted.join(", "))
 }
 
 /// The command that ends `agent` of `scope` without waiting, quoted.
