@@ -115,3 +115,51 @@ fn a_feature_kept_after_its_merge_and_committed_to_since_is_not_behind() {
 
     assert_eq!(super::blocker(&project, &registry, "login").unwrap(), None);
 }
+
+#[test]
+fn a_branch_merged_on_origin_but_not_pulled_is_not_behind() {
+    let dir = tempdir().unwrap();
+    let server = TestServer::new();
+    let (project, registry, _) = server.setup_project_with_feature_no_tmux(dir.path(), "login");
+    let main = paths::main_worktree(&project);
+    let remote = dir.path().join("remote.git");
+    git::init_bare(&remote).unwrap();
+    git::add_remote(&main, "origin", &remote.to_string_lossy()).unwrap();
+    run_git(&main, &["push", "-q", "-u", "origin", "main"]).unwrap();
+    TestServer::add_feature_commit(&project, "login");
+    git::push(&project.join("login"), "origin", "login").unwrap();
+
+    let elsewhere = dir.path().join("elsewhere");
+    run_git(
+        dir.path(),
+        &["clone", "-q", &remote.to_string_lossy(), "elsewhere"],
+    )
+    .unwrap();
+    commit(&elsewhere, "upstream.txt");
+    run_git(&elsewhere, &["merge", "-q", "--no-ff", "origin/login"]).unwrap();
+    run_git(&elsewhere, &["push", "-q", "origin", "main"]).unwrap();
+    commit(&main, "local.txt");
+
+    assert_eq!(super::blocker(&project, &registry, "login").unwrap(), None);
+}
+
+#[test]
+fn a_branch_holding_origin_but_behind_an_unpushed_base_is_behind() {
+    let dir = tempdir().unwrap();
+    let server = TestServer::new();
+    let (project, registry, _) = server.setup_project_with_feature_no_tmux(dir.path(), "login");
+    let main = paths::main_worktree(&project);
+    let remote = dir.path().join("remote.git");
+    git::init_bare(&remote).unwrap();
+    git::add_remote(&main, "origin", &remote.to_string_lossy()).unwrap();
+    run_git(&main, &["push", "-q", "-u", "origin", "main"]).unwrap();
+    TestServer::add_feature_commit(&project, "login");
+    commit(&main, "unpushed.txt");
+
+    assert_eq!(
+        super::blocker(&project, &registry, "login")
+            .unwrap()
+            .as_deref(),
+        Some("Behind main: rebase first")
+    );
+}
