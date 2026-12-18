@@ -441,7 +441,7 @@ fn version_problem(found: Option<&str>) -> Option<String> {
 /// document: it may change with a self-update.
 pub(super) fn wake_problems(probe: Probe) -> Vec<String> {
     match probe::run(BINARY, BINARY, "agentapi", probe) {
-        Ok(exit) if exit.stdout.contains("send-message") => Vec::new(),
+        Ok(exit) if lists_send_message(&exit) => Vec::new(),
         Ok(_) => vec![
             "`agy agentapi` lists no `send-message`, which pm posts wake-ups through; \
              agents block inside their turn while they wait instead"
@@ -449,6 +449,14 @@ pub(super) fn wake_problems(probe: Probe) -> Vec<String> {
         ],
         Err(_) => Vec::new(),
     }
+}
+
+/// Whether bare `agy agentapi`'s usage, which it prints to stderr and
+/// exits 1 with (verified on 1.6.0), lists `send-message`.
+fn lists_send_message(exit: &probe::Exit) -> bool {
+    [&exit.stdout, &exit.stderr]
+        .iter()
+        .any(|out| out.contains("send-message"))
 }
 
 pub(super) fn prompt_mechanism() -> String {
