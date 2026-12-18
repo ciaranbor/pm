@@ -16,7 +16,7 @@ class SnapshotTest {
         val snapshot = Snapshot.parse(json)
         assertTrue(snapshot.understood)
         val login = snapshot.feature("app", "login")!!
-        assertEquals(AttentionKind.Blocked, login.attention.kindOf)
+        assertEquals(AttentionKind.Asking, login.attention.kindOf)
         assertEquals("implementer", login.blockedBy)
         assertEquals(AgentState.Asking, login.agents.single().stateOf)
         assertEquals("Postgres or SQLite?", login.agents.single().waiting?.detail)
@@ -35,7 +35,7 @@ class SnapshotTest {
         val counts = Snapshot.parse(json).attentionCounts("app")
         assertEquals(
             listOf(
-                AttentionKind.Blocked to 1,
+                AttentionKind.Asking to 1,
                 AttentionKind.Ready to 1,
                 AttentionKind.Unknown to 1,
             ),

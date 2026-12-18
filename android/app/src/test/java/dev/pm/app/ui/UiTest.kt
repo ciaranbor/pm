@@ -137,8 +137,8 @@ class UiTest {
 
         compose.onNodeWithContentDescription("main, app, ", substring = true).assertIsDisplayed()
         compose
-            .onNodeWithContentDescription("login, app, blocked · ", substring = true)
-            .assertContentDescriptionContains("which DB?", substring = true)
+            .onNodeWithContentDescription("login, app, asking · ", substring = true)
+            .assertContentDescriptionContains("implementer: Postgres or SQLite?", substring = true)
             .assertContentDescriptionContains("2 unread", substring = true)
             .performClick()
         compose.onNodeWithText("login").assertIsDisplayed()
@@ -172,7 +172,7 @@ class UiTest {
         compose.onNodeWithContentDescription("implementer", substring = true).assertDoesNotExist()
         compose.onNodeWithText("Ready for review").assertDoesNotExist()
         compose.onNodeWithContentDescription("Feature info").performClick()
-        compose.onNodeWithText("which DB?").assertIsDisplayed()
+        compose.onNodeWithText("implementer: Postgres or SQLite?").assertIsDisplayed()
         compose.onNodeWithText("app · Feature").assertIsDisplayed()
         compose.onNodeWithText("Message the agent").assertDoesNotExist()
         for (page in listOf("Brief", "Details")) {
@@ -224,9 +224,18 @@ class UiTest {
         store.pairing = Pairing("http://127.0.0.1:9", "pixel", "tok")
         store.cacheSnapshot(
             SNAPSHOT.replace(
-                """"kind": "blocked", "detail": "which DB?", "agent": "implementer"""",
-                """"kind": "ready", "detail": "Adds login", "agent": null""",
-            )
+                    """"kind": "asking", "detail": "implementer: Postgres or SQLite?", "agent": "implementer"""",
+                    """"kind": "ready", "detail": "Adds login", "agent": null""",
+                )
+                .replace(
+                    """"progress": "blocked", "blocked_reason": "which DB?", "blocked_by": "implementer"""",
+                    """"progress": "ready", "blocked_reason": null, "blocked_by": null""",
+                )
+                .replace(""""state": "asking"""", """"state": "idle"""")
+                .replace(
+                    """"waiting": {"kind": "question", "detail": "Postgres or SQLite?"}""",
+                    """"waiting": null""",
+                )
         )
         val model = AppViewModel(Repository(store, OkHttpClient(), scope)) {}
         compose.setContent { PmTheme { App(model, Target("app", "login", "implementer"), {}) } }

@@ -25,6 +25,18 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.unifiedpush.android.connector.FailedReason
 
+/** [SNAPSHOT] with login's agent idle, so login's attention is its being blocked. */
+private val BLOCKED =
+    SNAPSHOT.replace(
+            """"kind": "asking", "detail": "implementer: Postgres or SQLite?"""",
+            """"kind": "blocked", "detail": "which DB?"""",
+        )
+        .replace(""""state": "asking"""", """"state": "idle"""")
+        .replace(
+            """"waiting": {"kind": "question", "detail": "Postgres or SQLite?"}""",
+            """"waiting": null""",
+        )
+
 @RunWith(RobolectricTestRunner::class)
 class PollWorkerTest {
     private val context: Context = ApplicationProvider.getApplicationContext()
@@ -38,7 +50,7 @@ class PollWorkerTest {
                 override fun dispatch(request: RecordedRequest): MockResponse =
                     if (request.target.startsWith("/v1/snapshot")) {
                         snapshots += request.target
-                        MockResponse.Builder().body(SNAPSHOT).build()
+                        MockResponse.Builder().body(BLOCKED).build()
                     } else MockResponse.Builder().code(404).build()
             }
         server.start()
@@ -77,7 +89,6 @@ class PollWorkerTest {
         val shown =
             alerts().filter { it.notification.flags and Notification.FLAG_GROUP_SUMMARY == 0 }
         assertEquals(
-            "login's question is outranked by its being blocked",
             setOf("blocked", "ready"),
             shown.map { PushedTransition.parse(it.tag)!!.kind }.toSet(),
         )
