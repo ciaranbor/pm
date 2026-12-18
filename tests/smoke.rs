@@ -1233,6 +1233,128 @@ fn the_tmux_plugin_runs_from_the_servers_own_environment() {
     );
 }
 
+/// Catches: a bare `tmux` run in the sandbox reaching the caller's default
+/// server, which the caller's `TMUX` and `TMUX_PANE` name and which tmux
+/// falls back to when no server is named. The caller's tmux socket dir is a
+/// temp dir here, so the user's real server is never touched.
+#[test]
+#[ignore]
+fn a_bare_tmux_in_the_sandbox_reaches_only_its_server() {
+    system_ptys::enforce_system_pty_cap().unwrap_or_else(|msg| panic!("{msg}"));
+    let tmp = tempfile::tempdir_in("/tmp").unwrap();
+    // Safety: getuid is always safe to call.
+    let sockdir = tmp
+        .path()
+        .join(format!("tmux-{}", unsafe { libc::getuid() }));
+    let default = sockdir.join("default");
+    let name = format!("{}-tmux-guard", std::process::id());
+    let sandbox = |cmd: &str, rest: &[&str]| {
+        std::process::Command::new(SANDBOX)
+            .args([cmd, "-n", &name])
+            .args(rest)
+            .env("TMUX_TMPDIR", tmp.path())
+            .env("TMUX", format!("{},1,0", default.display()))
+            .env("TMUX_PANE", "%0")
+            .env("ZDOTDIR", tmp.path())
+            .output()
+            .unwrap()
+    };
+    struct Teardown<F: Fn()>(F);
+    impl<F: Fn()> Drop for Teardown<F> {
+        fn drop(&mut self) {
+            (self.0)()
+        }
+    }
+    let _teardown = Teardown(|| {
+        sandbox("down", &["--force"]);
+        // A server a leak started lives in the temp dir, not the user's.
+        for socket in std::fs::read_dir(&sockdir).into_iter().flatten() {
+            let _ = std::process::Command::new("tmux")
+                .arg("-S")
+                .arg(socket.unwrap().path())
+                .arg("kill-server")
+                .output();
+        }
+    });
+    let up = sandbox(
+        "up",
+        &["--pm", env!("CARGO_BIN_EXE_pm"), "--shell", "/bin/sh"],
+    );
+    assert!(
+        up.status.success(),
+        "{}",
+        String::from_utf8_lossy(&up.stderr)
+    );
+
+    let created = sandbox("run", &["--", "tmux", "new-session", "-d", "-s", "probe"]);
+    assert!(
+        created.status.success(),
+        "{}",
+        String::from_utf8_lossy(&created.stderr)
+    );
+    let listed = sandbox(
+        "run",
+        &["--", "tmux", "list-sessions", "-F", "#{session_name}"],
+    );
+    let sessions = String::from_utf8_lossy(&listed.stdout);
+    assert_eq!(sessions.lines().collect::<Vec<_>>(), ["keepalive", "probe"]);
+    let default_s = default.to_string_lossy();
+    for named in [&["-L", "other"][..], &["-Lother"], &["-S", &default_s]] {
+        let mut argv = vec!["--", "tmux"];
+        argv.extend(named);
+        argv.extend(["new-session", "-d", "-s", "leak"]);
+        let out = sandbox("run", &argv);
+        assert!(!out.status.success(), "tmux {named:?} was let through");
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains("is not this sandbox's server"),
+            "tmux {named:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+    // The path tmux reports for its own socket (resolved, so /private/tmp
+    // on macOS) names the sandbox's server.
+    let socket_path = sandbox(
+        "run",
+        &["--", "tmux", "list-sessions", "-F", "#{socket_path}"],
+    );
+    let socket_path = String::from_utf8_lossy(&socket_path.stdout);
+    let socket_path = socket_path.lines().next().unwrap();
+    let by_path = sandbox(
+        "run",
+        &[
+            "--",
+            "tmux",
+            "-S",
+            socket_path,
+            "has-session",
+            "-t",
+            "probe",
+        ],
+    );
+    assert!(
+        by_path.status.success(),
+        "{}",
+        String::from_utf8_lossy(&by_path.stderr)
+    );
+    let env = sandbox(
+        "run",
+        &[
+            "--",
+            "sh",
+            "-c",
+            "echo \"${TMUX-}|${TMUX_PANE-}|${ZDOTDIR-}\"",
+        ],
+    );
+    assert_eq!(String::from_utf8_lossy(&env.stdout).trim(), "||");
+
+    assert!(!default.exists(), "a bare tmux started the default server");
+    let sockets: Vec<_> = std::fs::read_dir(&sockdir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(sockets, [format!("pm-test-{name}")]);
+}
+
 /// Catches: install reaching launchd through `launchctl` on the PATH (the
 /// sandbox's recording shim, which keeps it off the user's own launchd
 /// domain) and writing the plist under the sandbox's HOME.
