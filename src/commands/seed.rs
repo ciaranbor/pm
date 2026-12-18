@@ -53,6 +53,29 @@ pub fn seed_feature_assets(project_root: &Path, feature_worktree: &Path) -> Resu
     sync_feature(project_root, feature_worktree, false).map(|_| ())
 }
 
+/// Fill a recreated feature worktree as `feat new` fills a new one: seed it, then copy in what main's
+/// `.worktreeinclude` names. Either step failing is a warning line, not an
+/// error, so one failure doesn't skip the other; returns those lines and one
+/// counting the files copied.
+pub fn fill_recreated_worktree(project_root: &Path, worktree: &Path, feature: &str) -> Vec<String> {
+    use super::worktree_include::{FILE, copy_into};
+    let mut lines = Vec::new();
+    if let Err(e) = seed_feature_assets(project_root, worktree) {
+        lines.push(format!("warning: could not seed '{feature}': {e}"));
+    }
+    match copy_into(project_root, worktree) {
+        Ok(copied) if !copied.is_empty() => lines.push(format!(
+            "copied {} file(s) named in {FILE} into '{feature}'",
+            copied.len()
+        )),
+        Ok(_) => {}
+        Err(e) => lines.push(format!(
+            "warning: could not copy {FILE} files into '{feature}': {e}"
+        )),
+    }
+    lines
+}
+
 /// `pm harness pull`: seed an existing feature again.
 pub fn pull(project_root: &Path, feature_name: &str, dry_run: bool) -> Result<Pulled> {
     super::feat_common::require_feature(project_root, feature_name)?;

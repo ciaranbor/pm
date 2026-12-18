@@ -254,8 +254,8 @@ fn applied<'a>(
     outcome
 }
 
-/// Apply a single fix action. Returns the notes a respawn or a cleanup
-/// produced; empty for every other action.
+/// Apply a single fix action. Returns the notes a respawn, a cleanup or a
+/// recreated worktree produced; empty for every other action.
 fn apply_fix(
     action: &FixAction,
     project_root: &Path,
@@ -309,6 +309,11 @@ fn apply_fix(
             branch,
         } => {
             git::add_worktree(main_repo, worktree_path, branch)?;
+            return Ok(crate::commands::seed::fill_recreated_worktree(
+                project_root,
+                worktree_path,
+                name,
+            ));
         }
         FixAction::InstallStopHook => {
             hooks_install::install()?;
@@ -445,6 +450,13 @@ mod tests {
         let main_repo = paths::main_worktree(&project_path);
         git::remove_worktree_force(&main_repo, &project_path.join("login")).unwrap();
         assert!(!project_path.join("login").exists());
+        // What `feat new` would have filled the worktree with.
+        std::fs::write(main_repo.join(".gitignore"), ".env\n").unwrap();
+        std::fs::write(main_repo.join(".env"), "SECRET=1").unwrap();
+        std::fs::write(main_repo.join(".worktreeinclude"), ".env\n").unwrap();
+        let skill = ".agents/skills/howto/SKILL.md";
+        std::fs::create_dir_all(main_repo.join(skill).parent().unwrap()).unwrap();
+        std::fs::write(main_repo.join(skill), "howto").unwrap();
 
         let lines = doctor(&project_path, &projects_dir, true, server.name())
             .unwrap()
@@ -455,8 +467,13 @@ mod tests {
                 .any(|l| l.contains("fixed") && l.contains("worktree directory missing")),
             "got: {lines:?}"
         );
-        // Worktree should be recreated
-        assert!(project_path.join("login").exists());
+        let login = project_path.join("login");
+        assert_eq!(
+            std::fs::read_to_string(login.join(".env")).unwrap(),
+            "SECRET=1"
+        );
+        assert!(login.join(skill).exists());
+        assert!(login.join(".claude/skills/howto/SKILL.md").exists());
     }
 
     #[test]
