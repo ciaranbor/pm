@@ -123,8 +123,8 @@ Design decisions you can't recover by reading the tree. Preserve them.
 - Team status and the PR-derived `status` are separate: sync can't clobber it.
   `main` has a team status too, `wip` or `blocked`, never `ready`, kept
   outside `features/` so main never lists as a feature.
-- Each feature workflow names the single summary owner; content guidance is
-  single-sourced in `pm workflow show`, never in defs, workflows, or skills.
+- A workflow's config, never its prose, names the single summary owner; `pm
+  workflow show` names it and alone holds the content guidance (not defs or skills).
 - The `feat new` brief is non-repliable: the agent has no `main` reply target.
 - A non-main scope's agents never edit `main/`: enforced per harness, at
   launch or by hook (`protected_dirs`), never by prose in a definition.

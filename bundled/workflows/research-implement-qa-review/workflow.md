@@ -13,10 +13,9 @@ complete after the hand-off.
 
 ## implementer
 
-Wait for the researcher's brief before acting. You own the summary.
-When the change is ready, hand off to qa, and leave the worktree unchanged
-while qa runs. Fix what qa reports and hand back until qa passes, then
-hand off to the reviewer.
+Wait for the researcher's brief before acting. When the change is ready,
+hand off to qa, and leave the worktree unchanged while qa runs. Fix what
+qa reports and hand back until qa passes, then hand off to the reviewer.
 
 A Blocked verdict is not a pass. Remove the blocker (fix the
 environment, or give qa what it lacks) and hand back to qa; if you

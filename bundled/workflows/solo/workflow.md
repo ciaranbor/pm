@@ -5,5 +5,5 @@ implements, tests, and verifies.
 
 ## default
 
-You own the feature end-to-end. You own the summary. When done, report
-in your own session — not by messaging `main`.
+You own the feature end-to-end. When done, report in your own session —
+not by messaging `main`.
