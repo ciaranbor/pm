@@ -12,9 +12,9 @@
 //!   shell command given no cwd in the first workspace dir in sort order,
 //!   and pm's state dirs sort before most worktrees.
 //! - `permissions.allow` reaches the dirs outside it: `read_file` and
-//!   `write_file` of each writable and edit dir, and `read_file` of the
-//!   worktree's `.git`, which agy otherwise asks about even in a trusted
-//!   workspace.
+//!   `write_file` of each writable and edit dir, and `read_file` of each
+//!   read dir and of the worktree's `.git`, which agy otherwise asks about
+//!   even in a trusted workspace.
 //! - `permissions.deny` holds a `write_file(<entry>)` rule per top-level
 //!   entry of each protected dir, but its `.git`, read at spawn. agy's
 //!   terminal sandbox enforces a deny as a block on all access to the
@@ -214,6 +214,11 @@ fn settings(worktree: &Path, spec: &SpawnSpec<'_>, protected: &[PathBuf]) -> Val
         if let Some(dir) = glob_literal(Path::new(&canonical(dir))) {
             push(format!("read_file({dir})"));
             push(format!("write_file({dir})"));
+        }
+    }
+    for dir in spec.read_dirs {
+        if let Some(dir) = glob_literal(Path::new(&canonical(dir))) {
+            push(format!("read_file({dir})"));
         }
     }
     let deny: Vec<String> = protected
@@ -436,7 +441,7 @@ fn version_problem(found: Option<&str>) -> Option<String> {
 /// document: it may change with a self-update.
 pub(super) fn wake_problems(probe: Probe) -> Vec<String> {
     match probe::run(BINARY, BINARY, "agentapi", probe) {
-        Ok(exit) if exit.stdout.contains("send-message") => Vec::new(),
+        Ok(exit) if lists_send_message(&exit) => Vec::new(),
         Ok(_) => vec![
             "`agy agentapi` lists no `send-message`, which pm posts wake-ups through; \
              agents block inside their turn while they wait instead"
@@ -444,6 +449,14 @@ pub(super) fn wake_problems(probe: Probe) -> Vec<String> {
         ],
         Err(_) => Vec::new(),
     }
+}
+
+/// Whether bare `agy agentapi`'s usage, which it prints to stderr and
+/// exits 1 with (verified on 1.6.0), lists `send-message`.
+fn lists_send_message(exit: &probe::Exit) -> bool {
+    [&exit.stdout, &exit.stderr]
+        .iter()
+        .any(|out| out.contains("send-message"))
 }
 
 pub(super) fn prompt_mechanism() -> String {

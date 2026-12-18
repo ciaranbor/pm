@@ -63,6 +63,12 @@ impl Smoke {
         Self::up(&[])
     }
 
+    /// [`new`](Self::new) whose server has not run `pm tmux init`, for a
+    /// scenario that runs it itself.
+    pub fn without_tmux_init() -> Self {
+        Self::up(&["--no-tmux-init"])
+    }
+
     /// A sandbox running the real harness binaries (`scripts/sandbox up
     /// --real`).
     pub fn real() -> Self {

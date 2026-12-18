@@ -14,8 +14,9 @@ usage() {
 Usage: scripts/sandbox [COMMAND] [OPTIONS] [-- CMD...]
 
   (none)                        up if needed, shell, then down on exit
-  up [--real [--keychain]] [--pm P] [--shell S]  create the sandbox (builds pm
-                                unless --pm);
+  up [--real [--keychain]] [--pm P] [--shell S] [--no-tmux-init]
+                                create the sandbox (builds pm unless --pm)
+                                and run `pm tmux init` in its server;
                                 replaces one an interrupted up/down left
   run [-C DIR] -- CMD...        run CMD with the sandbox's environment
                                 (cwd DIR, relative to the sandbox HOME)
@@ -65,6 +66,8 @@ Usage: scripts/sandbox [COMMAND] [OPTIONS] [-- CMD...]
              record of its first-run setup is copied in too, so it opens past
              its terms screen, and pm is a copy of the build, not a link: agy
              runs no program from outside $HOME
+  --no-tmux-init  leave the server without pm's tmux plugin and watcher,
+             as before a tmux config runs `pm tmux init`
   --shell S  shell tmux windows run (default: $SHELL, non-login, no rc files
              since HOME is the sandbox)
 
@@ -95,13 +98,14 @@ die() { echo "sandbox: $*" >&2; exit 1; }
 
 here=$(cd "$(dirname "$0")/.." && pwd -P)
 name=${PM_SANDBOX:-default}
-real=0 keychain=0 all=0 force=0 pm_bin="" shell_bin="" cdir="" cmd="" session=""
+real=0 keychain=0 tmux_init=1 all=0 force=0 pm_bin="" shell_bin="" cdir="" cmd="" session=""
 dirs=()
 while [ $# -gt 0 ]; do
   case $1 in
     -n) name=$2; shift 2 ;;
     --real) real=1; shift ;;
     --keychain) keychain=1; shift ;;
+    --no-tmux-init) tmux_init=0; shift ;;
     --all) all=1; shift ;;
     --force) force=1; shift ;;
     --pm) pm_bin=$2; shift 2 ;;
@@ -297,6 +301,9 @@ SHIM
   # client's PATH, which lacks the sandbox's bin/.
   stmux set -g default-command \
     "env PATH=$(printf %q "$home/bin:$caller_path") ${shell_bin:-${SHELL:-/bin/sh}}"
+  # What a user's tmux config runs: without its watcher `pm tmux push`
+  # reaches nothing and window state lags.
+  [ "$tmux_init" = 0 ] || scrubbed "$home/bin/pm" tmux init
   echo "pm=$pm_bin" >> "$home/.sandbox"
   echo "sandbox '$name' up: HOME=$home  tmux -L $server"
   local own=()

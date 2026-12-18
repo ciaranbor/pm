@@ -164,6 +164,7 @@ pub(super) fn build_cmd(spec: &SpawnSpec<'_>, pre: &PreLaunch) -> String {
         permission_mode,
         model,
         writable_dirs: _,
+        read_dirs: _,
         edit_dirs: _,
         protected_dirs: _,
     } = *spec;

@@ -270,6 +270,20 @@ impl TestServer {
         }
     }
 
+    /// Refuse connections to the server's socket, as a harness's sandbox
+    /// does, until the guard drops. Only for an [`own`](Self::own) server:
+    /// the shared one's other tests would be cut off too. The guard
+    /// borrows the server, so it drops first and the server can be killed.
+    pub fn block_socket(&self) -> BlockedSocket<'_> {
+        assert!(self.own.is_some(), "block_socket needs TestServer::own");
+        let path = crate::tmux::socket_path(self.name())
+            .unwrap()
+            .expect("a running server");
+        let socket = BlockedSocket(std::path::PathBuf::from(path), std::marker::PhantomData);
+        socket.set_mode(0o000);
+        socket
+    }
+
     /// Return a name scoped to this test instance. Use this for project names
     /// and direct session names to avoid collisions with other parallel tests.
     pub fn scope(&self, name: &str) -> String {
@@ -340,5 +354,21 @@ impl Drop for TestServer {
                 }
             }
         }
+    }
+}
+
+/// A socket [`TestServer::block_socket`] closed, reopened on drop.
+pub struct BlockedSocket<'a>(std::path::PathBuf, std::marker::PhantomData<&'a TestServer>);
+
+impl BlockedSocket<'_> {
+    fn set_mode(&self, bits: u32) {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(bits));
+    }
+}
+
+impl Drop for BlockedSocket<'_> {
+    fn drop(&mut self) {
+        self.set_mode(0o700);
     }
 }

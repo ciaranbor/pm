@@ -95,13 +95,24 @@ pub fn create_session(server: Option<&str>, name: &str, start_dir: &Path) -> Res
     Ok(())
 }
 
-/// Check if a tmux session exists.
+/// Check if a tmux session exists. Errors with
+/// [`PmError::TmuxUnreachable`] when that can't be told from here.
 pub fn has_session(server: Option<&str>, name: &str) -> Result<bool> {
     let result = run_tmux(server, &["has-session", "-t", &exact(name)]);
     match result {
         Ok(_) => Ok(true),
+        Err(PmError::Tmux(msg)) if unreachable(&msg) => Err(PmError::TmuxUnreachable(msg)),
         Err(PmError::Tmux(_)) => Ok(false),
         Err(e) => Err(e),
+    }
+}
+
+/// What tmux said, when its server's socket exists but this process may
+/// not connect to it ([`unreachable`]).
+pub fn unreachable_reason(server: Option<&str>) -> Option<String> {
+    match run_tmux(server, &["display-message", "-p", ""]) {
+        Err(PmError::Tmux(msg)) if unreachable(&msg) => Some(msg),
+        _ => None,
     }
 }
 
@@ -423,6 +434,15 @@ fn no_server(msg: &str) -> bool {
     .any(|m| msg.contains(m))
 }
 
+/// Whether a tmux error says a server's socket exists but this process
+/// may not connect to it, as from inside a harness's sandbox.
+fn unreachable(msg: &str) -> bool {
+    msg.contains("error connecting")
+        && ["Operation not permitted", "Permission denied"]
+            .iter()
+            .any(|m| msg.contains(m))
+}
+
 /// Whether a tmux error says the targeted session doesn't exist.
 fn no_session(msg: &str) -> bool {
     msg.contains("can't find session")
@@ -497,6 +517,24 @@ mod tests {
         let server = TestServer::new();
 
         assert!(!has_session(server.name(), &server.scope("no-such-session")).unwrap());
+    }
+
+    #[test]
+    fn a_blocked_socket_is_unreachable_but_a_missing_server_is_not_running() {
+        let none = format!("pm-test-{}-never", std::process::id());
+        assert!(!has_session(Some(&none), "s").unwrap());
+        assert_eq!(unreachable_reason(Some(&none)), None);
+
+        let server = TestServer::own("blocked");
+        let dir = tempdir().unwrap();
+        let name = server.scope("blocked");
+        create_session(server.name(), &name, dir.path()).unwrap();
+        let _blocked = server.block_socket();
+        assert!(matches!(
+            has_session(server.name(), &name),
+            Err(PmError::TmuxUnreachable(_))
+        ));
+        assert!(unreachable_reason(server.name()).is_some());
     }
 
     #[test]

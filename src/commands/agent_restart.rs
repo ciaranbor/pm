@@ -3,8 +3,8 @@
 //! and `pm update` also run.
 //!
 //! A restart first waits for its agents to settle
-//! ([`clean_stop`]); one still mid-turn at the deadline
-//! is left running and refused, unless `force` interrupts it and has it
+//! ([`clean_stop`]); one still mid-turn or on background work at the
+//! deadline is left running and refused, unless `force` interrupts it and has it
 //! resume. An agent known idle as it stops resumes with nothing to carry
 //! on, so it gets no launch prompt unless its harness needs one to arm
 //! ([`SpawnParams::idle`](super::agent_spawn::SpawnParams::idle)).

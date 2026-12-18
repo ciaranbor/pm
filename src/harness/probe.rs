@@ -35,6 +35,8 @@ pub enum Probe {
 pub(super) struct Exit {
     pub success: bool,
     pub stdout: String,
+    /// Where some harnesses print their usage.
+    pub stderr: String,
 }
 
 impl From<std::process::Output> for Exit {
@@ -42,6 +44,7 @@ impl From<std::process::Output> for Exit {
         Exit {
             success: out.status.success(),
             stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
+            stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
         }
     }
 }
@@ -229,6 +232,7 @@ mod tests {
                 Ok::<_, ()>(Exit {
                     success: true,
                     stdout: stdout.to_string(),
+                    stderr: String::new(),
                 })
             })
             .unwrap()
@@ -260,6 +264,7 @@ mod tests {
                 Ok::<_, ()>(Exit {
                     success: true,
                     stdout: "3.0".to_string(),
+                    stderr: String::new(),
                 })
             },
         )
@@ -297,6 +302,7 @@ mod tests {
                     Ok::<_, ()>(Exit {
                         success: true,
                         stdout: String::new(),
+                        stderr: String::new(),
                     })
                 },
             )
@@ -312,6 +318,39 @@ mod tests {
     }
 
     #[test]
+    fn a_probe_keeps_stderr_and_a_cache_entry_without_it_is_probed_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path().join("harness-probes.json");
+        let binary = dir.path().join("harness");
+        crate::testing::write_executable(&binary, "#!/bin/sh\necho usage >&2\nexit 1\n");
+        let binary = binary.to_str().unwrap();
+        let run = |probe| {
+            cached_in(&cache, binary, "sub", probe, || {
+                let mut command = Command::new(binary);
+                command.arg("sub").stdin(Stdio::null());
+                command.output().map(Exit::from)
+            })
+            .unwrap()
+        };
+
+        let fresh = run(Probe::Fresh);
+        assert_eq!((fresh.success, fresh.stderr.as_str()), (false, "usage\n"));
+        assert_eq!(run(Probe::Cached), fresh);
+
+        let mut legacy: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&cache).unwrap()).unwrap();
+        for entry in legacy.as_object_mut().unwrap().values_mut() {
+            entry["exit"].as_object_mut().unwrap().remove("stderr");
+        }
+        std::fs::write(&cache, legacy.to_string()).unwrap();
+        assert!(
+            load(&cache).is_empty(),
+            "an entry without stderr is dropped"
+        );
+        assert_eq!(run(Probe::Cached), fresh);
+    }
+
+    #[test]
     fn a_probe_that_could_not_run_is_not_cached() {
         let dir = tempfile::tempdir().unwrap();
         let cache = dir.path().join("harness-probes.json");
@@ -324,6 +363,7 @@ mod tests {
             Ok::<_, ()>(Exit {
                 success: true,
                 stdout: "usage".to_string(),
+                stderr: String::new(),
             })
         });
         assert_eq!(exit.unwrap().stdout, "usage");

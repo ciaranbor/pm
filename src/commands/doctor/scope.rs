@@ -10,7 +10,7 @@ use super::hooks::hook_issues;
 use super::{Depth, Finding, Fix, FixAction, Issue, IssueKind, PROJECT};
 use crate::commands::bundled_disable::Disabled;
 use crate::commands::{feat_delete, ship_gate};
-use crate::error::Result;
+use crate::error::{PmError, Result};
 use crate::harness::Probe;
 use crate::state::feature::{FeatureState, FeatureStatus};
 use crate::state::paths;
@@ -240,7 +240,12 @@ impl ScopeCheck<'_> {
         let mut issues = Vec::new();
         if active {
             let session_name = tmux::session_name(self.project_name, scope);
-            if !tmux::has_session(self.tmux_server, &session_name)? {
+            let has_session = match tmux::has_session(self.tmux_server, &session_name) {
+                // `run`'s tmux warning says the checks were skipped.
+                Err(PmError::TmuxUnreachable(_)) => None,
+                found => Some(found?),
+            };
+            if has_session == Some(false) {
                 issues.push(Issue {
                     kind: IssueKind::TmuxSessionMissing,
                     message: format!("tmux session '{session_name}' missing"),
@@ -253,7 +258,7 @@ impl ScopeCheck<'_> {
                         Fix::Skip
                     },
                 });
-            } else {
+            } else if has_session == Some(true) {
                 issues.extend(agent_issues(
                     self.project_root,
                     self.project_name,

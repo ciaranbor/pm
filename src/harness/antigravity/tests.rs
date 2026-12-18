@@ -42,7 +42,7 @@ fn build_cmd_names_the_settings_layer_then_what_config_resolved() {
 }
 
 #[test]
-fn the_settings_layer_allows_state_dirs_and_denies_main_but_its_git() {
+fn the_settings_layer_allows_state_dirs_reads_data_and_denies_main_but_its_git() {
     let tmp = tempfile::tempdir().unwrap();
     let real = tmp.path().canonicalize().unwrap().join("real");
     std::fs::create_dir_all(real.join("main/.git/worktrees")).unwrap();
@@ -65,6 +65,7 @@ fn the_settings_layer_allows_state_dirs_and_denies_main_but_its_git() {
         &root.join("feat"),
         &SpawnSpec {
             writable_dirs: &writable,
+            read_dirs: &[PathBuf::from("/data/pm")],
             edit_dirs: &edit,
             ..Default::default()
         },
@@ -84,6 +85,7 @@ fn the_settings_layer_allows_state_dirs_and_denies_main_but_its_git() {
                     "write_file(/proj/.pm)",
                     format!("read_file({main}/.git)"),
                     format!("write_file({main}/.git)"),
+                    "read_file(/data/pm)",
                 ],
                 "deny": [
                     format!("write_file({main}/a.txt)"),
@@ -257,4 +259,22 @@ fn a_turn_writing_no_reply_yet_shows_what_it_is_doing_in_the_latest_line() {
             text: "Tests pass.".into()
         }
     );
+}
+
+#[test]
+fn agentapi_usage_on_stderr_lists_send_message() {
+    // Bare `agy agentapi` on 1.6.0: usage on stderr, exit 1.
+    let usage = "Usage: agentapi <command> [args]\n\nAvailable Commands:\n  \
+                 send-message [--title=<title>] <recipient_id> <content>\n";
+    let exit = |stdout: &str, stderr: &str| probe::Exit {
+        success: false,
+        stdout: stdout.into(),
+        stderr: stderr.into(),
+    };
+    assert!(lists_send_message(&exit("", usage)));
+    assert!(lists_send_message(&exit(usage, "")));
+    assert!(!lists_send_message(&exit(
+        "",
+        "Usage: agentapi <command>\n"
+    )));
 }

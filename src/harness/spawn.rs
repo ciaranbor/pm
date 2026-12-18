@@ -27,6 +27,10 @@ pub struct SpawnSpec<'a> {
     /// Directories outside the worktree the agent must be able to write
     /// (pm's state, the shared `.git`) — what a sandboxing harness opens up.
     pub writable_dirs: &'a [PathBuf],
+    /// Directories outside the worktree the agent only reads (the bundled
+    /// workflows), for a harness whose sandbox blocks reads outside the
+    /// worktree.
+    pub read_dirs: &'a [PathBuf],
     /// Directories outside the worktree the agent edits with its own file
     /// tools (the feature summary's), for a harness that gates those edits
     /// by directory. Each lies within a `writable_dirs` entry.
@@ -133,6 +137,7 @@ mod tests {
                 permission_mode: Some("acceptEdits"),
                 model: Some("opus"),
                 writable_dirs: &dirs,
+                read_dirs: &[],
                 edit_dirs: &edit,
                 protected_dirs: &protected,
             },
