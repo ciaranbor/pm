@@ -62,9 +62,10 @@ fun MessageActions(
 @Composable
 private fun Action(icon: Int, label: String, onClick: () -> Unit) {
     ListItem(
-        headlineContent = { Text(label) },
         leadingContent = { Icon(painterResource(icon), null) },
         colors = ListItemDefaults.colors(),
         modifier = Modifier.clickable(onClick = onClick),
-    )
+    ) {
+        Text(label)
+    }
 }

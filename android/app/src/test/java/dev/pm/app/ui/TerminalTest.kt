@@ -3,7 +3,8 @@ package dev.pm.app.ui
 import androidx.activity.ComponentActivity
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.SheetValue
+import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -317,7 +318,11 @@ class TerminalTest {
                 if (open) {
                     ModalBottomSheet(
                         onDismissRequest = { open = false },
-                        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+                        sheetState =
+                            rememberBottomSheetState(
+                                SheetValue.Hidden,
+                                enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
+                            ),
                     ) {
                         ScreenPanel("❯ 1. Yes", null, emptyList(), press = {}, type = { true })
                     }

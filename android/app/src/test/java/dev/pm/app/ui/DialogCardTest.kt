@@ -195,6 +195,22 @@ class DialogCardTest {
     }
 
     @Test
+    fun a_choice_from_the_menu_shows_its_answer_on_the_arrow_and_nothing_more_is_sent() {
+        card(plan)
+        compose.onNodeWithContentDescription("More choices").performClick()
+        compose.onNodeWithText("Yes, manually approve edits").performClick()
+
+        compose
+            .onNode(hasContentDescription("More choices") and hasStateDescription("In progress"))
+            .assertExists()
+        compose.onNodeWithText("Yes").assertIsNotEnabled()
+        compose.onNodeWithText("No").assertIsNotEnabled()
+        compose.onNodeWithContentDescription("More choices").performClick()
+        compose.onNodeWithText("Yes, and use auto mode").assertDoesNotExist()
+        assertEquals(listOf("manual"), sent.map { it.choice })
+    }
+
+    @Test
     fun a_lone_question_is_answered_by_a_tap_on_an_option() {
         card(Dialog("q1", "question", questions = listOf(colour), choices = questionChoices))
         compose.onNodeWithText("Blue").performClick()
