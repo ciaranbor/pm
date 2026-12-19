@@ -295,14 +295,7 @@ up() {
     echo "real=1" >> "$home/.sandbox"
     load_claude_token
     [ -f "$HOME/.claude.json" ] && cp "$HOME/.claude.json" "$home/.claude.json"
-    [ -f "$home/.claude.json" ] || echo '{}' > "$home/.claude.json"
-    node -e '
-      const fs = require("fs");
-      const file = process.argv[1];
-      const j = JSON.parse(fs.readFileSync(file, "utf8"));
-      j.autoModeEnvSetup = { ...(j.autoModeEnvSetup || {}), dismissed: true };
-      fs.writeFileSync(file, JSON.stringify(j, null, 2));
-    ' "$home/.claude.json"
+    edit_claude_json 'j.autoModeEnvSetup = { ...(j.autoModeEnvSetup || {}), dismissed: true };'
     if [ "$keychain" = 1 ]; then
       local login="$HOME/Library/Keychains/login.keychain-db"
       [ -f "$login" ] || die "--keychain: no login keychain at $login"
@@ -427,19 +420,63 @@ status() {
 trust() {
   require
   [ $# -gt 0 ] || die "trust: no directory given"
-  [ -f "$home/.claude.json" ] || echo '{}' > "$home/.claude.json"
+  local dirs=() d
   for d in "$@"; do
     case $d in /*) ;; *) d="$home/$d" ;; esac
-    node -e '
-      const fs = require("fs");
-      const [file, dir] = process.argv.slice(1);
-      const j = JSON.parse(fs.readFileSync(file, "utf8"));
-      j.projects = j.projects || {};
-      j.projects[dir] = { ...(j.projects[dir] || {}), hasTrustDialogAccepted: true };
-      fs.writeFileSync(file, JSON.stringify(j, null, 2));
-    ' "$home/.claude.json" "$d"
-    echo "trusted $d"
+    dirs+=("$d")
   done
+  edit_claude_json '
+    j.projects = j.projects || {};
+    for (const dir of args) {
+      j.projects[dir] = { ...(j.projects[dir] || {}), hasTrustDialogAccepted: true };
+    }
+  ' "${dirs[@]}"
+  for d in "${dirs[@]}"; do echo "trusted $d"; done
+}
+
+# Apply the JS statements $1 to the sandbox's .claude.json as `j` (the
+# remaining arguments as `args`). Claude Code saves that file holding
+# `.claude.json.lock`, a directory (proper-lockfile: mkdir takes it, one
+# untouched for 10 s is stale), and a running session's save drops an edit
+# made outside it, so the edit takes the same lock. The file is replaced by
+# a rename, so a reader that takes no lock never sees it half-written.
+edit_claude_json() {
+  local edit=$1
+  shift
+  node -e '
+    const fs = require("fs");
+    const [file, edit, ...args] = process.argv.slice(1);
+    const lock = file + ".lock";
+    const pause = new Int32Array(new SharedArrayBuffer(4));
+    for (const start = Date.now(); ; Atomics.wait(pause, 0, 0, 50)) {
+      try {
+        fs.mkdirSync(lock);
+        break;
+      } catch (e) {
+        if (e.code !== "EEXIST") throw e;
+      }
+      try {
+        if (Date.now() - fs.statSync(lock).mtimeMs > 10000) fs.rmdirSync(lock);
+      } catch {}
+      if (Date.now() - start > 30000) {
+        console.error(`sandbox: ${lock} still held after 30 s`);
+        process.exit(1);
+      }
+    }
+    try {
+      const j = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : {};
+      new Function("j", "args", edit)(j, args);
+      const tmp = `${file}.tmp.${process.pid}`;
+      fs.writeFileSync(tmp, JSON.stringify(j, null, 2));
+      fs.renameSync(tmp, file);
+    } finally {
+      try {
+        fs.rmdirSync(lock);
+      } catch (e) {
+        if (e.code !== "ENOENT") throw e;
+      }
+    }
+  ' "$home/.claude.json" "$edit" "$@"
 }
 
 # The server is killed even when the HOME is already gone (macOS prunes

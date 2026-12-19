@@ -1823,6 +1823,58 @@ fn serve_dir(dir: &Path) -> String {
     url
 }
 
+/// Catches: `scripts/sandbox trust` writing `.claude.json` outside Claude
+/// Code's lock, so a running session's save drops the trust (or the trust
+/// write drops what the session saved), and a stale lock blocking it.
+#[test]
+#[ignore]
+fn sandbox_trust_edits_claude_json_under_claude_codes_lock() {
+    let s = Smoke::new();
+    let file = s.home().join(".claude.json");
+    let lock = s.home().join(".claude.json.lock");
+    let trust = |dir: &str| {
+        std::process::Command::new(SANDBOX)
+            .args(["trust", dir, "-n", &s.name])
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap()
+    };
+    let read = || -> serde_json::Value {
+        serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap()
+    };
+    let trusted = |dir: &str| read()["projects"][s.home().join(dir).to_str().unwrap()].clone();
+
+    std::fs::create_dir(&lock).unwrap();
+    let mut held = trust("a");
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(
+        held.try_wait().unwrap().is_none(),
+        "trust wrote under a held lock"
+    );
+    std::fs::write(&file, r#"{"saved": "by the holder"}"#).unwrap();
+    std::fs::remove_dir(&lock).unwrap();
+    assert!(held.wait().unwrap().success());
+    assert_eq!(read()["saved"], "by the holder");
+    assert_eq!(trusted("a")["hasTrustDialogAccepted"], true);
+    assert!(!lock.exists(), "trust left its lock");
+
+    std::fs::create_dir(&lock).unwrap();
+    let stale = std::time::SystemTime::now() - Duration::from_secs(60);
+    std::fs::File::open(&lock)
+        .unwrap()
+        .set_modified(stale)
+        .unwrap();
+    let start = Instant::now();
+    assert!(trust("b").wait().unwrap().success());
+    assert!(
+        start.elapsed() < Duration::from_secs(10),
+        "waited on a stale lock"
+    );
+    assert_eq!(trusted("b")["hasTrustDialogAccepted"], true);
+    assert_eq!(trusted("a")["hasTrustDialogAccepted"], true);
+    assert!(!lock.exists(), "trust left the lock it reclaimed");
+}
+
 /// Catches: the install script against a real HOME and PATH — a first
 /// install into `~/.local/bin` off PATH, a re-run finding that pm on PATH
 /// and upgrading in place, a checksum mismatch installing nothing, and a
