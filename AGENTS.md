@@ -117,8 +117,8 @@ Design decisions you can't recover by reading the tree. Preserve them.
 - Feature agents report to the user in their own session, not to `main`.
 - The summary (`.pm/summaries/`, edited in place) is the feature→project
   channel, kept until `main` deletes it. `ready` asks `main` to review it,
-  never again for the same summary nor within one ready period before
-  `main` answered, unless its PR's checks recover (`ready_notice`); the always-sent
+  never again for the same summary nor while `main` has not read the
+  last notice, unless its PR's checks recover (`ready_notice`); the always-sent
   `no-reply-*` merge/delete notice, naming which, is the sole triage trigger. `blocked` never messages `main`; nothing pm sends resets it.
 - Team status and the PR-derived `status` are separate: sync can't clobber it.
   `main` has a team status too, `wip` or `blocked`, never `ready`, kept

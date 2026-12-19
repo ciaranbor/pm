@@ -26,7 +26,7 @@ pub use cursor::{cursor_for, next};
 pub use delete::{delete_feature, delete_inbox, withdraw};
 pub use last_read::{load_last_read, save_last_read};
 pub use list::list;
-pub use read::{check, last_sent, read_at, read_count, unread_count};
+pub use read::{check, read_at, read_count, unread_count};
 pub use rekey::{rekey, rekey_pending};
 pub use resolve::{resolve_from, resolve_sender};
 pub use send::{send, send_by, send_full, send_meta, send_with_scope};
