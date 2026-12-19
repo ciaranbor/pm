@@ -30,21 +30,20 @@ the same), once per machine:
   back to `wip` when you type into one of its agents; pm's own prompts
   don't count. It
   also drops a wake that arrives once its messages are read — a duplicate
-  — so no turn runs for it. On Claude Code a second, `asyncRewake`
-  UserPromptSubmit entry (`pm harness hooks turn-waiter`) waits through the
-  turn for a message sent during it; the harness delivers that wake after
-  the turn's next step, or at once if you press Esc, which ends the turn
-  without a Stop hook. The SessionStart hook also records the session's
-  messaging socket, which `pm msg send` posts to when the agent has no
-  waiter.
+  — so no turn runs for it, and on every harness but opencode ends the
+  waiter left from the turn before, which the harness keeps running. The
+  SessionStart hook also records the session's messaging socket, which
+  `pm msg send` posts to when the agent has no waiter.
 - the **status hook** (`pm harness hooks waiting`), on the events that open
   and close a harness's dialogs and end its turns without Stop, which keeps
   each agent's `asking`/`unarmed` state; opencode's plugin reports the
-  same through it. No hook reports a Claude Code
-  agent interrupted mid-turn or a dialog it rejected, nor a codex turn an
-  API error ended, nor the closing of a Claude Code dialog only a
-  notification reported (the auto-mode setup proposal); pm reads those from the
-  tail of the session's transcript instead. Claude Code's "Teach auto mode
+  same through it. Claude Code's and codex's `Interrupt` (Esc, or a
+  rejected dialog) ends a turn without Stop; when messages arrived during
+  the turn it wakes the agent through its messaging socket or app-server.
+  No hook reports a codex turn an API error ended, nor the closing of a
+  Claude Code dialog only a notification reported (the auto-mode setup
+  proposal); pm reads those from the tail of the session's transcript
+  instead. Claude Code's "Teach auto mode
   about your environment?" offer fires no hook at all, so pm does not see
   it: the agent reads `idle` while it shows, though remote input refuses to
   type while it covers the input line.
@@ -91,8 +90,10 @@ check; `pm doctor` reports the same problems for existing agents.
 
 ## Claude Code
 
-The default harness; it needs no setup beyond `claude` on your `PATH`
-(`pm harness probe` checks it).
+The default harness; it needs no setup beyond `claude` 2.1.335 or later on
+your `PATH` (`pm harness probe` checks it). An older release opens a
+warning about pm's `Interrupt` hook in every session it starts, so pm
+refuses to spawn on it.
 
 - pm launches `claude --agent <def>` (no `--agent` for `plain`), appends the
   [baseline](../README.md#shared-baseline-and-notice-board) with

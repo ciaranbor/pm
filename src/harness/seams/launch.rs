@@ -104,14 +104,13 @@ impl Harness {
         }
     }
 
-    /// The oldest release pm runs agents on; `None` when pm needs none in
-    /// particular.
-    pub fn min_version(self) -> Option<String> {
+    /// The oldest release pm runs agents on.
+    pub fn min_version(self) -> String {
         match self {
-            Harness::ClaudeCode => None,
-            Harness::Codex => Some(codex::min_version_string()),
-            Harness::OpenCode => Some(opencode::min_version_string()),
-            Harness::Antigravity => Some(antigravity::min_version_string()),
+            Harness::ClaudeCode => claude_code::min_version_string(),
+            Harness::Codex => codex::min_version_string(),
+            Harness::OpenCode => opencode::min_version_string(),
+            Harness::Antigravity => antigravity::min_version_string(),
         }
     }
 

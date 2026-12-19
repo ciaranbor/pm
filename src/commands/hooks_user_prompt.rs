@@ -12,17 +12,21 @@
 //! per scope, main included, so input to any of its agents resets it.
 //!
 //! A continuation that reaches an agent with nothing unread is dropped: it
-//! is a duplicate — a waiter's wake mid-turn, a re-arm — whose messages
-//! an earlier prompt took. The hook
-//! blocks it (`{"decision":"block"}`), so no turn runs, and does nothing
-//! else: the waiter that marked the agent idle still waits.
+//! is a duplicate — a re-arm, say — whose messages an earlier prompt took.
+//! The hook blocks it (`{"decision":"block"}`), so no turn runs, and does
+//! nothing else: the waiter that marked the agent idle still waits.
 //!
 //! Any other prompt, pm's own included, means the agent is working again,
 //! so it closes the dialogs its harness drops on a prompt
 //! ([`hooks_dialog::close_typed`]), clears the agent's waiting marker and
 //! subagent set ([`runtime`]), claims a turn end its transcript recorded (an interrupt),
 //! stamps its activity, and has its window published busy and its session
-//! pushed. The interrupt is claimed
+//! pushed. On a harness whose waiter runs beside the session
+//! ([`Wake::Rewake`], [`Wake::Post`]: Claude Code, codex, and agy through
+//! its PreInvocation hook) it also releases the waiter file: the
+//! harness ends no waiter as a turn starts, so the last one would otherwise
+//! wait through this turn and wake the agent in the middle of it, or keep
+//! an interrupted agent reading idle with nothing to wake it. The interrupt is claimed
 //! rather than left for the harness to bury under the prompt: the push may
 //! read the transcript before the prompt reaches it.
 //!
@@ -40,7 +44,7 @@ use crate::commands::hooks_dialog;
 use crate::commands::hooks_stop;
 use crate::commands::running_agents;
 use crate::error::Result;
-use crate::harness::Harness;
+use crate::harness::{Harness, Wake};
 use crate::messages;
 use crate::state::agent::AgentRegistry;
 use crate::state::feature::Progress;
@@ -128,6 +132,9 @@ pub(crate) fn on_prompt(
     runtime::clear_ended(project_root, scope, agent)?;
     runtime::clear_denial(project_root, scope, agent)?;
     runtime::clear_subagents(project_root, scope, agent)?;
+    if harness.is_some_and(|h| h.wake() != Wake::Block) {
+        runtime::release_waiter(project_root, scope, agent)?;
+    }
     if let Some(harness) = harness
         && let Some(ended) = running_agents::waiting(project_root, scope, agent, harness)
         && let Some(id) = ended.entry
@@ -412,6 +419,7 @@ mod tests {
         crate::messages::next(&messages, "login", "implementer", "reviewer@login").unwrap();
         let idle = Waiting::now(WaitingKind::Idle, None);
         runtime::write_waiting(&project, "login", "implementer", &idle).unwrap();
+        runtime::take_waiter(&project, "login", "implementer", 7, None).unwrap();
 
         for prompt in std::iter::once(continuation.clone()).chain(rewakes(&continuation)) {
             assert_eq!(
@@ -422,8 +430,33 @@ mod tests {
                 runtime::read_waiting(&project, "login", "implementer"),
                 Some(idle.clone())
             );
+            assert_eq!(
+                runtime::read_waiter(&project, "login", "implementer"),
+                Some(7)
+            );
         }
         assert_eq!(state(&project).progress, Progress::Blocked);
+    }
+
+    #[test]
+    fn a_taken_prompt_retires_the_waiter_only_where_it_runs_beside_the_session() {
+        let dir = tempdir().unwrap();
+        let project = blocked_feature(dir.path());
+        for (harness, retired) in [
+            (Harness::ClaudeCode, true),
+            (Harness::Codex, true),
+            (Harness::Antigravity, true),
+            (Harness::OpenCode, false),
+        ] {
+            register(&project, harness);
+            runtime::take_waiter(&project, "login", "implementer", 7, None).unwrap();
+            on_prompt(&project, "login", "implementer", "go on").unwrap();
+            assert_eq!(
+                runtime::read_waiter(&project, "login", "implementer"),
+                (!retired).then_some(7),
+                "{harness}"
+            );
+        }
     }
 
     #[test]

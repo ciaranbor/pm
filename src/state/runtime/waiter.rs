@@ -59,6 +59,15 @@ pub fn read_waiter(project_root: &Path, scope: &str, agent: &str) -> Option<u32>
         .ok()
 }
 
+/// Name no process as the agent's waiter, so the one named ends as
+/// superseded.
+pub fn release_waiter(project_root: &Path, scope: &str, agent: &str) -> Result<()> {
+    match std::fs::remove_file(agent_file(project_root, scope, agent, WAITER_FILE)) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
+        _ => Ok(()),
+    }
+}
+
 /// When the agent's waiter began waiting on background work, if it does.
 pub fn waiter_background(project_root: &Path, scope: &str, agent: &str) -> Option<Timestamp> {
     let text = waiter_file(project_root, scope, agent)?;

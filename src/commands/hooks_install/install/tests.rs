@@ -60,6 +60,7 @@ fn install_creates_user_file_on_fresh_machine() {
     assert_eq!(
         events(&parsed),
         [
+            "Interrupt",
             "Notification",
             "PermissionDenied",
             "PermissionRequest",

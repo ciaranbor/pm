@@ -82,15 +82,17 @@ fn run_within(
     })
 }
 
-/// `(major, minor, patch)` from `--version` output whose last word is the
-/// version (`codex-cli 0.156.0`, `opencode v2.0.18`).
+/// `(major, minor, patch)` from `--version` output: its first word that
+/// holds one (`codex-cli 0.156.0`, `opencode v2.0.18`, `2.1.353 (Claude
+/// Code)`).
 pub(super) fn parse_version(output: &str) -> Option<(u32, u32, u32)> {
-    let token = output.split_whitespace().last()?;
-    let mut nums = token
-        .split(|c: char| !c.is_ascii_digit())
-        .filter(|s| !s.is_empty())
-        .map(|s| s.parse::<u32>().ok());
-    Some((nums.next()??, nums.next()??, nums.next()??))
+    output.split_whitespace().find_map(|word| {
+        let mut nums = word
+            .split(|c: char| !c.is_ascii_digit())
+            .filter(|s| !s.is_empty())
+            .map(|s| s.parse::<u32>().ok());
+        Some((nums.next()??, nums.next()??, nums.next()??))
+    })
 }
 
 /// `binary arg`'s exit, by `spawn` unless `probe` allows a cached one.
@@ -219,11 +221,15 @@ mod tests {
     use std::cell::Cell;
 
     #[test]
-    fn parse_version_reads_the_last_words_version() {
+    fn parse_version_reads_the_first_word_holding_one() {
         assert_eq!(parse_version("codex-cli 0.156.0"), Some((0, 156, 0)));
         assert_eq!(parse_version("codex-cli 1.2.0-alpha.3\n"), Some((1, 2, 0)));
         assert_eq!(parse_version("opencode v2.0.18"), Some((2, 0, 18)));
         assert_eq!(parse_version("2.0.18"), Some((2, 0, 18)));
+        assert_eq!(
+            parse_version("2.1.335-rc.1 (Claude Code)"),
+            Some((2, 1, 335))
+        );
         assert_eq!(parse_version("codex-cli"), None);
         assert_eq!(parse_version(""), None);
     }

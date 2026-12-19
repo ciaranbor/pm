@@ -89,21 +89,6 @@ pub fn wait_from(
     wake::run_on(harness, Caller::current(), payload, sweeper, on_turn)
 }
 
-/// Run `harness`'s waiter for the turn starting, from its UserPromptSubmit
-/// hook ([`Harness::turn_waiter_hook_options`]): it wakes the agent for a
-/// message that arrives mid-turn, should the user interrupt the turn.
-/// Returns the exit code, as [`stop`] does.
-pub fn turn_waiter(
-    harness: Harness,
-    sweeper: Sweeper<'_>,
-    on_turn: &mut dyn FnMut(AgentState, u32),
-) -> i32 {
-    if std::env::var_os("PM_AGENT_NAME").is_none() {
-        return 0;
-    }
-    wake::run_in_turn(harness, &read_stdin(), sweeper, on_turn)
-}
-
 /// Send the project's due scheduled sends ([`msg_scheduled`]), logging
 /// what became of each, and start its PR poll if one is due.
 fn sweep(project_root: &std::path::Path, scope: &str, agent: &str, sweeper: Sweeper<'_>) {

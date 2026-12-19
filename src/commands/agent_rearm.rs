@@ -7,8 +7,9 @@
 //! waiter. Removing the marker is the claim to prompt, so of two concurrent
 //! senders only one does; the prompt's UserPromptSubmit would clear it
 //! anyway. A turn's end read from the transcript is claimed by its entry
-//! instead ([`runtime::claim_turn_end`]). The claim comes before the
-//! prompt, and is given back when none is given.
+//! instead ([`runtime::claim_turn_end`]), and so is one behind a marker,
+//! before the marker, which would otherwise read as unarmed next. The
+//! claim comes before the prompt, and is given back when none is given.
 //!
 //! The prompt is posted to the session's inbound channel
 //! ([`Harness::post_prompt`](crate::harness::Harness::post_prompt)), which
@@ -76,8 +77,19 @@ pub fn rearm(
     let marker = runtime::read_waiting(project_root, scope, agent)
         .filter(|m| m.since == waiting.since && waiting.entry.is_none());
     let entry = waiting.entry.as_deref().unwrap_or_default();
+    let mut older = None;
     let claimed = if marker.is_some() {
-        runtime::clear_waiting(project_root, scope, agent)?
+        older = transcript_turn_end(agent_at);
+        if let Some(older) = &older
+            && !runtime::claim_turn_end(project_root, scope, agent, older)?
+        {
+            return Ok(None);
+        }
+        let claimed = runtime::clear_waiting(project_root, scope, agent)?;
+        if !claimed && let Some(older) = older.take() {
+            runtime::release_turn_end(project_root, scope, agent, &older)?;
+        }
+        claimed
     } else {
         !entry.is_empty() && runtime::claim_turn_end(project_root, scope, agent, entry)?
     };
@@ -90,6 +102,9 @@ pub fn rearm(
         Ok(()) => Ok(Some(waiting)),
         Err(e) => {
             let _ = if let Some(marker) = &marker {
+                if let Some(older) = &older {
+                    let _ = runtime::release_turn_end(project_root, scope, agent, older);
+                }
                 runtime::write_waiting(project_root, scope, agent, marker)
             } else {
                 runtime::release_turn_end(project_root, scope, agent, entry)
@@ -97,6 +112,21 @@ pub fn rearm(
             Err(e)
         }
     }
+}
+
+/// The unclaimed turn end the agent's transcript records, which would read
+/// as unarmed once the marker in front of it is claimed.
+fn transcript_turn_end(agent: AgentAt<'_>) -> Option<String> {
+    let AgentAt {
+        project_root,
+        scope,
+        name,
+        harness,
+    } = agent;
+    let transcript =
+        runtime::read_session_path(project_root, scope, name, runtime::SessionPath::Transcript)?;
+    let entry = harness.turn_ended(&transcript)?.entry?;
+    (!runtime::turn_end_claimed(project_root, scope, name, &entry)).then_some(entry)
 }
 
 #[cfg(test)]
@@ -587,6 +617,76 @@ mod tests {
             None,
             "nor once the transcript has moved on past it"
         );
+    }
+
+    /// A feature whose `implementer` sits at a Claude Code prompt marked
+    /// interrupted, behind an older interrupt its transcript records.
+    fn interrupted_twice(server: &TestServer, dir: &Path) -> std::path::PathBuf {
+        let transcript = dir.join("session.jsonl");
+        let interrupt = serde_json::json!({
+            "type": "user",
+            "uuid": INTERRUPT,
+            "message": {"content": [{"type": "text", "text": "[Request interrupted by user]"}]},
+        });
+        std::fs::write(&transcript, format!("{interrupt}\n")).unwrap();
+        std::fs::File::options()
+            .append(true)
+            .open(&transcript)
+            .unwrap()
+            .set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(5))
+            .unwrap();
+        let (project, _) = at_prompt(server, dir, WaitingKind::Interrupted);
+        runtime::write_session_path(
+            &project,
+            "login",
+            "implementer",
+            runtime::SessionPath::Transcript,
+            Some(&transcript),
+        )
+        .unwrap();
+        project
+    }
+
+    const INTERRUPT: &str = "5b0c7e1a-interrupt";
+
+    #[test]
+    fn a_failed_post_gives_back_the_marker_and_the_interrupt_behind_it() {
+        let server = TestServer::new();
+        let dir = tempdir().unwrap();
+        let project = interrupted_twice(&server, dir.path());
+        listening(&project, &dir.path().join("gone.sock"));
+
+        rearm(&project, "login", "implementer", server.name()).unwrap_err();
+
+        assert_eq!(
+            runtime::read_waiting(&project, "login", "implementer").map(|w| w.kind),
+            Some(WaitingKind::Interrupted)
+        );
+        assert!(!runtime::turn_end_claimed(
+            &project,
+            "login",
+            "implementer",
+            INTERRUPT
+        ));
+    }
+
+    #[test]
+    fn an_interrupt_both_hook_and_transcript_record_is_re_armed_once() {
+        let server = TestServer::new();
+        let dir = tempdir().unwrap();
+        let project = interrupted_twice(&server, dir.path());
+        let socket = posting(dir.path(), &project);
+
+        assert!(send(&server, &project).contains("re-armed"));
+        assert_posted_prompt(&socket);
+        assert_eq!(
+            waiting(&project, "login", "implementer", Harness::ClaudeCode),
+            None,
+            "the transcript's interrupt is not unarmed in the marker's place"
+        );
+        let again = send(&server, &project);
+        assert!(!again.contains("re-armed"), "{again}");
+        assert!(!socket.posted());
     }
 
     #[test]

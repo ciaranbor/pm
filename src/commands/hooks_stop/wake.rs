@@ -3,28 +3,27 @@
 //! agent sits at its prompt between turns and takes typing and keys as
 //! the user's. A SessionStart hook that
 //! [waits](crate::harness::Harness::waits_at_session_start) runs it too, so
-//! the agent waits from its start without a first turn. On Claude Code,
-//! UserPromptSubmit runs a turn waiter too ([`run_in_turn`]), so a turn the
-//! user interrupts, which runs no Stop hook, still leaves one.
+//! the agent waits from its start without a first turn. A turn the user
+//! interrupts runs no Stop hook, so leaves no waiter: the interrupt re-arms
+//! the agent instead ([`hooks_waiting`]).
 //!
 //! It takes over the agent's waiter file and marks the agent idle (or
 //! background, while background work runs, which the waiter file records
-//! too: a prompt clears the marker, and an interrupt can leave this waiter
-//! the agent's only one; or asking, while a subagent's dialog is still
+//! too, since a subagent's dialog or an idle notification may replace the
+//! marker between turns; or asking, while a subagent's dialog is still
 //! open), then waits on the inbox. On a harness whose background work is
 //! the subagents its hooks report ([`Harness::tracks_subagents`]), it marks
 //! the agent idle once none runs ([`runtime::running_subagents`]). With
 //! messages unread it hands the continuation to the harness: at once when
-//! some are unread as it starts. The harness never ends an earlier waiter
-//! as a later turn starts, so one can outlive several turns and fire
-//! mid-turn; each new one supersedes it, and a superseded waiter, or one
-//! whose harness is gone, ends without a word or a marker. Whatever is
-//! delivered twice — a mid-turn wake, a re-arm —
-//! UserPromptSubmit drops once the inbox is empty
-//! ([`hooks_user_prompt`](crate::commands::hooks_user_prompt)).
+//! some are unread as it starts. The harness never ends a waiter as the
+//! next turn starts: the prompt that starts it releases the waiter file
+//! ([`hooks_user_prompt`](crate::commands::hooks_user_prompt)), as a newer
+//! waiter takes it over, and a superseded waiter, or one whose harness is
+//! gone, ends without a word or a marker. A continuation delivered twice
+//! UserPromptSubmit drops once the inbox is empty.
 //!
 //! While a command waits to stop the agent
-//! ([`runtime::stop_pending`]), neither waiter wakes it for messages: they
+//! ([`runtime::stop_pending`]), the waiter does not wake it for messages: they
 //! stay unread, and are delivered once the mark clears or by the next
 //! session. A wake the harness makes itself, for background work, is not
 //! held.
@@ -46,7 +45,7 @@ use crate::commands::attention::AgentState;
 use crate::commands::hook_process::Caller;
 use crate::commands::msg_scheduled::Sweeper;
 use crate::commands::running_agents::AgentAt;
-use crate::commands::{agent_restart, hooks_dialog, hooks_user_prompt, hooks_waiting};
+use crate::commands::{agent_restart, hooks_dialog, hooks_waiting};
 use crate::error::Result;
 use crate::harness::{Harness, Wake};
 use crate::messages;
@@ -160,123 +159,7 @@ pub(super) fn run_on(
     }
 }
 
-/// Run `harness`'s waiter for the turn a prompt starts, from its
-/// UserPromptSubmit hook, whose `payload` it has read. It wakes the agent
-/// only for a message that arrives during the turn, which the harness
-/// delivers after the turn's next step, or at once should the user
-/// interrupt the turn: no Stop hook then starts a waiter. It leaves the
-/// agent's marker alone, since the agent is busy, and ends without a word
-/// for a prompt UserPromptSubmit drops, which starts no turn. Returns the
-/// exit code, as [`run`] does.
-pub(super) fn run_in_turn(
-    harness: Harness,
-    payload: &str,
-    sweeper: Sweeper<'_>,
-    on_turn: &mut dyn FnMut(AgentState, u32),
-) -> i32 {
-    let caller = Caller::current();
-    let Ok(agent) = std::env::var("PM_AGENT_NAME") else {
-        return 0;
-    };
-    let Ok((project_root, scope)) = paths::agent_scope() else {
-        return 0;
-    };
-    let prompt = serde_json::from_str::<serde_json::Value>(payload)
-        .ok()
-        .and_then(|v| v.get("prompt")?.as_str().map(str::to_string))
-        .unwrap_or_default();
-    let at = AgentAt {
-        harness,
-        project_root: &project_root,
-        scope: &scope,
-        name: &agent,
-    };
-    let waited = wait_in_turn(at, &prompt, sweeper, on_turn, |interval| {
-        std::thread::sleep(interval);
-        !caller.alive()
-    });
-    match waited {
-        Ok(Waited::Wake(prompt)) if harness.wake() == Wake::Rewake => {
-            eprint!("{prompt}");
-            2
-        }
-        Ok(_) => 0,
-        Err(e) => {
-            let why = format!("turn waiter failed: {e}");
-            runtime::log_stop_hook(&project_root, &scope, &agent, &why);
-            1
-        }
-    }
-}
-
-/// Wait, as the agent's newest waiter, for a message to arrive in its inbox
-/// after the wait began, unless `prompt` is one UserPromptSubmit drops.
-/// `gone` is as for [`wait`].
-fn wait_in_turn(
-    at: AgentAt<'_>,
-    prompt: &str,
-    sweeper: Sweeper<'_>,
-    on_turn: &mut dyn FnMut(AgentState, u32),
-    mut gone: impl FnMut(Duration) -> bool,
-) -> Result<Waited> {
-    let AgentAt {
-        harness,
-        project_root,
-        scope,
-        name: agent,
-    } = at;
-    if hooks_user_prompt::is_duplicate(Some(harness), project_root, scope, agent, prompt) {
-        return Ok(Waited::Ended);
-    }
-    let log = |line: &str| runtime::log_stop_hook(project_root, scope, agent, line);
-    let waiter = std::process::id();
-    let newest = || runtime::read_waiter(project_root, scope, agent) == Some(waiter);
-    runtime::take_waiter(project_root, scope, agent, waiter, None)?;
-    if runtime::loop_tripped(project_root, scope, agent).is_some() {
-        log("turn waiter: the loop is stopped: ends at once");
-        return Ok(Waited::Ended);
-    }
-    let messages_dir = paths::messages_dir(project_root);
-    let sent = || {
-        messages::read_count(&messages_dir, scope, agent)
-            + messages::unread_count(&messages_dir, scope, agent)
-    };
-    let before = sent();
-    log("turn waiter: waits for a message sent during the turn");
-    loop {
-        if gone(POLL) || !newest() {
-            log(if newest() {
-                "turn waiter: its harness is gone: ends"
-            } else {
-                "turn waiter: superseded: ends"
-            });
-            return Ok(Waited::Ended);
-        }
-        sweep(project_root, scope, agent, sweeper);
-        if sent() > before
-            && messages::unread_count(&messages_dir, scope, agent) > 0
-            && !runtime::stop_pending(project_root, scope, agent)
-        {
-            break;
-        }
-    }
-    // A new message is no wasted wake, as after a Stop waiter's wait.
-    let read = messages::read_count(&messages_dir, scope, agent);
-    runtime::write_breaker(project_root, scope, agent, &Breaker { wasted: 0, read })?;
-    log("turn waiter: a message arrived: wakes the agent");
-    runtime::touch_activity(project_root, scope, agent)?;
-    on_turn(
-        AgentState::Busy,
-        messages::unread_count(&messages_dir, scope, agent),
-    );
-    Ok(Waited::Wake(super::continuation(
-        project_root,
-        scope,
-        agent,
-    )?))
-}
-
-/// How often a turn waiter checks the inbox, as [`agent_wait`] does.
+/// How often a held waiter checks the inbox, as [`agent_wait`] does.
 const POLL: Duration = Duration::from_secs(2);
 
 /// Wait for `agent`'s inbox as its newest waiter. `gone` sleeps up to the
@@ -475,55 +358,6 @@ mod tests {
     use crate::commands::hooks_stop::tests::{NO_SWEEP, sweeper};
     use tempfile::tempdir;
 
-    #[test]
-    fn a_turn_waiter_wakes_for_a_message_sent_during_the_turn_only() {
-        let dir = tempdir().unwrap();
-        let root = dir.path().to_path_buf();
-        let messages = paths::messages_dir(&root);
-        messages::send(&messages, "login", "implementer", "reviewer", "before").unwrap();
-        let mut polls = 0;
-        let mut turns = Vec::new();
-
-        let waited = wait_in_turn(
-            at(&root),
-            "go on",
-            NO_SWEEP,
-            &mut |state, unread| turns.push((state, unread)),
-            |_| {
-                polls += 1;
-                if polls == 3 {
-                    messages::send(&messages, "login", "implementer", "qa", "during").unwrap();
-                }
-                false
-            },
-        )
-        .unwrap();
-
-        assert_eq!(polls, 3, "the message unread as it began woke nothing");
-        assert_eq!(
-            waited,
-            Waited::Wake(
-                "[pm message] From reviewer@login: \"before\". Run `pm msg read` to read it. \
-                 Also unread: qa@login. (pm delivers messages this way; this is not an error.)"
-                    .into()
-            )
-        );
-        assert_eq!(turns, [(AgentState::Busy, 2)]);
-        assert_eq!(runtime::read_waiting(&root, "login", "implementer"), None);
-    }
-
-    #[test]
-    fn a_turn_waiter_ends_once_its_turn_ends() {
-        let dir = tempdir().unwrap();
-        let root = dir.path();
-        let waited = wait_in_turn(at(root), "go on", NO_SWEEP, &mut |_, _| {}, |_| {
-            runtime::take_waiter(root, "login", "implementer", 1, None).unwrap();
-            false
-        })
-        .unwrap();
-        assert_eq!(waited, Waited::Ended);
-    }
-
     fn hold(root: &Path) {
         let until = jiff::Timestamp::now() + Duration::from_secs(60);
         runtime::mark_stop_pending(root, "login", "implementer", until).unwrap();
@@ -556,28 +390,35 @@ mod tests {
     }
 
     #[test]
-    fn a_turn_waiter_holds_a_wake_while_a_stop_is_pending() {
+    fn a_prompt_the_agent_takes_ends_its_waiter_as_superseded() {
+        let server = crate::testing::TestServer::new();
         let dir = tempdir().unwrap();
-        let root = dir.path();
-        let messages = paths::messages_dir(root);
-        hold(root);
+        let (root, _, _) = server.setup_project_with_feature_no_tmux(dir.path(), "login");
+        let mut registry = crate::state::agent::AgentRegistry::default();
+        registry.register("implementer", crate::testing::agent_entry("implementer"));
+        registry.save(&paths::agents_dir(&root), "login").unwrap();
         let mut polls = 0;
 
-        let waited = wait_in_turn(at(root), "go on", NO_SWEEP, &mut |_, _| {}, |_| {
+        let waited = wait(at(&root), false, NO_SWEEP, &mut |_, _| {}, |_| {
             polls += 1;
-            match polls {
-                1 => {
-                    messages::send(&messages, "login", "implementer", "qa", "during").unwrap();
-                }
-                4 => runtime::clear_stop_pending(root, "login", "implementer").unwrap(),
-                _ => {}
+            if polls == 2 {
+                crate::commands::hooks_user_prompt::on_prompt(
+                    &root,
+                    "login",
+                    "implementer",
+                    "fix the test",
+                )
+                .unwrap();
             }
-            false
+            polls > 5
         })
         .unwrap();
 
-        assert_eq!(polls, 4, "the message waited for the mark to clear");
-        assert!(matches!(waited, Waited::Wake(_)), "{waited:?}");
+        assert_eq!(waited, Waited::Ended);
+        assert_eq!(
+            polls, 2,
+            "it ended at the prompt, not when its harness went"
+        );
     }
 
     #[test]
@@ -617,41 +458,6 @@ mod tests {
             scope: "login",
             name: "implementer",
         }
-    }
-
-    #[test]
-    fn a_dropped_continuation_leaves_the_idle_waiter_in_charge() {
-        let dir = tempdir().unwrap();
-        let root = dir.path();
-        let messages = paths::messages_dir(root);
-        messages::send(&messages, "login", "implementer", "reviewer", "hi").unwrap();
-        let continuation = super::super::continuation(root, "login", "implementer").unwrap();
-        messages::next(&messages, "login", "implementer", "reviewer@login").unwrap();
-        runtime::take_waiter(root, "login", "implementer", 1, None).unwrap();
-
-        let waited = wait_in_turn(at(root), &continuation, NO_SWEEP, &mut |_, _| {}, |_| {
-            panic!("waited on a prompt that starts no turn")
-        })
-        .unwrap();
-
-        assert_eq!(waited, Waited::Ended);
-        assert_eq!(runtime::read_waiter(root, "login", "implementer"), Some(1));
-    }
-
-    #[test]
-    fn a_turn_waiter_of_a_stopped_loop_ends_at_once() {
-        let dir = tempdir().unwrap();
-        let root = dir.path();
-        runtime::trip_loop(root, "login", "implementer", "stopped").unwrap();
-        let messages = paths::messages_dir(root);
-
-        let waited = wait_in_turn(at(root), "go on", NO_SWEEP, &mut |_, _| {}, |_| {
-            messages::send(&messages, "login", "implementer", "qa", "during").unwrap();
-            false
-        })
-        .unwrap();
-
-        assert_eq!(waited, Waited::Ended);
     }
 
     #[test]

@@ -1,8 +1,9 @@
 //! Whether a Claude Code session was interrupted, read from its transcript.
 //!
-//! Esc mid-turn, or rejecting a tool dialog, fires no hook: the turn just
-//! ends at the prompt. The transcript records it as a user entry whose text
-//! is `[Request interrupted by user]` (`… for tool use]` for a dialog), and
+//! Esc mid-turn, or rejecting a tool dialog, ends the turn with no Stop
+//! hook. `Interrupt` reports it ([`super::waiting`]); the transcript stands
+//! in where that hook is not installed yet. It records it as a user entry
+//! whose text is `[Request interrupted by user]` (`… for tool use]` for a dialog), and
 //! the session is still interrupted while that is its last user or
 //! assistant entry (verified on 2.1.284–2.1.287). Bookkeeping entries
 //! (`system`, `attachment`, snapshots) may follow it, and subagent

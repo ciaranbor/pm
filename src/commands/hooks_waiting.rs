@@ -688,6 +688,46 @@ mod tests {
     }
 
     #[test]
+    fn a_claude_code_interrupt_with_messages_unread_posts_one_turn_and_with_none_nothing() {
+        let server = crate::testing::TestServer::new();
+        let dir = tempdir().unwrap();
+        let (project, _, project_name) = server.setup_project_with_feature(dir.path(), "login");
+        let session = crate::tmux::session_name(&project_name, "login");
+        let harness = Harness::ClaudeCode;
+        server.spawn_recording_agent(&project, &session, "login", "implementer", harness);
+        let socket = crate::testing::FakeSocket::bind(dir.path());
+        let inbound = runtime::Inbound {
+            endpoint: runtime::Endpoint::Socket(socket.path.clone()),
+            token: Some("t0k".into()),
+            thread: None,
+        };
+        runtime::write_inbound(&project, "login", "implementer", Some(&inbound)).unwrap();
+        let interrupt = |unread| {
+            let payload = json!({"hook_event_name": "Interrupt", "source": "user",
+                                 "reason": "stop", "via": "terminal"});
+            assert_eq!(send(&project, harness, payload), Some(AgentState::Unarmed));
+            rearm_after_interrupt(&project, "login", "implementer", unread, server.name()).unwrap()
+        };
+
+        assert!(!interrupt(0));
+        assert!(!socket.posted());
+        assert_eq!(kind(&project), Some(WaitingKind::Interrupted));
+
+        crate::messages::send(
+            &paths::messages_dir(&project),
+            "login",
+            "implementer",
+            "reviewer",
+            "hi",
+        )
+        .unwrap();
+        assert!(interrupt(1));
+        assert!(socket.post().contains("pm msg read"));
+        assert!(!socket.posted(), "one post");
+        assert_eq!(kind(&project), None);
+    }
+
+    #[test]
     fn a_codex_interrupt_unarms_and_the_opencode_plugin_resolves() {
         let dir = tempdir().unwrap();
         let root = dir.path();

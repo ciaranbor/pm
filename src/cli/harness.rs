@@ -215,11 +215,6 @@ pub enum HarnessHooksCommands {
     },
     /// UserPromptSubmit hook handler — unblocks a feature on the user's input (not for direct use)
     UserPrompt,
-    /// UserPromptSubmit waiter — wakes an interrupted turn for a message sent during it (not for direct use)
-    TurnWaiter {
-        /// The harness whose hook entry runs it in the background
-        harness: pm::harness::Harness,
-    },
     /// Status hook handler — records when an agent waits on the user (not for direct use)
     Waiting {
         /// The harness whose hook payload arrives on stdin
@@ -234,6 +229,13 @@ pub enum HarnessHooksCommands {
     Guard {
         /// The harness whose tool-call payload arrives on stdin
         harness: pm::harness::Harness,
+    },
+    /// Retired UserPromptSubmit waiter: exits 0 for a hooks file `pm harness hooks install`
+    /// has not yet rewritten, where a parse error's exit 2 would wake the agent with it
+    #[command(hide = true)]
+    TurnWaiter {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
     },
     /// Poll the project's feature PRs if no other process is and a poll is due (started by the Stop hook)
     #[command(hide = true)]

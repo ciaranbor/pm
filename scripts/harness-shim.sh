@@ -13,7 +13,7 @@ case $1 in
     case $name in
       opencode) echo "opencode v2.0.23" ;;
       codex) echo "codex-cli 0.160.0" ;;
-      *) echo "$name 0.156.0" ;;
+      *) echo "2.1.353 (Claude Code)" ;;
     esac
     exit 0 ;;
 esac
