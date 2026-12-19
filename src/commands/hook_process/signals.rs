@@ -1,5 +1,6 @@
-//! SIGTERM, SIGHUP and SIGINT, caught for the rest of the process so a
-//! blocking hook's wait can tell who sent a signal and act on it at once. A
+//! SIGTERM, SIGHUP and SIGINT, caught while a [`Signals`] lives so a
+//! blocking hook's wait can tell who sent a signal and act on it at once,
+//! as the catcher of pm's one handler (`bounded/signals.rs`). A
 //! handler may only do async-signal-safe work, so it writes the signal and
 //! its sender's pid to a pipe the wait polls; a write of at most `PIPE_BUF`
 //! bytes is atomic, so concurrent records never interleave.
@@ -34,7 +35,7 @@ pub(crate) struct Signals {
 
 impl Drop for Signals {
     fn drop(&mut self) {
-        Self::handle(None);
+        crate::bounded::catch_signals(None);
         SIGNAL_PIPE.store(-1, Ordering::SeqCst);
         // SAFETY: closing the pipe this value opened.
         unsafe {
@@ -70,8 +71,6 @@ extern "C" fn on_signal(signal: libc::c_int, info: *mut libc::siginfo_t, _: *mut
 }
 
 impl Signals {
-    const CAUGHT: [libc::c_int; 3] = [libc::SIGTERM, libc::SIGHUP, libc::SIGINT];
-
     /// `None` when the handlers can't be installed; the default actions
     /// then stay.
     pub fn install() -> Option<Self> {
@@ -89,30 +88,8 @@ impl Signals {
             libc::fcntl(write, libc::F_SETFD, libc::FD_CLOEXEC);
         }
         SIGNAL_PIPE.store(write, Ordering::SeqCst);
-        Self::handle(Some(on_signal));
+        crate::bounded::catch_signals(Some(on_signal));
         Some(Self { read, write })
-    }
-
-    /// Install `handler` for every caught signal, or the default action.
-    fn handle(
-        handler: Option<extern "C" fn(libc::c_int, *mut libc::siginfo_t, *mut libc::c_void)>,
-    ) {
-        for signal in Self::CAUGHT {
-            // SAFETY: a zeroed sigaction with either the default action or
-            // an `extern "C"` handler that only touches an atomic and write(2).
-            unsafe {
-                let mut action: libc::sigaction = std::mem::zeroed();
-                match handler {
-                    Some(handler) => {
-                        action.sa_sigaction = handler as *const () as libc::sighandler_t;
-                        action.sa_flags = libc::SA_SIGINFO;
-                    }
-                    None => action.sa_sigaction = libc::SIG_DFL,
-                }
-                libc::sigemptyset(&mut action.sa_mask);
-                libc::sigaction(signal, &action, std::ptr::null_mut());
-            }
-        }
     }
 
     /// Sleep up to `timeout`, or until a signal is caught. Every signal
@@ -146,68 +123,55 @@ impl Signals {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::bounded::signals::tests::{in_child, spawn_child};
+    use std::io::BufRead;
     use std::time::Instant;
 
-    /// Handlers are process-wide, and another test's code may install its
-    /// own for SIGHUP while this one waits on it, letting the signal kill
-    /// the test binary; so the handlers live in a forked child, and the
-    /// signal comes from its parent. SIGHUP is blocked across the fork so
-    /// one sent before the child's handler is up waits for it.
+    const READY: &str = "signals installed";
+
+    #[test]
+    #[ignore = "run by a_caught_signal_ends_the_pause_at_once_and_names_its_sender"]
+    fn pause_for_parent() {
+        if !in_child() {
+            return;
+        }
+        let signals = Signals::install().unwrap();
+        println!("{READY}");
+        let start = Instant::now();
+        let caught = signals.pause(Duration::from_secs(30));
+        assert!(start.elapsed() < Duration::from_secs(5));
+        // SAFETY: getppid() takes no arguments and cannot fail.
+        let parent = unsafe { libc::getppid() };
+        assert_eq!(
+            caught,
+            [Caught {
+                signal: libc::SIGHUP,
+                sender: parent,
+            }]
+        );
+    }
+
+    /// Dispositions are process-wide, so the handlers live in a process of
+    /// their own, and the signal comes from this one, once they are up.
     #[test]
     fn a_caught_signal_ends_the_pause_at_once_and_names_its_sender() {
-        // SAFETY: a zeroed sigset_t is initialised by sigemptyset; the mask
-        // changes only this thread's, and is restored after the fork. The
-        // child makes async-signal-safe calls but for `pause`'s allocation,
-        // and malloc is fork-safe on macOS and glibc.
-        let pid = unsafe {
-            let mut hup: libc::sigset_t = std::mem::zeroed();
-            let mut old: libc::sigset_t = std::mem::zeroed();
-            libc::sigemptyset(&mut hup);
-            libc::sigaddset(&mut hup, libc::SIGHUP);
-            libc::pthread_sigmask(libc::SIG_BLOCK, &hup, &mut old);
-            let pid = libc::fork();
-            if pid == 0 {
-                libc::_exit(i32::from(!caught_from_parent(&hup)));
-            }
-            libc::pthread_sigmask(libc::SIG_SETMASK, &old, std::ptr::null_mut());
-            pid
-        };
-        assert!(pid > 0, "fork failed");
-        std::thread::sleep(Duration::from_millis(50));
-        let mut status = 0;
-        // SAFETY: signalling and then waiting on the child just forked.
-        unsafe {
-            libc::kill(pid, libc::SIGHUP);
-            assert_eq!(libc::waitpid(pid, &mut status, 0), pid);
-        }
+        let mut child = spawn_child("commands::hook_process::signals::tests::pause_for_parent");
+        let mut lines = std::io::BufReader::new(child.stdout.take().unwrap()).lines();
         assert!(
-            libc::WIFEXITED(status) && libc::WEXITSTATUS(status) == 0,
-            "status {status}"
+            lines
+                .by_ref()
+                .map_while(std::result::Result::ok)
+                .any(|line| line.ends_with(READY))
         );
+        // SAFETY: signalling the child just spawned.
+        unsafe { libc::kill(child.id() as libc::pid_t, libc::SIGHUP) };
+        let rest: Vec<String> = lines.map_while(std::result::Result::ok).collect();
+        let status = child.wait().unwrap();
+        assert!(status.success(), "{status:?}: {rest:?}");
         let caught = Caught {
             signal: libc::SIGHUP,
             sender: 42,
         };
         assert_eq!(caught.to_string(), "SIGHUP from pid 42");
-    }
-
-    /// In the forked child: whether a pause ends promptly with the one
-    /// SIGHUP its parent sends.
-    fn caught_from_parent(hup: &libc::sigset_t) -> bool {
-        let Some(signals) = Signals::install() else {
-            return false;
-        };
-        // SAFETY: unblocking the SIGHUP the parent blocked for the fork.
-        unsafe { libc::pthread_sigmask(libc::SIG_UNBLOCK, hup, std::ptr::null_mut()) };
-        let start = Instant::now();
-        let caught = signals.pause(Duration::from_secs(30));
-        // SAFETY: getppid() takes no arguments and cannot fail.
-        let parent = unsafe { libc::getppid() };
-        start.elapsed() < Duration::from_secs(5)
-            && caught
-                == [Caught {
-                    signal: libc::SIGHUP,
-                    sender: parent,
-                }]
     }
 }

@@ -148,8 +148,7 @@ impl OwnSession {
     /// Kill it. Its pane's SIGHUP is ignored, so this process outlives the
     /// kill and can still finish what follows it.
     pub fn kill(&self, server: Option<&str>) -> Result<()> {
-        // SAFETY: setting a signal's disposition to SIG_IGN installs no handler.
-        unsafe { libc::signal(libc::SIGHUP, libc::SIG_IGN) };
+        crate::bounded::ignore_hangup();
         clients::move_off(
             server,
             std::slice::from_ref(&self.name),
