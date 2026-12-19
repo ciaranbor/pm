@@ -723,7 +723,8 @@ feature's PR) and `workflow.md` (the routing). `pm workflow list` shows what is
 installed and where from; `pm harness agents list` and `pm harness skills
 list` show each bundled one, whether it is installed globally, and any
 project override; their `install` and `uninstall` act on one by name, or
-on all. `pm agent spawn <def> --name <name>` runs several agents off one
+on all. `pm agent definitions` lists every definition a spawn can launch,
+custom ones included. `pm agent spawn <def> --name <name>` runs several agents off one
 definition; the reserved definition `plain` is a vanilla session with
 none.
 

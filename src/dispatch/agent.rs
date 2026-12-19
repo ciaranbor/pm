@@ -189,6 +189,14 @@ pub(super) fn run(cmd: AgentCommands, server: Option<&str>) -> Result<()> {
             push();
             reported
         }
+        AgentCommands::Definitions { .. } => {
+            let home = paths::home_dir().ok();
+            print_text(&commands::agent_definitions::definitions(
+                &project_root,
+                home.as_deref(),
+            )?);
+            Ok(())
+        }
         AgentCommands::List { active, scope, .. } => {
             let feature = resolve_scope_with_flag(&project_root, scope)?;
             print_text(&commands::agent_list::agent_list(
@@ -274,6 +282,7 @@ fn spawn_target(positional: String, name: Option<String>, legacy: Option<String>
 fn project(cmd: &AgentCommands) -> Option<&str> {
     match cmd {
         AgentCommands::Spawn { target, .. }
+        | AgentCommands::Definitions { target }
         | AgentCommands::List { target, .. }
         | AgentCommands::Stop { target, .. }
         | AgentCommands::Delete { target, .. }
