@@ -217,11 +217,29 @@ pub fn summarize_input(input: &Value) -> String {
                 ),
                 _ => None,
             })
+            .or_else(|| questions(map.get("questions")?))
             .unwrap_or_else(|| input.to_string()),
         Value::Null => String::new(),
         other => other.to_string(),
     };
     crate::text::one_line(&text)
+}
+
+/// A question tool's `questions`, each as its first line: none when it
+/// asks none.
+fn questions(questions: &Value) -> Option<String> {
+    let texts: Vec<&str> = questions
+        .as_array()?
+        .iter()
+        .filter_map(|q| {
+            q.get("question")?
+                .as_str()?
+                .lines()
+                .map(str::trim)
+                .find(|line| !line.is_empty())
+        })
+        .collect();
+    (!texts.is_empty()).then(|| texts.join(" · "))
 }
 
 /// The text of a content value: a string, or an array of blocks whose
@@ -323,5 +341,24 @@ mod tests {
             "fn main"
         );
         assert_eq!(summarize_input(&json!({"a": 1})), r#"{"a":1}"#);
+    }
+
+    #[test]
+    fn a_question_tool_reads_as_its_questions() {
+        let input = json!({"questions": [
+            {"question": "Which library?", "header": "Library", "options": [], "multiSelect": false},
+            {"question": "Ship it?", "header": "Ship", "options": [], "multiSelect": false},
+        ]});
+        assert_eq!(summarize_input(&input), "Which library? · Ship it?");
+        let input = json!({"questions": [
+            {"question": "Which DB?\nPick one"},
+            {"question": "  "},
+            {"question": "Ship it?"},
+        ]});
+        assert_eq!(summarize_input(&input), "Which DB? · Ship it?");
+        assert_eq!(
+            summarize_input(&json!({"questions": [{"question": ""}]})),
+            r#"{"questions":[{"question":""}]}"#
+        );
     }
 }
