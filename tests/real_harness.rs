@@ -555,7 +555,7 @@ fn codex_hook_trust_through_the_interactive_gate_and_a_changed_hook() {
     // Trusted, a fresh codex comes up: its session starts by the first
     // turn, which the spawn prompt begins at once.
     s.pm(&main)
-        .args(["agent", "spawn", "fresh", "--agent", "plain"])
+        .args(["agent", "spawn", "plain", "--name", "fresh"])
         .assert()
         .success();
     s.pm(&main)

@@ -6,16 +6,29 @@ use super::{ProjectFlag, WaitFlag};
 pub enum AgentCommands {
     /// Spawn an agent in a tmux window
     Spawn {
-        /// Agent name (omit to respawn all previously active agents).
-        /// Used as the registry key, tmux window name, and `PM_AGENT_NAME`.
-        name: Option<String>,
         /// Agent definition to launch (`main/.agents/agents/<name>.md` or
-        /// `~/.agents/agents/`). Defaults to `name` when omitted. Use this to
-        /// spawn multiple agents from the same definition under different
-        /// display names, e.g. `pm agent spawn frontend-dev --agent implementer`.
-        /// `plain` launches a vanilla session with no definition.
-        #[arg(long = "agent", value_name = "DEFINITION")]
-        agent_definition: Option<String>,
+        /// `~/.agents/agents/`); `plain` launches a vanilla session with no
+        /// definition. Per-agent config (`[agents.*]` rows) keys on it. An
+        /// agent already registered under this name is started again with
+        /// the definition it was spawned with. Omit to respawn all
+        /// previously active agents.
+        definition: Option<String>,
+        /// Name to register the agent under instead of the definition's:
+        /// the registry key, tmux window name, and `PM_AGENT_NAME`. Use it to
+        /// spawn several agents off one definition, e.g.
+        /// `pm agent spawn implementer --name frontend-dev`
+        #[arg(long, requires = "definition")]
+        name: Option<String>,
+        /// Deprecated: `pm agent spawn <NAME> --agent <DEFINITION>` is
+        /// `pm agent spawn <DEFINITION> --name <NAME>`
+        #[arg(
+            long = "agent",
+            value_name = "DEFINITION",
+            hide = true,
+            conflicts_with = "name",
+            requires = "definition"
+        )]
+        legacy_definition: Option<String>,
         /// Initial context for the agent. Use `-` to read the body from stdin
         /// (e.g. `--context - <<'EOF' … EOF`).
         #[arg(long)]

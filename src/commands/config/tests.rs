@@ -268,3 +268,73 @@ fn github_ship_is_set_per_project_and_turns_on_shipping() {
     let global = err(set(&files, Tier::Global, "github.ship", "true"));
     assert!(global.contains("is project only"), "{global}");
 }
+
+#[test]
+fn a_row_keyed_on_no_definition_warns_naming_the_definition_an_alias_stands_for() {
+    let (dir, files) = setup("");
+    let root = files.project_root.clone().unwrap();
+    let defs = paths::main_worktree(&root).join(".agents/agents");
+    std::fs::create_dir_all(&defs).unwrap();
+    std::fs::write(defs.join("implementer.md"), "# stub").unwrap();
+    let mut registry = crate::state::agent::AgentRegistry::default();
+    let mut oc = crate::testing::agent_entry("oc");
+    oc.agent_definition = Some("plain".into());
+    registry.register("oc", oc);
+    let mut implementer = crate::testing::agent_entry("implementer");
+    implementer.agent_definition = Some("reviewer".into());
+    registry.register("implementer", implementer);
+    let agents_dir = paths::agents_dir(&root);
+    std::fs::create_dir_all(&agents_dir).unwrap();
+    registry.save(&agents_dir, "feat").unwrap();
+
+    set(&files, Tier::Project, "agents.models.oc", "sonnet").unwrap();
+    let out = set(&files, Tier::Project, "agents.harness.oc", "opencode").unwrap();
+    assert_eq!(
+        out[1..],
+        [
+            "warning: 'oc' names no agent definition, so its [agents.*] rows apply to no agent \
+             ('oc' is the name of an agent spawned from 'plain': key its rows on 'plain')"
+        ],
+        "a row no agent reads can't stop one spawning"
+    );
+    assert!(read(&files, Tier::Project).contains("oc = \"opencode\""));
+    let out = unset(&files, Tier::Project, "agents.models.oc").unwrap();
+    assert_eq!(out, ["project 'proj': unset agents.models.oc"]);
+
+    let out = set(&files, Tier::Project, "agents.models.implementr", "opus").unwrap();
+    assert_eq!(
+        out[1],
+        "warning: 'implementr' names no agent definition, so its [agents.*] rows apply to no agent"
+    );
+
+    // A name that is a definition keys that definition's agents, whatever
+    // else is registered under it.
+    let out = set(&files, Tier::Project, "agents.models.implementer", "opus").unwrap();
+    assert!(
+        !out.iter().any(|l| l.contains("no agent definition")),
+        "{out:?}"
+    );
+
+    // A global row reaches every project here, so a definition another
+    // project holds matches it; the same row in this project's file does not.
+    let other = dir.path().join("other");
+    let other_defs = paths::main_worktree(&other).join(".agents/agents");
+    std::fs::create_dir_all(&other_defs).unwrap();
+    std::fs::write(other_defs.join("scout.md"), "# stub").unwrap();
+    crate::testing::register_project(
+        &files.global_dir.join(paths::PROJECTS_DIR_NAME),
+        "other",
+        &other,
+    );
+    let out = set(&files, Tier::Global, "agents.models.scout", "opus").unwrap();
+    assert!(
+        !out.iter().any(|l| l.contains("no agent definition")),
+        "{out:?}"
+    );
+    let out = set(&files, Tier::Project, "agents.models.scout", "opus").unwrap();
+    assert!(
+        out.iter()
+            .any(|l| l.contains("'scout' names no agent definition")),
+        "{out:?}"
+    );
+}

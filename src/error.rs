@@ -195,7 +195,7 @@ pub enum PmError {
 
     #[error(
         "No agent definition '{agent}' found at {}. \
-         Pass --agent with an installed definition, or install the definition file.",
+         Spawn an installed definition, or install the definition file.",
         display_paths(.searched)
     )]
     AgentDefinitionMissing {

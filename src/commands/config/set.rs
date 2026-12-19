@@ -1,13 +1,17 @@
 //! `pm config set` and `unset`: one key of one config file, edited in place.
 
+use std::path::PathBuf;
+
 use toml_edit::{DocumentMut, InlineTable, Item, Table, Value};
 
+use crate::commands::agent_spawn::{self, UnmatchedRowKey};
 use crate::commands::bundled_disable::Disabled;
 use crate::commands::harness_check;
 use crate::error::{PmError, Result};
 use crate::fs_utils::write_atomic;
 use crate::harness::Harness;
 use crate::messages::validate_name;
+use crate::state::paths;
 use crate::state::project::{
     GlobalConfig, ProjectConfig, Shape, WILDCARD_AGENT, resolve_agent_settings,
     resolve_harness_config,
@@ -31,8 +35,10 @@ pub fn set(files: &Files, tier: Tier, key: &str, raw: &str) -> Result<Vec<String
     let label = tier_label(&doc, tier);
 
     let mut out = vec![format!("{label}: {} = {shown}", key.text)];
-    out.extend(warnings(files, &key)?);
-    out.extend(pickup_note(&key.path).map(str::to_string));
+    match unmatched_key(files, tier, &key) {
+        Some(unmatched) => out.push(format!("warning: {unmatched}")),
+        None => out.extend(consequences(files, &key)?),
+    }
     Ok(out)
 }
 
@@ -57,8 +63,9 @@ pub fn unset(files: &Files, tier: Tier, key: &str) -> Result<Vec<String>> {
     let label = tier_label(&doc, tier);
 
     let mut out = vec![format!("{label}: unset {}", key.text)];
-    out.extend(warnings(files, &key)?);
-    out.extend(pickup_note(&key.path).map(str::to_string));
+    if unmatched_key(files, tier, &key).is_none() {
+        out.extend(consequences(files, &key)?);
+    }
     Ok(out)
 }
 
@@ -107,6 +114,30 @@ fn check_agent_row(table: &str, agent: &str, raw: &str) -> Result<()> {
         raw.parse::<Harness>()?;
     }
     Ok(())
+}
+
+/// What to print after changing `key`: its warnings and when running
+/// agents see it. Not for a row keyed on no definition, which affects no
+/// agent.
+fn consequences(files: &Files, key: &Key<'_>) -> Result<Vec<String>> {
+    let mut out = warnings(files, key)?;
+    out.extend(pickup_note(&key.path).map(str::to_string));
+    Ok(out)
+}
+
+/// The key of an agent row in the `tier` file when it names no definition
+/// that row could reach: one in the global store or the project in view,
+/// or, for a global row, any project on this machine. Resolving such a row
+/// as an agent's settings would report on an agent that doesn't exist.
+fn unmatched_key(files: &Files, tier: Tier, key: &Key<'_>) -> Option<UnmatchedRowKey> {
+    let (_, agent) = key.agent_row()?;
+    let mut roots: Vec<PathBuf> = files.project_root.iter().cloned().collect();
+    if tier == Tier::Global {
+        roots.extend(agent_spawn::present_project_roots(
+            &files.global_dir.join(paths::PROJECTS_DIR_NAME),
+        ));
+    }
+    agent_spawn::unmatched_row_key(agent, &roots, files.project_root.as_deref())
 }
 
 /// `raw` as a TOML value of `shape`.

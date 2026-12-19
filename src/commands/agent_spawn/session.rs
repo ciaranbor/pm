@@ -7,7 +7,7 @@ use crate::error::{PmError, Result};
 use crate::harness::{LaunchContext, SpawnSpec};
 use crate::state::agent::{AgentEntry, AgentRegistry, AgentType};
 use crate::state::paths;
-use crate::state::project::{GlobalConfig, ProjectConfig};
+use crate::state::project::{GlobalConfig, ProjectConfig, display_name_rows};
 use crate::state::runtime;
 use crate::tmux;
 
@@ -132,6 +132,12 @@ pub(super) fn spawn_session_with_config(
         global,
     )?;
     let settings = &launch.settings;
+    let unapplied = display_name_rows(
+        &config.agents,
+        &global.agents,
+        params.agent_name,
+        effective_definition,
+    );
 
     let needs_prompt = settings.harness.needs_launch_prompt();
     let resumed = params.resume_session.is_some() && !params.fork_session;
@@ -191,12 +197,18 @@ pub(super) fn spawn_session_with_config(
             &launch.harness_config,
         )
         // A refusal for want of a model row may be about one the
-        // resolution dropped.
-        .map_err(|e| match (e, &settings.model, &settings.dropped_model) {
-            (PmError::Agent(message), None, Some(dropped)) => {
-                PmError::Agent(format!("{message} ({dropped})"))
+        // resolution dropped, or one keyed on the display name.
+        .map_err(|e| match (e, &settings.model) {
+            (PmError::Agent(message), None) => {
+                let notes: Vec<String> = settings
+                    .dropped_model
+                    .iter()
+                    .chain(&unapplied)
+                    .cloned()
+                    .collect();
+                PmError::Agent(format!("{message}{}", notes_suffix(&notes)))
             }
-            (e, _, _) => e,
+            (e, _) => e,
         })?;
     let cmd = settings
         .harness
@@ -284,7 +296,8 @@ pub(super) fn spawn_session_with_config(
         (asked, None) => asked.is_some(),
         (None, Some(_)) => false,
     };
-    let mut notes = launch.settings.notes;
+    let mut notes = unapplied;
+    notes.extend(launch.settings.notes);
     notes.extend(pre.notes);
     Ok(SpawnedSession {
         window_target,
@@ -784,6 +797,31 @@ package = "second-pkg"
         );
         let registry = AgentRegistry::load(&paths::agents_dir(dir.path()), &feature).unwrap();
         assert!(registry.get("reviewer").is_none());
+
+        // Spawned under another name, a row keyed on that name is named too.
+        config
+            .agents
+            .models
+            .insert("rv".to_string(), "local/qwen".to_string());
+        config.save(&pm_dir).unwrap();
+        let err = agent_spawn(
+            dir.path(),
+            &feature,
+            "rv",
+            Some("reviewer"),
+            None,
+            server.name(),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(
+            err.ends_with(
+                "(project [agents.models] row for '*' is bound to claude-code, not opencode — \
+                 not applied; project [agents.models] row for 'rv' not applied: rows key on the \
+                 definition, 'reviewer')"
+            ),
+            "{err}"
+        );
     }
 
     #[test]

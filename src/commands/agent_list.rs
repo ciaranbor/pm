@@ -37,7 +37,7 @@ pub fn agent_list(project_root: &Path, feature: &str, active_only: bool) -> Resu
             .agent_definition
             .as_deref()
             .filter(|def| *def != name)
-            .map(|def| format!(", --agent {def}"))
+            .map(|def| format!(", definition {def}"))
             .unwrap_or_default();
         let summaries = messages::check(&messages_dir, feature, name)?;
         let unread: u32 = summaries.iter().map(|s| s.count).sum();
@@ -149,8 +149,8 @@ mod tests {
             .find(|l| l.contains("frontend-dev"))
             .expect("frontend-dev line missing");
         assert!(
-            frontend_line.contains("--agent implementer"),
-            "expected '--agent implementer' segment, got: {frontend_line}"
+            frontend_line.contains("definition implementer"),
+            "expected 'definition implementer' segment, got: {frontend_line}"
         );
 
         let reviewer_line = lines
@@ -158,8 +158,8 @@ mod tests {
             .find(|l| l.contains("reviewer"))
             .expect("reviewer line missing");
         assert!(
-            !reviewer_line.contains("--agent"),
-            "non-aliased entries should not show --agent, got: {reviewer_line}"
+            !reviewer_line.contains("definition"),
+            "non-aliased entries should not show their definition, got: {reviewer_line}"
         );
     }
 

@@ -33,10 +33,9 @@ pub struct AgentEntry {
     pub active: bool,
     /// The agent definition this entry was spawned with (what the harness
     /// launches). When `None`, the registry key is used as the definition
-    /// (back-compat: `pm agent spawn implementer` stores `None` here and
-    /// uses `implementer` as the definition). When `Some(def)`, the entry
-    /// was spawned via `pm agent spawn <key> --agent <def>` and `def` is
-    /// used for respawn / restart / fork.
+    /// (`pm agent spawn implementer` stores `None` here). When `Some(def)`,
+    /// the entry was spawned via `pm agent spawn <def> --name <key>` and
+    /// `def` is used for respawn / restart / fork.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_definition: Option<String>,
     /// The harness this entry was last spawned on. Stored — unlike the other
@@ -108,6 +107,33 @@ pub struct AgentRegistry {
 }
 
 impl AgentRegistry {
+    /// The scopes with a registry in `agents_dir`, sorted.
+    pub fn scopes(agents_dir: &Path) -> Vec<String> {
+        let Ok(entries) = std::fs::read_dir(agents_dir) else {
+            return Vec::new();
+        };
+        let mut scopes: Vec<String> = entries
+            .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
+            .filter(|name| !name.starts_with('.'))
+            .filter_map(|name| name.strip_suffix(".toml").map(str::to_string))
+            .collect();
+        scopes.sort();
+        scopes
+    }
+
+    /// The definition an agent registered as `name` in any scope was
+    /// spawned from, when that is another definition.
+    pub fn aliased_definition(agents_dir: &Path, name: &str) -> Option<String> {
+        Self::scopes(agents_dir).iter().find_map(|scope| {
+            Self::load(agents_dir, scope)
+                .ok()?
+                .get(name)?
+                .agent_definition
+                .clone()
+                .filter(|def| def != name)
+        })
+    }
+
     /// Load the agent registry for a feature.
     pub fn load(agents_dir: &Path, feature: &str) -> Result<Self> {
         let path = agents_dir.join(format!("{feature}.toml"));

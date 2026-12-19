@@ -59,8 +59,9 @@ pub(super) fn run(cmd: AgentCommands, server: Option<&str>) -> Result<()> {
     let project_root = project_root(&paths::global_projects_dir()?, project(&cmd))?;
     match cmd {
         AgentCommands::Spawn {
+            definition,
             name,
-            agent_definition,
+            legacy_definition,
             context,
             scope,
             ..
@@ -69,7 +70,16 @@ pub(super) fn run(cmd: AgentCommands, server: Option<&str>) -> Result<()> {
             // `--context -` reads the brief from stdin; any other
             // value is treated as a literal string (no file resolution).
             let context = commands::feat_new::resolve_stdin_context(context.as_deref())?;
-            if let Some(agent_name) = name {
+            if let Some(positional) = definition {
+                let target = spawn_target(positional, name, legacy_definition);
+                if let Some(warning) = &target.deprecation {
+                    eprintln!("warning: {warning}");
+                }
+                let SpawnTarget {
+                    agent_name,
+                    agent_definition,
+                    ..
+                } = target;
                 let (outcome, msg, _) = commands::agent_spawn::agent_spawn(
                     &project_root,
                     &feature,
@@ -87,12 +97,6 @@ pub(super) fn run(cmd: AgentCommands, server: Option<&str>) -> Result<()> {
                 }
                 println!("{msg}");
             } else {
-                if agent_definition.is_some() {
-                    return Err(PmError::Agent(
-                        "--agent requires a positional NAME (the display name to register under)"
-                            .to_string(),
-                    ));
-                }
                 let mut result =
                     commands::agent_spawn::agent_spawn_all(&project_root, &feature, None, server)?;
                 result.confirm_launches(&project_root, &feature, server);
@@ -234,6 +238,38 @@ pub(super) fn run(cmd: AgentCommands, server: Option<&str>) -> Result<()> {
     }
 }
 
+/// Who `pm agent spawn` registers and what it launches, from its positional
+/// argument, `--name`, and the deprecated `--agent`.
+#[derive(Debug, PartialEq)]
+struct SpawnTarget {
+    agent_name: String,
+    /// `None` lets a registered agent keep its stored definition.
+    agent_definition: Option<String>,
+    deprecation: Option<String>,
+}
+
+fn spawn_target(positional: String, name: Option<String>, legacy: Option<String>) -> SpawnTarget {
+    match (name, legacy) {
+        (Some(name), _) => SpawnTarget {
+            agent_name: name,
+            agent_definition: Some(positional),
+            deprecation: None,
+        },
+        (None, Some(legacy)) => SpawnTarget {
+            deprecation: Some(format!(
+                "--agent is deprecated; run `pm agent spawn {legacy} --name {positional}`"
+            )),
+            agent_name: positional,
+            agent_definition: Some(legacy),
+        },
+        (None, None) => SpawnTarget {
+            agent_name: positional,
+            agent_definition: None,
+            deprecation: None,
+        },
+    }
+}
+
 /// The project `--project` names, if any.
 fn project(cmd: &AgentCommands) -> Option<&str> {
     match cmd {
@@ -245,5 +281,68 @@ fn project(cmd: &AgentCommands) -> Option<&str> {
         | AgentCommands::Fork { target, .. }
         | AgentCommands::Mode { target, .. }
         | AgentCommands::Log { target, .. } => target.project.as_deref(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cli::{Cli, Commands};
+    use clap::Parser;
+
+    /// What `pm agent spawn <args>` registers and launches.
+    fn spawn(args: &[&str]) -> std::result::Result<SpawnTarget, clap::Error> {
+        let cli = Cli::try_parse_from(["pm", "agent", "spawn"].iter().chain(args))?;
+        let Commands::Agent(AgentCommands::Spawn {
+            definition,
+            name,
+            legacy_definition,
+            ..
+        }) = cli.command
+        else {
+            panic!("not a spawn");
+        };
+        Ok(spawn_target(definition.unwrap(), name, legacy_definition))
+    }
+
+    #[test]
+    fn spawn_launches_the_positional_definition_under_name_or_its_own() {
+        assert_eq!(
+            spawn(&["plain", "--name", "oc"]).unwrap(),
+            SpawnTarget {
+                agent_name: "oc".into(),
+                agent_definition: Some("plain".into()),
+                deprecation: None,
+            }
+        );
+        assert_eq!(
+            spawn(&["implementer"]).unwrap(),
+            SpawnTarget {
+                agent_name: "implementer".into(),
+                agent_definition: None,
+                deprecation: None,
+            }
+        );
+    }
+
+    #[test]
+    fn deprecated_agent_flag_keeps_its_meaning_and_names_the_new_form() {
+        assert_eq!(
+            spawn(&["oc", "--agent", "plain"]).unwrap(),
+            SpawnTarget {
+                agent_name: "oc".into(),
+                agent_definition: Some("plain".into()),
+                deprecation: Some(
+                    "--agent is deprecated; run `pm agent spawn plain --name oc`".into()
+                ),
+            }
+        );
+    }
+
+    #[test]
+    fn name_or_agent_without_a_definition_and_both_together_are_refused() {
+        assert!(spawn(&["--name", "oc"]).is_err());
+        assert!(spawn(&["--agent", "plain"]).is_err());
+        assert!(spawn(&["plain", "--name", "oc", "--agent", "plain"]).is_err());
     }
 }

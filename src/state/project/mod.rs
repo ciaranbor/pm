@@ -14,7 +14,9 @@ use crate::error::{PmError, Result};
 use crate::state::paths;
 
 pub(crate) use agent_settings::layered;
-pub use agent_settings::{AgentSettings, WILDCARD_AGENT, resolve_agent_settings, winning_row};
+pub use agent_settings::{
+    AgentSettings, WILDCARD_AGENT, display_name_rows, resolve_agent_settings, winning_row,
+};
 pub use config::{
     AgentsConfig, BundledConfig, BundledDisable, GithubConfig, GlobalConfig, GlobalProjectConfig,
     ProjectConfig, ProjectInfo, ServeConfig, UpgradeConfig,

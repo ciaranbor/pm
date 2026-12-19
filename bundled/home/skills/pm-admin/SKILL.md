@@ -29,7 +29,9 @@ which file or row a value comes from. What each key means is in the README's
 Configuration section (https://github.com/ciaranbor/pm#configuration) and
 `docs/harnesses.md`.
 
-`agents.*` rows are keyed by agent definition, not display name.
+`agents.*` rows are keyed by agent definition, not display name: for
+`pm agent spawn plain --name oc`, set `agents.harness.plain`, not
+`agents.harness.oc`.
 
 ## Onboarding order
 
@@ -52,7 +54,8 @@ Always name the target with `--project <P>` and `--scope <S>`.
 - `pm agent restart` picks up config edits or unsticks an agent.
 - `pm agent stop`, not `delete`: delete is irreversible, so only when the
   user names it.
-- `pm agent spawn` always with `--context`.
+- `pm agent spawn <definition>` always with `--context`; `--name` registers
+  it under another name.
 - `pm agent fork` only when asked.
 - Features in another project go through that project's main (your
   definition's Boundary).
