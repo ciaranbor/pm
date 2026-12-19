@@ -10,12 +10,12 @@
 //! Leaving ready drops a due notice.
 //!
 //! A notice says only where the summary is, so marking ready again while
-//! `main` has not answered the last one tells it nothing new: `main` reads
-//! the summary as it is when it gets there. Within one ready period, a
-//! feature is announced again only once `main` has sent its team a message
-//! since the last notice and the summary differs from the one that notice
-//! announced. After the feature has left ready for more work, a changed
-//! summary is announced whether or not `main` answered. A ready feature
+//! `main` has not read the last one tells it nothing new: `main` reads the
+//! summary as it is when it gets there. A feature is announced again only
+//! once `main`'s cursor has passed the last notice (or the notice is gone
+//! from its inbox) and the summary differs from the one that notice
+//! announced. So at most one unread notice per feature waits for `main`,
+//! and leaving ready in between changes nothing. A ready feature
 //! whose PR's checks fail and then pass again is announced once more
 //! ([`reannounce`], from the PR poller), whatever its summary: the notice
 //! `main` had came before the failure. The merge or delete
@@ -66,12 +66,20 @@ struct Again {
 /// The last notice sent.
 #[derive(Serialize, Deserialize)]
 struct Sent {
-    at: Timestamp,
     /// The hash of the summary it announced.
     summary: String,
-    /// The feature has left ready since.
+    /// Where it went; `None` in a record written before pm noted it.
     #[serde(default)]
-    reopened: bool,
+    to: Option<Delivered>,
+}
+
+/// A notice's place in `main`'s inbox.
+#[derive(Serialize, Deserialize)]
+struct Delivered {
+    recipient: String,
+    /// The sender's queue key.
+    queue: String,
+    index: u32,
 }
 
 /// What marking a feature ready did about telling `main`.
@@ -82,8 +90,8 @@ pub enum Notice {
     Due,
     /// `main` was told of this summary already.
     Unchanged,
-    /// `main` has not answered the last notice yet.
-    Unanswered,
+    /// `main` has not read the last notice yet.
+    Unread,
 }
 
 impl Notice {
@@ -93,8 +101,8 @@ impl Notice {
             Self::Sent => "main is told",
             Self::Due => "main is told once no agent of its team is busy",
             Self::Unchanged => "main already has this summary",
-            Self::Unanswered => {
-                "main has not answered the last notice; it will read the summary as it is now"
+            Self::Unread => {
+                "main has not read the last notice; it will read the summary as it is now"
             }
         }
     }
@@ -112,8 +120,8 @@ pub fn mark_ready(
         if sent.summary == summary_hash(project_root, name) {
             return Ok(Notice::Unchanged);
         }
-        if !sent.reopened && !main_answered_since(project_root, name, sent.at) {
-            return Ok(Notice::Unanswered);
+        if !notice_read(project_root, &sent) {
+            return Ok(Notice::Unread);
         }
     }
     make_due(project_root, name, agent)?;
@@ -139,8 +147,8 @@ pub fn make_due(project_root: &Path, name: &str, agent: Option<&str>) -> Result<
 /// Announce `name` to `main` again, as `sender` and saying `why`, if it is
 /// still ready: now if its team is idle, else once it is. A notice its
 /// marking made due is sent instead, as it is. Returns whether it is ready,
-/// so a notice is sent or due. What was last sent is left as it was:
-/// nothing in this notice asks `main` for a review or an answer.
+/// so a notice is sent or due. What was last sent is left as it was, so
+/// this notice holds back no later marking.
 pub fn reannounce(
     project_root: &Path,
     name: &str,
@@ -178,22 +186,12 @@ fn write_due(project_root: &Path, name: &str, due: &Due) -> Result<()> {
     )
 }
 
-/// `name` is no longer ready: drop a notice still due, and note that the
-/// last one sent belongs to an earlier ready period.
+/// `name` is no longer ready: drop a notice still due.
 pub fn leave_ready(project_root: &Path, name: &str) -> Result<()> {
     match std::fs::remove_file(runtime::scope_file(project_root, name, DUE)?) {
-        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
-        _ => {}
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
+        _ => Ok(()),
     }
-    let sent_path = runtime::scope_file(project_root, name, SENT)?;
-    if let Some(sent) = read::<Sent>(&sent_path).filter(|s| !s.reopened) {
-        let sent = Sent {
-            reopened: true,
-            ..sent
-        };
-        crate::fs_utils::write_atomic(&sent_path, &serde_json::to_vec(&sent)?)?;
-    }
-    Ok(())
 }
 
 /// Send `name`'s due notice if it is still ready and none of its agents is
@@ -217,18 +215,20 @@ pub fn deliver(project_root: &Path, name: &str, tmux_server: Option<&str>) -> Re
         agent: None,
         again: None,
     });
-    if let Err(e) = send(project_root, name, &due) {
-        std::fs::rename(&claimed, &due_path)?;
-        return Err(e);
-    }
+    let to = match send(project_root, name, &due) {
+        Ok(to) => to,
+        Err(e) => {
+            std::fs::rename(&claimed, &due_path)?;
+            return Err(e);
+        }
+    };
     std::fs::remove_file(&claimed)?;
     if due.again.is_some() {
         return Ok(true);
     }
     let record = Sent {
-        at: Timestamp::now(),
         summary: summary_hash(project_root, name),
-        reopened: false,
+        to: Some(to),
     };
     crate::fs_utils::write_atomic(
         &runtime::scope_file(project_root, name, SENT)?,
@@ -237,21 +237,33 @@ pub fn deliver(project_root: &Path, name: &str, tmux_server: Option<&str>) -> Re
     Ok(true)
 }
 
-fn send(project_root: &Path, name: &str, due: &Due) -> Result<()> {
+fn send(project_root: &Path, name: &str, due: &Due) -> Result<Delivered> {
     let sender = match (&due.agent, &due.again) {
         (Some(agent), _) => agent.clone(),
         (None, Some(again)) => again.sender.clone(),
         (None, None) => SENDER.to_string(),
     };
-    messages::send_with_scope(
+    let meta = messages::MessageMeta {
+        sender,
+        timestamp: Timestamp::now(),
+        sender_scope: due.agent.is_some().then(|| name.to_string()),
+        sender_project: None,
+        from_outside: false,
+        from_shell: false,
+    };
+    let recipient = scope::orchestrator(project_root);
+    let index = messages::send_meta(
         &paths::messages_dir(project_root),
         scope::MAIN,
-        &scope::orchestrator(project_root),
-        &sender,
+        &recipient,
+        &meta,
         &body(project_root, name, due),
-        due.agent.is_some().then_some(name),
     )?;
-    Ok(())
+    Ok(Delivered {
+        recipient,
+        queue: messages::address::queue_key(&meta, scope::MAIN),
+        index,
+    })
 }
 
 /// The notice `due` for `name`, repliable when an agent marked it ready.
@@ -271,11 +283,18 @@ fn body(project_root: &Path, name: &str, due: &Due) -> String {
     body
 }
 
-/// Whether `main`'s agent has messaged any agent of `name` since `since`.
-fn main_answered_since(project_root: &Path, name: &str, since: Timestamp) -> bool {
-    let main = format!("{}@{}", scope::orchestrator(project_root), scope::MAIN);
-    messages::last_sent(&paths::messages_dir(project_root), name, &main)
-        .is_some_and(|at| at > since)
+/// Whether `main` has read the notice `sent` records, or no longer can.
+fn notice_read(project_root: &Path, sent: &Sent) -> bool {
+    let Some(to) = &sent.to else {
+        return true;
+    };
+    let dir = paths::messages_dir(project_root);
+    let cursor = messages::cursor_for(&dir, scope::MAIN, &to.recipient, &to.queue).unwrap_or(0);
+    cursor >= to.index
+        || !matches!(
+            messages::read_at(&dir, scope::MAIN, &to.recipient, &to.queue, to.index),
+            Ok(Some(_))
+        )
 }
 
 fn summary_hash(project_root: &Path, name: &str) -> String {
@@ -356,8 +375,18 @@ mod tests {
         assert_eq!(notices(&project), 0);
     }
 
+    fn main_reads_next(project: &Path) {
+        messages::next(
+            &paths::messages_dir(project),
+            scope::MAIN,
+            "main",
+            "implementer@login",
+        )
+        .unwrap();
+    }
+
     #[test]
-    fn main_is_told_again_only_of_a_new_summary_after_it_answered() {
+    fn main_is_told_again_only_of_a_new_summary_once_it_read_the_last_notice() {
         let dir = tempdir().unwrap();
         let (project, _, _) =
             TestServer::new().setup_project_with_feature_no_tmux(dir.path(), "login");
@@ -366,24 +395,19 @@ mod tests {
 
         assert_eq!(ready(&project, NO_SERVER), Notice::Unchanged);
         write_summary(&project, "notes, revised");
-        assert_eq!(ready(&project, NO_SERVER), Notice::Unanswered);
+        assert_eq!(ready(&project, NO_SERVER), Notice::Unread);
         assert_eq!(notices(&project), 1);
 
-        messages::send_with_scope(
-            &paths::messages_dir(&project),
-            "login",
-            "implementer",
-            "main",
-            "what about X?",
-            Some(scope::MAIN),
-        )
-        .unwrap();
+        main_reads_next(&project);
         assert_eq!(ready(&project, NO_SERVER), Notice::Sent);
-        assert_eq!(notices(&project), 2);
+        assert_eq!(notices(&project), 1);
+        assert_eq!(ready(&project, NO_SERVER), Notice::Unchanged);
+        write_summary(&project, "notes, revised twice");
+        assert_eq!(ready(&project, NO_SERVER), Notice::Unread);
     }
 
     #[test]
-    fn a_new_summary_after_more_work_is_announced_unanswered() {
+    fn a_new_summary_after_more_work_waits_for_main_to_read_the_last_notice() {
         let dir = tempdir().unwrap();
         let (project, _, _) =
             TestServer::new().setup_project_with_feature_no_tmux(dir.path(), "login");
@@ -395,8 +419,44 @@ mod tests {
         feat_status(&project, "login", Progress::Wip, None, None, NO_SERVER).unwrap();
         write_summary(&project, "notes, and the follow-up work");
 
+        assert_eq!(ready(&project, NO_SERVER), Notice::Unread);
+        assert_eq!(notices(&project), 1);
+    }
+
+    #[test]
+    fn a_notice_gone_from_mains_inbox_no_longer_holds_the_next_back() {
+        let dir = tempdir().unwrap();
+        let (project, _, _) =
+            TestServer::new().setup_project_with_feature_no_tmux(dir.path(), "login");
+        write_summary(&project, "notes");
         assert_eq!(ready(&project, NO_SERVER), Notice::Sent);
-        assert_eq!(notices(&project), 2);
+
+        messages::delete_inbox(&paths::messages_dir(&project), scope::MAIN, "main").unwrap();
+        write_summary(&project, "notes, revised");
+
+        assert_eq!(ready(&project, NO_SERVER), Notice::Sent);
+        assert_eq!(notices(&project), 1);
+    }
+
+    #[test]
+    fn a_record_of_a_notice_from_before_pm_noted_where_it_went_counts_as_read() {
+        let dir = tempdir().unwrap();
+        let (project, _, _) =
+            TestServer::new().setup_project_with_feature_no_tmux(dir.path(), "login");
+        write_summary(&project, "notes");
+        let legacy = format!(
+            r#"{{"at":"2026-01-01T00:00:00Z","summary":"{}","reopened":false}}"#,
+            crate::hash::sha256_hex(b"notes")
+        );
+        std::fs::write(
+            runtime::scope_file(&project, "login", SENT).unwrap(),
+            legacy,
+        )
+        .unwrap();
+        assert_eq!(ready(&project, NO_SERVER), Notice::Unchanged);
+
+        write_summary(&project, "notes, revised");
+        assert_eq!(ready(&project, NO_SERVER), Notice::Sent);
     }
 
     #[test]
@@ -443,18 +503,10 @@ mod tests {
         assert_eq!(notices(&project), 0);
 
         assert_eq!(ready(&project, NO_SERVER), Notice::Sent);
-        messages::send_with_scope(
-            &paths::messages_dir(&project),
-            "login",
-            "implementer",
-            "main",
-            "what about X?",
-            Some(scope::MAIN),
-        )
-        .unwrap();
+        main_reads_next(&project);
         write_summary(&project, "notes, revised");
         assert!(reannounce_now(&project, NO_SERVER));
-        assert_eq!(notices(&project), 2);
+        assert_eq!(notices(&project), 1);
         let again = messages::read_at(
             &paths::messages_dir(&project),
             scope::MAIN,

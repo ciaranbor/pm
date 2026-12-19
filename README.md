@@ -685,8 +685,7 @@ prints it), never on the branch.
 `pm feat status ready` requires it (and in a project with `[github] ship`, a
 green PR) and asks `main` to review it, once none of
 the team's agents is busy. Marking it ready again tells `main` only of a
-changed summary, and, within one ready period, only after `main` has
-answered the last notice. Merging or
+changed summary, and only once `main` has read the last notice. Merging or
 deleting the feature always tells `main` which happened, and the summary
 stays until `main` has triaged and deleted it; until then `pm feat new` and
 `pm feat adopt` refuse that feature name.

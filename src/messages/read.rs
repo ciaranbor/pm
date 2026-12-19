@@ -50,23 +50,6 @@ pub fn check(messages_dir: &Path, feature: &str, agent: &str) -> Result<Vec<Unre
     Ok(summaries)
 }
 
-/// When `sender` last sent a message to any inbox in `feature`, by the
-/// metadata of each inbox's latest from it; `None` if it never has.
-pub fn last_sent(messages_dir: &Path, feature: &str, sender: &str) -> Option<Timestamp> {
-    std::fs::read_dir(messages_dir.join(feature))
-        .ok()?
-        .filter_map(|entry| {
-            let agent = entry.ok()?.file_name().into_string().ok()?;
-            let latest = max_index(&sender_dir(messages_dir, feature, &agent, sender)).ok()?;
-            Some(
-                load_meta(messages_dir, feature, &agent, sender, latest)
-                    .ok()??
-                    .timestamp,
-            )
-        })
-        .max()
-}
-
 /// Load the metadata recorded for one message, `None` when the message
 /// predates metadata.
 pub(super) fn load_meta(
