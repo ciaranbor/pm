@@ -11,8 +11,8 @@ use crate::harness::{ConfigIssueKind, Harness};
 use crate::state::agent::AgentRegistry;
 use crate::state::feature::FeatureState;
 use crate::state::project::{
-    AgentsConfig, CodexConfig, GlobalConfig, ProjectConfig, WILDCARD_AGENT, harness_config,
-    resolve_agent_settings,
+    AgentsConfig, CodexConfig, GlobalConfig, HarnessConfig, ProjectConfig, WILDCARD_AGENT,
+    harness_config, resolve_agent_settings,
 };
 use crate::state::workflow;
 use crate::state::{paths, scope};
@@ -23,24 +23,78 @@ use crate::state::{paths, scope};
 /// settings.
 pub(super) fn harness_config_issues(project_root: &Path) -> Result<Vec<Issue>> {
     let (project, global) = agents_configs(project_root)?;
+    let launched: Vec<String> = worktree_definitions(project_root)?
+        .into_iter()
+        .flat_map(|(_, launched)| launched)
+        .collect();
+    let others = paths::global_projects_dir()
+        .map(|dir| agent_spawn::present_project_roots(&dir))
+        .unwrap_or_default();
+    let config = harness_config(Some(project_root));
+    let (mut issues, rows) = row_issues(
+        &project,
+        &global,
+        &Reach {
+            project_root,
+            others: &others,
+            launched: &launched,
+        },
+        &config,
+    );
+
+    let main = paths::main_worktree(project_root);
+    for harness in skills::harnesses_in_use(project_root)? {
+        let rows: Vec<String> = rows
+            .iter()
+            .filter(|(on, _)| *on == harness)
+            .map(|(_, row)| row.clone())
+            .collect();
+        for issue in harness.config_issues(&config, &main, &rows) {
+            issues.push(Issue {
+                kind: match issue.kind {
+                    ConfigIssueKind::Invalid => IssueKind::HarnessConfigInvalid,
+                    ConfigIssueKind::KeyUnset => IssueKind::ProviderKeyUnset,
+                    ConfigIssueKind::ProviderUnreachable => IssueKind::ProviderUnreachable,
+                },
+                message: issue.message,
+                fix: Fix::None,
+            });
+        }
+    }
+    Ok(issues)
+}
+
+/// Which agents `project_root`'s config rows reach: its own definitions,
+/// those `others`, the other projects here, define (which a global row
+/// reaches too), and `launched`, the definitions launched in its worktrees.
+struct Reach<'a> {
+    project_root: &'a Path,
+    others: &'a [PathBuf],
+    launched: &'a [String],
+}
+
+/// The findings about the agents `reach` says the rows reach, and the
+/// model rows they resolve to, by harness. A global row keyed on a
+/// definition only another project has is that project's to check.
+fn row_issues(
+    project: &AgentsConfig,
+    global: &AgentsConfig,
+    reach: &Reach<'_>,
+    config: &HarnessConfig,
+) -> (Vec<Issue>, Vec<(Harness, String)>) {
     let mut definitions: Vec<String> = project
         .harness
         .keys()
         .chain(global.harness.keys())
         .filter(|key| *key != WILDCARD_AGENT)
         .cloned()
+        .chain(reach.launched.iter().cloned())
         .collect();
-    for (_, launched) in worktree_definitions(project_root)? {
-        definitions.extend(launched);
-    }
     definitions.sort();
     definitions.dedup();
 
     let mut issues = Vec::new();
-    let others = paths::global_projects_dir()
-        .map(|dir| agent_spawn::present_project_roots(&dir))
-        .unwrap_or_default();
-    for (file, key) in unmatched_rows(&project, &global, project_root, &others) {
+    for (file, key) in unmatched_rows(project, global, reach.project_root, reach.others) {
         definitions.retain(|definition| *definition != key.key);
         issues.push(Issue {
             kind: IssueKind::AgentRowRemark,
@@ -48,17 +102,22 @@ pub(super) fn harness_config_issues(project_root: &Path) -> Result<Vec<Issue>> {
             fix: Fix::None,
         });
     }
+    let here = [reach.project_root.to_path_buf()];
+    definitions.retain(|definition| {
+        project.harness.contains_key(definition)
+            || reach.launched.contains(definition)
+            || agent_spawn::unmatched_row_key(definition, &here, None).is_none()
+    });
 
-    let config = harness_config(Some(project_root));
     let mut rows: Vec<(Harness, String)> = Vec::new();
     // The catch-all row reaches agents no other row names.
-    if let Ok(settings) = resolve_agent_settings(&project, &global, WILDCARD_AGENT)
+    if let Ok(settings) = resolve_agent_settings(project, global, WILDCARD_AGENT)
         && let Some(model) = settings.model
     {
         rows.push((settings.harness, model));
     }
     for definition in definitions {
-        let Ok(settings) = resolve_agent_settings(&project, &global, &definition) else {
+        let Ok(settings) = resolve_agent_settings(project, global, &definition) else {
             continue;
         };
         if let Some(model) = &settings.model {
@@ -66,7 +125,7 @@ pub(super) fn harness_config_issues(project_root: &Path) -> Result<Vec<Issue>> {
         }
         for note in settings
             .harness
-            .row_notes(&config, settings.model.as_deref())
+            .row_notes(config, settings.model.as_deref())
         {
             issues.push(Issue {
                 kind: IssueKind::AgentRowRemark,
@@ -93,27 +152,7 @@ pub(super) fn harness_config_issues(project_root: &Path) -> Result<Vec<Issue>> {
             });
         }
     }
-
-    let main = paths::main_worktree(project_root);
-    for harness in skills::harnesses_in_use(project_root)? {
-        let rows: Vec<String> = rows
-            .iter()
-            .filter(|(on, _)| *on == harness)
-            .map(|(_, row)| row.clone())
-            .collect();
-        for issue in harness.config_issues(&config, &main, &rows) {
-            issues.push(Issue {
-                kind: match issue.kind {
-                    ConfigIssueKind::Invalid => IssueKind::HarnessConfigInvalid,
-                    ConfigIssueKind::KeyUnset => IssueKind::ProviderKeyUnset,
-                    ConfigIssueKind::ProviderUnreachable => IssueKind::ProviderUnreachable,
-                },
-                message: issue.message,
-                fix: Fix::None,
-            });
-        }
-    }
-    Ok(issues)
+    (issues, rows)
 }
 
 /// Each config file's `[agents.*]` row keys that name no definition its
@@ -513,6 +552,50 @@ mod tests {
                 ("project", "scout")
             ]
         );
+    }
+
+    #[test]
+    fn a_global_row_for_another_project_s_definition_is_checked_only_where_it_resolves() {
+        let dir = tempdir().unwrap();
+        let root = dir.path().join("proj");
+        let own_defs = paths::main_worktree(&root).join(".agents/agents");
+        std::fs::create_dir_all(&own_defs).unwrap();
+        let other = dir.path().join("other");
+        let other_defs = paths::main_worktree(&other).join(".agents/agents");
+        std::fs::create_dir_all(&other_defs).unwrap();
+        std::fs::write(other_defs.join("scout.md"), "# stub").unwrap();
+        let global = AgentsConfig {
+            harness: [("scout".to_string(), "opencode".to_string())].into(),
+            ..Default::default()
+        };
+        let others = [other];
+        let reach = Reach {
+            project_root: &root,
+            others: &others,
+            launched: &[],
+        };
+        let config = HarnessConfig::default();
+
+        let modelled = AgentsConfig {
+            models: [("scout".to_string(), "local/qwen".to_string())].into(),
+            ..global.clone()
+        };
+        let none = AgentsConfig::default();
+
+        let (issues, _) = row_issues(&none, &global, &reach, &config);
+        let found: Vec<&str> = issues.iter().map(|i| i.message()).collect();
+        assert!(found.is_empty(), "{found:?}");
+        let (_, rows) = row_issues(&none, &modelled, &reach, &config);
+        assert!(rows.is_empty(), "{rows:?}");
+
+        std::fs::write(own_defs.join("scout.md"), "# stub").unwrap();
+        let (issues, _) = row_issues(&none, &global, &reach, &config);
+        assert_eq!(
+            messages(&issues, IssueKind::AgentModelMissing),
+            ["agent 'scout' runs on opencode and has no [agents.models] row, so it will not spawn"]
+        );
+        let (_, rows) = row_issues(&none, &modelled, &reach, &config);
+        assert_eq!(rows, [(Harness::OpenCode, "local/qwen".to_string())]);
     }
 
     #[test]
