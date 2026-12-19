@@ -42,6 +42,13 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onStart() {
+        // Before the screens' start effects, so none of their requests reuses a connection that
+        // died while the app was away.
+        container.staleConnections.suspect()
+        super.onStart()
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         target = Target.from(intent)
