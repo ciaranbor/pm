@@ -23,6 +23,9 @@ pub struct Closed {
     pub own: Option<tmux::OwnSession>,
     /// A line for each session left open, naming its busy agents.
     pub left: Vec<String>,
+    /// Each busy agent of those sessions, its scope and why, with no way out offered: for a
+    /// caller that offers its own.
+    pub busy: Vec<String>,
 }
 
 /// A project's live sessions, and the agents running in them.
@@ -62,23 +65,32 @@ fn doomed(project_root: &Path, tmux_server: Option<&str>) -> Result<Doomed> {
 /// running.
 fn kill(doomed: Doomed, settled: &Settled, tmux_server: Option<&str>) -> Result<Closed> {
     let mut left = Vec::new();
+    let mut busy_all = Vec::new();
     let mut killing = Vec::new();
     for (scope, session) in doomed.sessions {
-        let busy: Vec<String> = doomed
+        let busy: Vec<(&str, &str)> = doomed
             .targets
             .iter()
             .filter(|t| t.scope == scope)
-            .filter_map(|t| Some(format!("agent '{}': {}", t.agent, settled.left(t)?)))
+            .filter_map(|t| Some((t.agent.as_str(), settled.left(t)?)))
             .collect();
         if busy.is_empty() {
             killing.push(session);
         } else {
+            let named: Vec<String> = busy
+                .iter()
+                .map(|(agent, why)| format!("agent '{agent}': {why}"))
+                .collect();
             left.push(format!(
                 "{session} left open: {}; `pm close --force --project {}` interrupts {}",
-                busy.join(", "),
+                named.join(", "),
                 doomed.project,
                 if busy.len() == 1 { "it" } else { "them" }
             ));
+            busy_all.extend(
+                busy.iter()
+                    .map(|(agent, why)| format!("{agent} in {scope}: {why}")),
+            );
         }
     }
     let killed = killing.len();
@@ -100,6 +112,7 @@ fn kill(doomed: Doomed, settled: &Settled, tmux_server: Option<&str>) -> Result<
         killed,
         own,
         left,
+        busy: busy_all,
     })
 }
 

@@ -390,9 +390,19 @@ class PmClient(private val pairing: Pairing, base: OkHttpClient = OkHttpClient()
     suspend fun openProject(project: String): List<String> =
         warnings(send(postRequest(url("projects", project, "open"), "{}"), lifecycle))
 
-    /** Close the project, as `pm close` does: end its sessions, keeping all its state. */
-    suspend fun closeProject(project: String) {
-        send(postRequest(url("projects", project, "close"), "{}"), lifecycle)
+    /**
+     * Close the project, as `pm close` does: end its sessions, keeping all its state. Refused
+     * (`unsafe`), naming them, while agents are still busy after the wait for them, unless `force`;
+     * the sessions of the rest are closed either way.
+     */
+    suspend fun closeProject(project: String, force: Boolean = false) {
+        send(
+            postRequest(
+                url("projects", project, "close"),
+                json.encodeToString(ForceBody.serializer(), ForceBody(force)),
+            ),
+            lifecycle,
+        )
     }
 
     /**
@@ -413,7 +423,7 @@ class PmClient(private val pairing: Pairing, base: OkHttpClient = OkHttpClient()
         send(
             postRequest(
                 url("agents", project, scope, agent, "restart"),
-                json.encodeToString(RestartBody.serializer(), RestartBody(force)),
+                json.encodeToString(ForceBody.serializer(), ForceBody(force)),
             ),
             lifecycle,
         )
@@ -462,15 +472,25 @@ class PmClient(private val pairing: Pairing, base: OkHttpClient = OkHttpClient()
         send(
             postRequest(
                 url("agents", project, scope, agent, "stop"),
-                json.encodeToString(RestartBody.serializer(), RestartBody(force)),
+                json.encodeToString(ForceBody.serializer(), ForceBody(force)),
             ),
             lifecycle,
         )
     }
 
-    /** `pm agent delete`: forget the agent, its queued messages and its window. */
-    suspend fun deleteAgent(project: String, scope: String, agent: String) {
-        send(postRequest(url("agents", project, scope, agent, "delete"), "{}"), lifecycle)
+    /**
+     * `pm agent delete`: forget the agent, its queued messages and its window. pm waits for a busy
+     * agent's turn to end; refused with `mid-turn` while it is still busy or asking, unless
+     * `force`.
+     */
+    suspend fun deleteAgent(project: String, scope: String, agent: String, force: Boolean = false) {
+        send(
+            postRequest(
+                url("agents", project, scope, agent, "delete"),
+                json.encodeToString(ForceBody.serializer(), ForceBody(force)),
+            ),
+            lifecycle,
+        )
     }
 
     /**
@@ -621,7 +641,7 @@ class PmClient(private val pairing: Pairing, base: OkHttpClient = OkHttpClient()
 
     @Serializable private data class ModeBody(val mode: String)
 
-    @Serializable private data class RestartBody(val force: Boolean)
+    @Serializable private data class ForceBody(val force: Boolean)
 
     @Serializable
     private data class SpawnBody(val definition: String? = null, val context: String? = null)

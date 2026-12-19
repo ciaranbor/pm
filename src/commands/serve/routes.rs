@@ -268,7 +268,7 @@ fn projects_route(
         return Ok((reply, None));
     }
     if action != "notes" {
-        let written = lifecycle::project(config, &root, action)?;
+        let written = lifecycle::project(config, &root, action, body)?;
         return Ok((written.reply, Some(written.detail)));
     }
     match method {

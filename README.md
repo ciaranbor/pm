@@ -487,7 +487,8 @@ into agents, merge and delete features, spawn, restart, stop, fork and
 delete agents, and open, close and delete projects, as `pm feat merge`,
 `pm feat delete`, `pm agent spawn|restart|stop|fork|delete`, `pm open`,
 `pm close` and `pm delete` do without `--force`; a restart, stop or
-delete of an agent still busy after the wait can be retried forced. `pm
+delete of an agent, or a project's close, that finds agents still busy
+after the wait can be retried forced. `pm
 serve pair --name <device>` pairs another phone, or one again after a
 reinstall; `pm serve devices` lists the paired devices and `pm serve revoke
 <device>` withdraws one at once, cutting it off mid-stream. The app's

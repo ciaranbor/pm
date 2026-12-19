@@ -92,6 +92,58 @@ class LifecycleTest {
     }
 
     @Test
+    fun a_delete_left_mid_turn_asks_to_delete_anyway_then_forces_it() = runTest {
+        val lifecycle = Lifecycle(backgroundScope) { client }
+        val delete = Action.DeleteAgent("app", "login", "implementer")
+        val left = "agent 'implementer' was left running: it is still mid-turn after 60s"
+        reply(409, """{"error":"$left","refused":"mid-turn"}""")
+        reply(200, """{"deleted":"Deleted agent 'implementer' in login"}""")
+        val finished = backgroundScope.launch { lifecycle.finished.first() }
+
+        lifecycle.ask(delete)
+        lifecycle.confirm()
+        val forced = ActionState.Confirming(delete.copy(force = true))
+        eventually { lifecycle.state.value == forced }
+
+        lifecycle.confirm()
+        eventually { finished.isCompleted }
+        assertEquals("""{"force":false}""", server.takeRequest().body?.utf8())
+        assertEquals("""{"force":true}""", server.takeRequest().body?.utf8())
+    }
+
+    @Test
+    fun a_close_that_left_busy_agents_asks_to_close_anyway_naming_them_then_forces_it() = runTest {
+        val lifecycle = Lifecycle(backgroundScope) { client }
+        val close = Action.CloseProject("app", working = 1)
+        val busy = "closed 1 session(s), but left open those of agents still busy: x in login"
+        reply(409, """{"error":"$busy","refused":"unsafe"}""")
+        reply(200, """{"closed":true,"sessions":1}""")
+        val finished = backgroundScope.launch { lifecycle.finished.first() }
+
+        lifecycle.ask(close)
+        lifecycle.confirm()
+        val anyway = ActionState.Confirming(close.copy(busy = busy))
+        eventually { lifecycle.state.value == anyway }
+
+        lifecycle.confirm()
+        eventually { finished.isCompleted }
+        assertEquals("""{"force":false}""", server.takeRequest().body?.utf8())
+        assertEquals("""{"force":true}""", server.takeRequest().body?.utf8())
+    }
+
+    @Test
+    fun a_forced_close_refused_again_shows_why() = runTest {
+        val lifecycle = Lifecycle(backgroundScope) { client }
+        val close = Action.CloseProject("app", working = 1, busy = "still busy")
+        reply(409, """{"error":"still busy","refused":"unsafe"}""")
+
+        lifecycle.ask(close)
+        lifecycle.confirm()
+        eventually { lifecycle.state.value is ActionState.Failed }
+        assertEquals(ActionState.Failed(close, "still busy"), lifecycle.state.value)
+    }
+
+    @Test
     fun an_action_the_server_lacks_asks_to_update_the_server_and_one_it_retired_the_app() =
         runTest {
             val lifecycle = Lifecycle(backgroundScope) { client }

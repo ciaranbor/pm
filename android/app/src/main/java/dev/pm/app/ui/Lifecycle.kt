@@ -81,8 +81,13 @@ sealed interface Action {
         override val verb = "Stop"
     }
 
-    data class DeleteAgent(override val project: String, val scope: String, val agent: String) :
-        Action {
+    /** `force` deletes it without waiting for its turn to end. */
+    data class DeleteAgent(
+        override val project: String,
+        val scope: String,
+        val agent: String,
+        val force: Boolean = false,
+    ) : Action {
         override val subject = agent
         override val verb = "Delete"
     }
@@ -103,8 +108,18 @@ sealed interface Action {
         override val verb = "Open"
     }
 
-    /** `working`: how many of its agents are busy, asking, or waiting on background work. */
-    data class CloseProject(override val project: String, val working: Int) : Action {
+    /**
+     * `working`: how many of its agents are busy, asking, or waiting on background work. `busy`, a
+     * refused close's words naming the agents it left running, asks to close anyway: `force`.
+     */
+    data class CloseProject(
+        override val project: String,
+        val working: Int,
+        val busy: String? = null,
+    ) : Action {
+        val force: Boolean
+            get() = busy != null
+
         override val subject = project
         override val verb = "Close"
     }
@@ -272,7 +287,12 @@ class Lifecycle(private val scope: CoroutineScope, private val client: () -> PmC
                                 emptyList()
                             }
                             is Action.DeleteAgent -> {
-                                client.deleteAgent(action.project, action.scope, action.agent)
+                                client.deleteAgent(
+                                    action.project,
+                                    action.scope,
+                                    action.agent,
+                                    action.force,
+                                )
                                 emptyList()
                             }
                             is Action.Fork -> {
@@ -286,7 +306,7 @@ class Lifecycle(private val scope: CoroutineScope, private val client: () -> PmC
                             }
                             is Action.OpenProject -> client.openProject(action.project)
                             is Action.CloseProject -> {
-                                client.closeProject(action.project)
+                                client.closeProject(action.project, action.force)
                                 emptyList()
                             }
                             is Action.DeleteProject -> client.deleteProject(action.project)
@@ -297,10 +317,19 @@ class Lifecycle(private val scope: CoroutineScope, private val client: () -> PmC
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: PmError.Refused) {
-                    if (action is Action.Restart && e.code == MID_TURN && !action.force)
-                        ActionState.Confirming(action.copy(force = true))
-                    else if (action is Action.Stop && e.code == MID_TURN && !action.force)
-                        ActionState.Confirming(action.copy(force = true))
+                    val anyway =
+                        when {
+                            e.code == MID_TURN && action is Action.Restart && !action.force ->
+                                action.copy(force = true)
+                            e.code == MID_TURN && action is Action.Stop && !action.force ->
+                                action.copy(force = true)
+                            e.code == MID_TURN && action is Action.DeleteAgent && !action.force ->
+                                action.copy(force = true)
+                            e.code == UNSAFE && action is Action.CloseProject && !action.force ->
+                                action.copy(busy = e.message.orEmpty())
+                            else -> null
+                        }
+                    if (anyway != null) ActionState.Confirming(anyway)
                     else ActionState.Failed(action, e.message.orEmpty())
                 } catch (e: PmError.Unsupported) {
                     ActionState.Failed(action, e.advice("do this here"))
@@ -314,6 +343,7 @@ class Lifecycle(private val scope: CoroutineScope, private val client: () -> PmC
 
     companion object {
         const val MID_TURN = "mid-turn"
+        const val UNSAFE = "unsafe"
         const val ALREADY_ACTIVE = "already-active"
         const val UNREACHABLE =
             "pm serve stopped answering, so it isn't known whether this went through. " +
