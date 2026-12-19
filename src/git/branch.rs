@@ -22,6 +22,33 @@ pub fn create_branch_untracked(repo: &Path, name: &str, start_point: &str) -> Re
     Ok(())
 }
 
+/// Create branch `name` at remote-tracking ref `remote_ref` (`<remote>/<branch>`),
+/// tracking it whatever `branch.autoSetupMerge` says.
+pub fn create_branch_tracking(repo: &Path, name: &str, remote_ref: &str) -> Result<()> {
+    run_git(repo, &["branch", "--track", name, remote_ref])?;
+    Ok(())
+}
+
+/// Point existing branch `name` at `start_point`. Fails while `name` is
+/// checked out in a worktree.
+pub fn move_branch(repo: &Path, name: &str, start_point: &str) -> Result<()> {
+    run_git(
+        repo,
+        &["branch", "--force", "--no-track", name, start_point],
+    )?;
+    Ok(())
+}
+
+/// Set `branch`'s upstream to `upstream` (e.g. `origin/foo`), whether or not
+/// it is checked out.
+pub fn set_upstream(repo: &Path, branch: &str, upstream: &str) -> Result<()> {
+    run_git(
+        repo,
+        &["branch", &format!("--set-upstream-to={upstream}"), branch],
+    )?;
+    Ok(())
+}
+
 /// Check if a branch exists in the repo.
 pub fn branch_exists(repo: &Path, name: &str) -> Result<bool> {
     let result = run_git(
@@ -174,13 +201,6 @@ pub fn reset_to_remote_branch(repo: &Path, branch: &str, remote_ref: &str) -> Re
         repo,
         &["checkout", "--force", "-B", branch, "--track", remote_ref],
     )?;
-    Ok(())
-}
-
-/// Set the upstream tracking branch for the current branch.
-/// Equivalent to `git branch --set-upstream-to=<upstream>`.
-pub fn set_upstream(repo: &Path, upstream: &str) -> Result<()> {
-    run_git(repo, &["branch", "--set-upstream-to", upstream])?;
     Ok(())
 }
 

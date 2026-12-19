@@ -35,6 +35,16 @@ pub fn sanitize_feature_name(branch: &str, name_override: Option<&str>) -> Resul
     Ok(name)
 }
 
+/// `branch` without the project's branch `prefix`, which a feature's name
+/// never carries. Errors when nothing is left.
+pub fn branch_stem<'a>(prefix: &str, branch: &'a str) -> Result<&'a str> {
+    let stem = branch.strip_prefix(prefix).unwrap_or(branch);
+    if stem.is_empty() {
+        return Err(PmError::InvalidFeatureName(branch.to_string()));
+    }
+    Ok(stem)
+}
+
 /// Read all of `reader` to EOF as a UTF-8 string. Used to back the `-`
 /// (stdin) sentinel; factored out so tests can inject a reader.
 fn read_to_string(mut reader: impl std::io::Read) -> Result<String> {
@@ -138,10 +148,7 @@ pub fn feat_new(params: &FeatNewParams<'_>) -> Result<String> {
 
     // `name` may already carry the prefix; the feature name never does.
     let prefix = crate::state::project::branch_prefix(params.project_root);
-    let stem = params.name.strip_prefix(&prefix).unwrap_or(params.name);
-    if stem.is_empty() {
-        return Err(PmError::InvalidFeatureName(params.name.to_string()));
-    }
+    let stem = branch_stem(&prefix, params.name)?;
     let branch = &format!("{prefix}{stem}");
     let feature_name = sanitize_feature_name(stem, params.name_override)?;
     let features_dir = paths::features_dir(params.project_root);

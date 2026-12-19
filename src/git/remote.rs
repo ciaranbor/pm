@@ -37,18 +37,86 @@ pub fn fetch_remote(repo: &Path, remote: &str) -> Result<()> {
     Ok(())
 }
 
-/// Fetch `branch` from `remote`, updating its remote-tracking ref, without
-/// prompting for credentials.
-pub fn fetch_branch(repo: &Path, remote: &str, branch: &str) -> Result<()> {
+/// Run a git command that may reach a remote, without prompting for
+/// credentials.
+fn run_git_unprompted(repo: &Path, args: &[&str]) -> Result<String> {
     let output = Command::new("git")
-        .args(["-C", &repo.to_string_lossy(), "fetch", remote, branch])
+        .args(["-C", &repo.to_string_lossy()])
+        .args(args)
         .env("GIT_TERMINAL_PROMPT", "0")
         .stdin(std::process::Stdio::null())
         .output()?;
     if !output.status.success() {
         return Err(super::failure(&output));
     }
+    Ok(String::from_utf8_lossy(&output.stdout).to_string())
+}
+
+/// Fetch `branch` from `remote` into `refs/remotes/<remote>/<branch>`
+/// without prompting for credentials. The refspec is explicit, so the ref is
+/// written even in a clone whose configured refspec doesn't cover the branch
+/// (`--single-branch`).
+pub fn fetch_branch(repo: &Path, remote: &str, branch: &str) -> Result<()> {
+    let refspec = format!("+refs/heads/{branch}:refs/remotes/{remote}/{branch}");
+    run_git_unprompted(repo, &["fetch", remote, &refspec])?;
     Ok(())
+}
+
+/// Add `branch` to the branches `remote` fetches (`git remote set-branches
+/// --add`) unless one of its refspecs already covers it, as a
+/// `--single-branch` clone's don't: git tracks only a ref some refspec maps.
+pub fn fetch_branch_too(repo: &Path, remote: &str, branch: &str) -> Result<()> {
+    let refspecs = match run_git(
+        repo,
+        &["config", "--get-all", &format!("remote.{remote}.fetch")],
+    ) {
+        Ok(out) => out,
+        Err(crate::error::PmError::Git(_)) => String::new(),
+        Err(e) => return Err(e),
+    };
+    if !refspecs_cover(&refspecs, &format!("refs/heads/{branch}")) {
+        run_git(repo, &["remote", "set-branches", "--add", remote, branch])?;
+    }
+    Ok(())
+}
+
+/// Whether a positive refspec among `refspecs` (one per line) has a source
+/// matching `target`.
+fn refspecs_cover(refspecs: &str, target: &str) -> bool {
+    refspecs
+        .lines()
+        .map(str::trim)
+        .filter(|spec| !spec.starts_with('^'))
+        .map(|spec| spec.trim_start_matches('+'))
+        .map(|spec| spec.split_once(':').map_or(spec, |(src, _)| src))
+        .any(|src| match src.split_once('*') {
+            Some((pre, post)) => {
+                target.len() >= pre.len() + post.len()
+                    && target.starts_with(pre)
+                    && target.ends_with(post)
+            }
+            None => src == target,
+        })
+}
+
+/// Whether `remote` holds exactly `branch`, asked of the remote itself.
+/// `ls-remote` reads its pattern as a glob, so the match is checked here.
+pub fn remote_has_branch(repo: &Path, remote: &str, branch: &str) -> Result<bool> {
+    let target = format!("refs/heads/{branch}");
+    let out = run_git_unprompted(repo, &["ls-remote", "--heads", remote, &target])?;
+    Ok(out
+        .lines()
+        .any(|line| line.split_once('\t').is_some_and(|(_, r)| r == target)))
+}
+
+/// The names of the repo's configured remotes.
+pub fn remote_names(repo: &Path) -> Result<Vec<String>> {
+    Ok(run_git(repo, &["remote"])?
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .map(str::to_string)
+        .collect())
 }
 
 /// The remote `branch` tracks, if it has an upstream.
@@ -64,21 +132,7 @@ pub fn branch_remote(repo: &Path, branch: &str) -> Result<Option<String>> {
 /// remote itself (`git ls-remote --heads`) rather than read from the last
 /// fetch, and without prompting for credentials.
 pub fn remote_heads(repo: &Path, remote: &str) -> Result<BTreeMap<String, String>> {
-    let output = Command::new("git")
-        .args([
-            "-C",
-            &repo.to_string_lossy(),
-            "ls-remote",
-            "--heads",
-            remote,
-        ])
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .stdin(std::process::Stdio::null())
-        .output()?;
-    if !output.status.success() {
-        return Err(super::failure(&output));
-    }
-    Ok(String::from_utf8_lossy(&output.stdout)
+    Ok(run_git_unprompted(repo, &["ls-remote", "--heads", remote])?
         .lines()
         .filter_map(|line| {
             let (sha, name) = line.split_once('\t')?;
@@ -121,8 +175,7 @@ pub fn add_remote(repo: &Path, name: &str, url: &str) -> Result<()> {
 
 /// Check if a named remote exists in the repo.
 pub fn has_remote(repo: &Path, name: &str) -> Result<bool> {
-    let remotes = run_git(repo, &["remote"])?;
-    Ok(remotes.lines().any(|l| l.trim() == name))
+    Ok(remote_names(repo)?.iter().any(|r| r == name))
 }
 
 /// Push a branch to a remote.

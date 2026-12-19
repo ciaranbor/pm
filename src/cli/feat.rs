@@ -37,8 +37,17 @@ pub enum FeatCommands {
         target: ProjectFlag,
     },
     /// Adopt an existing branch as a feature (worktree + tmux session)
+    ///
+    /// A branch that exists only on a remote is fetched and adopted as a
+    /// local branch of the same name tracking it. In a `[github] ship`
+    /// project, the branch's open PR is recorded, and the PR's base becomes
+    /// the feature's base when it is a local branch.
     Adopt {
-        /// Branch name to adopt (slashes are sanitized to dashes for the feature name)
+        /// Branch to adopt: a local branch, else `<remote>/<branch>` when the
+        /// first segment names a remote (pass `origin/feature/x` when `feature`
+        /// is also a remote), else a branch looked for on every remote, which
+        /// must have it on exactly one. The feature name leaves out the remote
+        /// and the project's `branch_prefix`, with slashes turned into dashes
         name: String,
         /// Override the derived feature name
         #[arg(long)]

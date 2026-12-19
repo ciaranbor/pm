@@ -54,16 +54,16 @@ fn run_gh_within(repo_dir: &Path, args: &[&str], limit: std::time::Duration) -> 
     }
 }
 
-/// Basic PR reference: number, URL and whether it is a draft.
+/// Basic PR reference.
 #[derive(Debug, Clone)]
 pub struct PrRef {
     pub number: String,
     pub url: String,
     pub is_draft: bool,
+    pub base: String,
 }
 
-/// Check if a PR already exists for the given branch head.
-/// Returns the PR number and URL if one exists, None otherwise.
+/// The PR whose head is `branch`, if one exists.
 pub fn existing_pr(repo_dir: &Path, branch: &str) -> Result<Option<PrRef>> {
     let output = run_gh(
         repo_dir,
@@ -73,7 +73,7 @@ pub fn existing_pr(repo_dir: &Path, branch: &str) -> Result<Option<PrRef>> {
             "--head",
             branch,
             "--json",
-            "number,url,isDraft",
+            "number,url,isDraft,baseRefName",
             "--limit",
             "1",
         ],
@@ -91,10 +91,12 @@ pub fn existing_pr(repo_dir: &Path, branch: &str) -> Result<Option<PrRef>> {
                 .ok_or_else(|| PmError::Gh("PR list missing 'number' field".to_string()))?;
             let url = pr["url"].as_str().unwrap_or("").to_string();
             let is_draft = pr["isDraft"].as_bool().unwrap_or(false);
+            let base = pr["baseRefName"].as_str().unwrap_or("").to_string();
             Ok(Some(PrRef {
                 number,
                 url,
                 is_draft,
+                base,
             }))
         }
         None => Ok(None),

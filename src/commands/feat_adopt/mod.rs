@@ -1,11 +1,22 @@
 //! `pm feat adopt <branch>`: make a pm feature of a branch that already
-//! exists, as `pm feat new` does ([`feat_common`]) but without creating the
-//! branch, so a failed adopt rolls back everything but it. A branch checked
+//! exists, locally or only on a remote (`source`), as `pm feat new` does
+//! ([`feat_common`]). A local branch adopt created from a remote is pm's and
+//! a failed adopt deletes it; a pre-existing one is never deleted, nor a
+//! fast-forward of it undone. The feature is named after the branch without
+//! its remote or the project's branch prefix. A branch checked
 //! out in another worktree is refused before anything is written, unless
 //! `--from`: then that worktree is moved aside to `<path>.bak.<timestamp>`,
 //! which no rollback restores, and the harness sessions recorded at the
 //! `--from` path are carried to the new worktree
 //! ([`harness_migrate`](super::harness_migrate)).
+//!
+//! In a `[github] ship` project the branch's open PR is recorded, and its
+//! base replaces the one read from the CWD when it is a local branch, since
+//! the ship gate needs a base it can resolve.
+
+#[cfg(test)]
+mod remote_tests;
+mod source;
 
 use std::path::{Path, PathBuf};
 
@@ -51,8 +62,15 @@ pub fn feat_adopt(params: &FeatAdoptParams<'_>) -> Result<String> {
     // Check feature limit before doing any work
     crate::state::project::check_feature_limit(params.project_root)?;
 
-    let branch = params.name;
-    let feature_name = super::feat_new::sanitize_feature_name(branch, params.name_override)?;
+    let main_worktree = paths::main_worktree(params.project_root);
+    let target = source::Target::parse(&main_worktree, params.name)?;
+    let branch = target.branch();
+    let prefix = crate::state::project::branch_prefix(params.project_root);
+    let stem = match params.name_override {
+        Some(_) => branch,
+        None => super::feat_new::branch_stem(&prefix, branch)?,
+    };
+    let feature_name = super::feat_new::sanitize_feature_name(stem, params.name_override)?;
     let features_dir = paths::features_dir(params.project_root);
     let pm_dir = paths::pm_dir(params.project_root);
 
@@ -61,12 +79,6 @@ pub fn feat_adopt(params: &FeatAdoptParams<'_>) -> Result<String> {
         return Err(PmError::FeatureAlreadyExists(feature_name));
     }
     super::feat_summary::ensure_no_untriaged(params.project_root, &feature_name)?;
-
-    // Verify branch exists
-    let main_worktree = paths::main_worktree(params.project_root);
-    if !git::branch_exists(&main_worktree, branch)? {
-        return Err(PmError::BranchNotFound(branch.to_string()));
-    }
 
     // Load project config for name
     let config = ProjectConfig::load(&pm_dir)?;
@@ -106,9 +118,28 @@ pub fn feat_adopt(params: &FeatAdoptParams<'_>) -> Result<String> {
     // feat_adopt takes an existing branch, recording a base tells feat_merge
     // what to merge into.
     let main_branch = ProjectEntry::load(params.projects_dir, project_name)?.main_branch;
+    let source = target.resolve(&main_worktree)?;
     let cwd = paths::agent_dir()?;
-    let resolved_base =
+    let mut resolved_base =
         super::feat_new::resolve_base(params.project_root, &main_branch, None, &cwd)?;
+    let mut pr = String::new();
+    if crate::state::project::ships_to_github(params.project_root) {
+        match crate::gh::existing_pr(&main_worktree, branch) {
+            Ok(Some(found)) => {
+                if git::branch_exists(&main_worktree, &found.base)? {
+                    resolved_base = found.base;
+                } else {
+                    eprintln!(
+                        "warning: PR #{}'s base '{}' is not a local branch; recording base '{resolved_base}'",
+                        found.number, found.base
+                    );
+                }
+                pr = found.number;
+            }
+            Ok(None) => {}
+            Err(e) => eprintln!("warning: could not look up a PR for '{branch}': {e}"),
+        }
+    }
 
     // Handle pre-existing worktree for this branch up-front, *before* writing
     // state. With --from: back up the old worktree and prune so add_worktree
@@ -144,6 +175,7 @@ pub fn feat_adopt(params: &FeatAdoptParams<'_>) -> Result<String> {
             });
         }
     }
+    source.update_existing(&main_worktree, branch)?;
 
     // Step 1: Write state with status = initializing
     let mut state = feat_common::write_initializing_state(
@@ -153,25 +185,20 @@ pub fn feat_adopt(params: &FeatAdoptParams<'_>) -> Result<String> {
             branch,
             worktree: &feature_name,
             base: &resolved_base,
-            pr: "",
+            pr: &pr,
             context: resolved_context.as_deref().unwrap_or(""),
             workflow,
         },
     )?;
 
     // Steps 2+: Create resources, rolling back on failure.
-    //
-    // Differs from `feat_new`'s rollback in exactly one way: the branch is
-    // user-owned (it existed before feat_adopt ran), so rollback must NOT
-    // delete it. We pass `delete_branch: false` below; everything else
-    // (worktree, state, agent registry, message queue, tmux session) is
-    // cleaned up identically to feat_new via `feat_common::rollback_creation`.
     let worktree_path = params.project_root.join(&feature_name);
     let session_name = tmux::session_name(project_name, &feature_name);
     let hook_path = params.project_root.join(hooks::POST_CREATE_PATH);
 
     let result: Result<()> = (|| {
-        // Step 2: Create git worktree (skip branch creation — branch already exists)
+        // Step 2: Create git worktree, and the local branch when only a remote has it
+        source.create(&main_worktree, branch)?;
         git::add_worktree(&main_worktree, &worktree_path, branch)?;
 
         // Step 2.5: Seed harness assets and settings from main worktree
@@ -242,7 +269,7 @@ pub fn feat_adopt(params: &FeatAdoptParams<'_>) -> Result<String> {
             branch,
             project_name,
             tmux_server: params.tmux_server,
-            delete_branch: false, // user-owned branch — never delete it
+            delete_branch: source.creates_branch(),
             base_scope: &feat_delete::base_scope(params.project_root, &main_branch, &resolved_base),
         });
         return Err(e);

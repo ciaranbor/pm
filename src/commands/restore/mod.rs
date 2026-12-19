@@ -354,7 +354,7 @@ fn restore_project(
                     let upstream_ref = format!("refs/remotes/origin/{branch}");
                     git::fetch_remote(&pm_dir, "origin")?;
                     if git::ref_exists(&pm_dir, &upstream_ref)? {
-                        git::set_upstream(&pm_dir, &upstream_ref)?;
+                        git::set_upstream(&pm_dir, &branch, &upstream_ref)?;
                     }
                 }
                 // During restore, remote is authoritative. Try pull first;

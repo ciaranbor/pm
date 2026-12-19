@@ -241,7 +241,8 @@ pub struct RollbackParams<'a> {
     pub branch: &'a str,
     pub project_name: &'a str,
     pub tmux_server: Option<&'a str>,
-    /// Whether to delete the branch. Set to `false` for `feat_adopt` (user-owned branch).
+    /// Whether to delete the branch: `false` for a branch that existed before
+    /// the feature did.
     pub delete_branch: bool,
     /// The scope the client lands in if it was attached to the feature's
     /// session.
