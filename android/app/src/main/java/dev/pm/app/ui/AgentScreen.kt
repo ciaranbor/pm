@@ -57,7 +57,6 @@ import dev.pm.app.model.Waiting
 import java.time.LocalDate
 import java.time.ZoneId
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 @Composable
@@ -74,7 +73,7 @@ fun AgentScreen(
     drafts: Drafts = remember { Drafts() },
     banner: (@Composable () -> Unit)? = null,
     model: AgentModel =
-        viewModel(key = "agent/$agent") {
+        viewModel(key = "agent/$project/$scope/$agent") {
             AgentModel(client, project, scope, agent, networkChanges)
         },
 ) {
@@ -282,10 +281,19 @@ internal fun ChatView(
             return
         }
         Box(Modifier.weight(1f)) {
+            val density = LocalDensity.current
+            // The jumps float over the list's end: its last row scrolls up clear of them.
+            var jumps by remember { mutableStateOf(0.dp) }
             LazyColumn(
                 state = list,
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(12.dp),
+                contentPadding =
+                    PaddingValues(
+                        start = 12.dp,
+                        top = 12.dp,
+                        end = 12.dp,
+                        bottom = if (jumps > 0.dp) jumps + Spacing.l + Spacing.s else 12.dp,
+                    ),
                 verticalArrangement = Arrangement.spacedBy(Spacing.s),
             ) {
                 if (conversation.before == null) {
@@ -305,7 +313,10 @@ internal fun ChatView(
                 more = conversation.before != null,
                 unseen = newSince(items, seen),
                 toEnd = { follow = true },
-                modifier = Modifier.align(Alignment.BottomEnd).padding(Spacing.l),
+                modifier =
+                    Modifier.align(Alignment.BottomEnd).padding(Spacing.l).onSizeChanged {
+                        jumps = with(density) { it.height.toDp() }
+                    },
             )
         }
     }
@@ -378,13 +389,6 @@ private fun Jumps(
         snapshotFlow { position(list.layoutInfo.shown()) }
             .collect { if (it != landed) landed = null }
     }
-    // Back at the end, unless the list is where the last jump left it, a walk starts again from the
-    // user's last message. Once settled there: the end is requested before the list gets there.
-    LaunchedEffect(behind) {
-        if (behind) return@LaunchedEffect
-        snapshotFlow { !list.canScrollForward && !list.isScrollInProgress }.first { it }
-        if (landed == null) jumped = null
-    }
     val from = remember(rows, jumped) { jumped?.let { key -> rows.indexOfFirst { it.key == key } } }
     val target by
         remember(rows, mine, start, more, from) {
@@ -392,11 +396,19 @@ private fun Jumps(
                 val shown = list.layoutInfo.shown()
                 val first = (shown.firstOrNull()?.index ?: 0) - start
                 val last = (shown.lastOrNull()?.index ?: -1) - start
-                previousMine(mine, first, last, from.takeIf { landed != null }, jumped != null)
+                previousMine(mine, first, last, from.takeIf { landed != null })
                     ?: if (more && list.canScrollBackward) OLDER else null
             }
         }
     Row(modifier, horizontalArrangement = Arrangement.spacedBy(Spacing.s)) {
+        if (behind) {
+            Jump(
+                R.drawable.ic_arrow_down,
+                if (unseen > 0) "Go to the end, $unseen new" else "Go to the end",
+                unseen,
+                toEnd,
+            )
+        }
         when (val at = target) {
             null -> {}
             OLDER ->
@@ -421,14 +433,6 @@ private fun Jumps(
                 }
             }
         }
-        if (behind) {
-            Jump(
-                R.drawable.ic_arrow_down,
-                if (unseen > 0) "Go to the end, $unseen new" else "Go to the end",
-                unseen,
-                toEnd,
-            )
-        }
     }
 }
 
@@ -445,20 +449,11 @@ private fun position(shown: List<LazyListItemInfo>): String? =
 /**
  * Where the jump back through the user's messages goes, of `mine`, their rows in order, while rows
  * `first` to `last` are shown: the one before `from`, the row last jumped to, while that is shown;
- * else, unless `walking`, their last while it is below what is shown; else the last above what is
- * shown. Null when there is none.
+ * else the last above what is shown. Null when there is none.
  */
-private fun previousMine(
-    mine: List<Int>,
-    first: Int,
-    last: Int,
-    from: Int?,
-    walking: Boolean,
-): Int? {
-    if (from != null && from in first..last) return mine.lastOrNull { it < from }
-    val latest = mine.lastOrNull() ?: return null
-    return if (!walking && latest > last) latest else mine.lastOrNull { it < first }
-}
+private fun previousMine(mine: List<Int>, first: Int, last: Int, from: Int?): Int? =
+    if (from != null && from in first..last) mine.lastOrNull { it < from }
+    else mine.lastOrNull { it < first }
 
 @Composable
 private fun Jump(icon: Int, description: String, count: Int, onClick: () -> Unit) {

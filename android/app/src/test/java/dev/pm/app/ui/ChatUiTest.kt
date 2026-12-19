@@ -160,7 +160,7 @@ class ChatUiTest {
     }
 
     @Test
-    fun a_scroll_by_hand_mid_walk_goes_on_from_there_and_back_at_the_end_the_walk_restarts() {
+    fun a_scroll_by_hand_mid_walk_goes_on_from_there_and_at_the_end_starts_from_the_last() {
         val replies = { n: Int -> (0 until 20).map { Item.Assistant("a$n-$it", null, "reply") } }
         compose.setContent {
             Chat(Conversation((0 until 4).flatMap { listOf(user(it)) + replies(it) }))
@@ -180,28 +180,48 @@ class ChatUiTest {
 
         compose.onNodeWithContentDescription("Go to the end").performClick()
         compose.waitForIdle()
-        list.performScrollToIndex(21 + 1)
         compose.onNodeWithContentDescription("Go to your last message, 20 after it").assertExists()
     }
 
     @Test
-    fun a_scroll_away_from_where_a_jump_left_the_end_restarts_the_walk_once_back() {
+    fun scrolled_up_with_the_last_message_below_the_back_jump_goes_up_with_the_end_jump_left_of_it() {
         val replies = { n: Int -> (0 until 20).map { Item.Assistant("a$n-$it", null, "reply") } }
-        val items =
-            (0 until 3).flatMap { listOf(user(it)) + replies(it) } +
-                listOf(user(3), Item.Assistant("a3", null, "reply"))
-        compose.setContent { Chat(Conversation(items)) }
-        val list = compose.onNode(hasScrollToIndexAction())
-        val last = compose.onNodeWithContentDescription("Go to your last message, 1 after it")
-        // List items: the start of the conversation, then message n at 21n + 1; 65 is the end.
-        list.performScrollToIndex(43)
-        last.performClick()
-        compose.onNodeWithText("message 3").assertIsDisplayed()
-        list.performScrollToIndex(55)
-        list.performScrollToIndex(65)
-        compose.waitForIdle()
-        list.performScrollToIndex(43)
-        last.assertExists()
+        compose.setContent {
+            Chat(Conversation((0 until 4).flatMap { listOf(user(it)) + replies(it) }))
+        }
+        // List items: the start of the conversation, then message n at 21n + 1.
+        compose.onNode(hasScrollToIndexAction()).performScrollToIndex(21 * 2 + 1)
+        val back = compose.onNodeWithContentDescription("Go to your earlier message, 62 after it")
+        val end = compose.onNodeWithContentDescription("Go to the end")
+        assertTrue(
+            "the end jump sits left of the back jump",
+            end.fetchSemanticsNode().boundsInRoot.right <=
+                back.fetchSemanticsNode().boundsInRoot.left,
+        )
+        back.performClick()
+        compose.onNodeWithText("message 1").assertIsDisplayed()
+    }
+
+    @Test
+    fun at_the_end_the_last_row_sits_clear_of_the_jump_over_it() {
+        val replies = (0 until 60).map { Item.Assistant("a$it", null, "reply") }
+        compose.setContent {
+            Chat(
+                Conversation(
+                    listOf(user(0)) +
+                        replies +
+                        bash("t1", "cargo build", "ok") +
+                        bash("t2", "cargo test", "1 failed", error = true)
+                )
+            )
+        }
+        val jump = compose.onNodeWithContentDescription("Go to your last message", substring = true)
+        val label = compose.onNodeWithText("1 failed")
+        assertTrue(
+            "the last row ends above the jump",
+            label.fetchSemanticsNode().boundsInRoot.bottom <=
+                jump.fetchSemanticsNode().boundsInRoot.top,
+        )
     }
 
     @Test
