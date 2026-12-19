@@ -132,7 +132,7 @@ fn start(
         let Some(prompt) = harness.typed_prompt(&normalized) else {
             return Ok((resumed(project_root, feature, agent_name)?, None));
         };
-        hooks_user_prompt::on_prompt(project_root, feature, agent_name, &prompt)?;
+        hooks_user_prompt::on_prompt(project_root, feature, agent_name, &prompt, None)?;
         let unread =
             crate::messages::unread_count(&paths::messages_dir(project_root), feature, agent_name);
         return Ok((Started::Prompted(unread), None));
@@ -161,9 +161,11 @@ fn start(
 /// opened, on a [repeating](Harness::start_hook_repeats) start hook: a turn
 /// pm's wake started, which cleared the marker already, or one the harness
 /// started with a subagent's result. Either way the agent is busy, not at
-/// the idle or background marker its waiter left.
+/// the idle or background marker its waiter left, and that waiter, which
+/// the harness keeps running, is done.
 fn resumed(project_root: &Path, feature: &str, agent: &str) -> Result<Started> {
     runtime::touch_activity(project_root, feature, agent)?;
+    runtime::release_waiter(project_root, feature, agent)?;
     let mut cleared = false;
     for kind in [WaitingKind::Idle, WaitingKind::Background] {
         cleared |= runtime::clear_waiting_if(project_root, feature, agent, kind)?;
@@ -684,18 +686,22 @@ mod tests {
             "a subagent's call records it running"
         );
         mark(WaitingKind::Background);
+        runtime::take_waiter(&root, "main", "reviewer", 7, None).unwrap();
         let (started, _) = call("sub", 1, "GENERIC");
         assert!(matches!(started, Started::Repeated));
         assert!(runtime::read_waiting(&root, "main", "reviewer").is_some());
+        assert_eq!(runtime::read_waiter(&root, "main", "reviewer"), Some(7));
 
         // A turn of its own no prompt opened, as agy runs one with a
-        // subagent's result, ends the waiter's background or idle marker:
-        // it is busy.
+        // subagent's result, ends the waiter and its background or idle
+        // marker: it is busy.
         for kind in [WaitingKind::Background, WaitingKind::Idle] {
             mark(kind);
+            runtime::take_waiter(&root, "main", "reviewer", 7, None).unwrap();
             let (started, _) = call("c1", 0, "PLANNER_RESPONSE");
             assert!(matches!(started, Started::Resumed(0)), "{kind:?}");
             assert_eq!(runtime::read_waiting(&root, "main", "reviewer"), None);
+            assert_eq!(runtime::read_waiter(&root, "main", "reviewer"), None);
         }
         idle();
 

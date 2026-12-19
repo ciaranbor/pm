@@ -89,14 +89,17 @@ fn user_prompt_inner() -> Result<Option<(Prompted, AgentState, u32)>> {
     };
     let mut input = String::new();
     std::io::stdin().read_to_string(&mut input)?;
-    let Some(prompt) = serde_json::from_str::<serde_json::Value>(&input)
-        .ok()
-        .and_then(|v| v.get("prompt")?.as_str().map(str::to_string))
-    else {
+    let Ok(payload) = serde_json::from_str::<serde_json::Value>(&input) else {
+        return Ok(None);
+    };
+    let Some(prompt) = payload.get("prompt").and_then(|p| p.as_str()) else {
         return Ok(None);
     };
     let (project_root, scope) = paths::agent_scope()?;
-    let prompted = on_prompt(&project_root, &scope, &agent, &prompt)?;
+    let turn = AgentRegistry::load(&paths::agents_dir(&project_root), &scope)?
+        .get(&agent)
+        .and_then(|e| e.harness.turn_id(&payload));
+    let prompted = on_prompt(&project_root, &scope, &agent, prompt, turn.as_deref())?;
     let state = runtime::read_waiting(&project_root, &scope, &agent)
         .map_or(AgentState::Busy, |w| hooks_waiting::state_of(&w));
     let unread = messages::unread_count(&paths::messages_dir(&project_root), &scope, &agent);
@@ -116,16 +119,18 @@ pub(crate) fn is_duplicate(
         && messages::unread_count(&paths::messages_dir(project_root), scope, agent) == 0
 }
 
-/// Any prompt to `agent`: drop a continuation with nothing unread, else
-/// unblock its scope if the prompt is the user's, then clear its marker,
-/// end stamp and denial and claim its transcript's turn end. A dialog a
-/// prompt leaves up — a subagent's, or one only the terminal answers —
-/// re-marks it asking, the oldest first.
+/// Any prompt to `agent`, starting the turn `turn` if its harness names
+/// one: drop a continuation with nothing unread, else unblock its scope if
+/// the prompt is the user's, then clear its marker, end stamp and denial
+/// and claim its transcript's turn end. A dialog a prompt leaves up — a
+/// subagent's, or one only the terminal answers — re-marks it asking, the
+/// oldest first.
 pub(crate) fn on_prompt(
     project_root: &Path,
     scope: &str,
     agent: &str,
     prompt: &str,
+    turn: Option<&str>,
 ) -> Result<Prompted> {
     let registry = AgentRegistry::load(&paths::agents_dir(project_root), scope)?;
     let harness = registry.get(agent).map(|e| e.harness);
@@ -141,6 +146,9 @@ pub(crate) fn on_prompt(
     runtime::clear_ended(project_root, scope, agent)?;
     runtime::clear_denial(project_root, scope, agent)?;
     runtime::clear_subagents(project_root, scope, agent)?;
+    if let Some(turn) = turn {
+        runtime::record_prompt(project_root, scope, agent, turn)?;
+    }
     if harness.is_some_and(|h| h.wake() != Wake::Block) {
         runtime::release_waiter(project_root, scope, agent)?;
     }
@@ -343,13 +351,13 @@ mod tests {
             command: Some("git clean -fdx".into()),
         };
         runtime::write_denial(&project, "main", "main", &denial).unwrap();
-        on_prompt(&project, "main", "main", "go on").unwrap();
+        on_prompt(&project, "main", "main", "go on", None).unwrap();
         assert_eq!(runtime::read_waiting(&project, "main", "main"), None);
         assert_eq!(runtime::read_ended(&project, "main", "main"), None);
         assert_eq!(runtime::read_denial(&project, "main", "main"), None);
 
         runtime::write_waiting(&project, "login", "implementer", &interrupted).unwrap();
-        on_prompt(&project, "login", "implementer", SPAWN_PROMPT).unwrap();
+        on_prompt(&project, "login", "implementer", SPAWN_PROMPT, None).unwrap();
         assert_eq!(
             runtime::read_waiting(&project, "login", "implementer"),
             None
@@ -383,7 +391,7 @@ mod tests {
         let at = || waiting(&project, "login", "implementer", Harness::ClaudeCode).map(|w| w.kind);
         assert_eq!(at(), Some(WaitingKind::Interrupted));
 
-        on_prompt(&project, "login", "implementer", "keep going").unwrap();
+        on_prompt(&project, "login", "implementer", "keep going", None).unwrap();
         assert_eq!(at(), None, "busy before the prompt reaches the transcript");
     }
 
@@ -439,7 +447,7 @@ mod tests {
 
         for prompt in std::iter::once(continuation.clone()).chain(rewakes(&continuation)) {
             assert_eq!(
-                on_prompt(&project, "login", "implementer", &prompt).unwrap(),
+                on_prompt(&project, "login", "implementer", &prompt, None).unwrap(),
                 Prompted::Dropped
             );
             assert_eq!(
@@ -455,6 +463,27 @@ mod tests {
     }
 
     #[test]
+    fn a_taken_prompt_supersedes_the_turn_before_and_a_dropped_one_does_not() {
+        let dir = tempdir().unwrap();
+        let project = blocked_feature(dir.path());
+        register(&project, Harness::ClaudeCode);
+        let superseded = |turn| runtime::superseded_turn(&project, "login", "implementer", turn);
+        on_prompt(&project, "login", "implementer", "go on", Some("t1")).unwrap();
+
+        let messages = paths::messages_dir(&project);
+        crate::messages::send(&messages, "login", "implementer", "reviewer", "hi").unwrap();
+        let continuation = hooks_stop::continuation(&project, "login", "implementer").unwrap();
+        crate::messages::next(&messages, "login", "implementer", "reviewer@login").unwrap();
+        let dropped = on_prompt(&project, "login", "implementer", &continuation, Some("t2"));
+        assert_eq!(dropped.unwrap(), Prompted::Dropped);
+        assert!(!superseded("t1"));
+
+        on_prompt(&project, "login", "implementer", "and this", Some("t2")).unwrap();
+        assert!(superseded("t1"));
+        assert!(!superseded("t2"));
+    }
+
+    #[test]
     fn a_taken_prompt_retires_the_waiter_only_where_it_runs_beside_the_session() {
         let dir = tempdir().unwrap();
         let project = blocked_feature(dir.path());
@@ -466,7 +495,7 @@ mod tests {
         ] {
             register(&project, harness);
             runtime::take_waiter(&project, "login", "implementer", 7, None).unwrap();
-            on_prompt(&project, "login", "implementer", "go on").unwrap();
+            on_prompt(&project, "login", "implementer", "go on", None).unwrap();
             assert_eq!(
                 runtime::read_waiter(&project, "login", "implementer"),
                 (!retired).then_some(7),
@@ -485,7 +514,7 @@ mod tests {
             completed (exit code 0)</summary>\n</task-notification>";
 
         assert_eq!(
-            on_prompt(&project, "login", "implementer", notification).unwrap(),
+            on_prompt(&project, "login", "implementer", notification, None).unwrap(),
             Prompted::Taken
         );
         assert_eq!(state(&project).progress, Progress::Blocked);
@@ -502,7 +531,7 @@ mod tests {
 
         for prompt in std::iter::once(continuation.clone()).chain(rewakes(&continuation)) {
             assert_eq!(
-                on_prompt(&project, "login", "implementer", &prompt).unwrap(),
+                on_prompt(&project, "login", "implementer", &prompt, None).unwrap(),
                 Prompted::Taken
             );
         }
@@ -510,7 +539,7 @@ mod tests {
                       wakes for messages; restart it with `pm agent restart implementer`.";
         for prompt in rewakes(notice) {
             assert_eq!(
-                on_prompt(&project, "login", "implementer", &prompt).unwrap(),
+                on_prompt(&project, "login", "implementer", &prompt, None).unwrap(),
                 Prompted::Taken
             );
         }
@@ -518,7 +547,14 @@ mod tests {
 
         // On a harness that wraps no wake, the wrapping is the user's text.
         register(&project, Harness::Codex);
-        on_prompt(&project, "login", "implementer", &rewakes(&continuation)[1]).unwrap();
+        on_prompt(
+            &project,
+            "login",
+            "implementer",
+            &rewakes(&continuation)[1],
+            None,
+        )
+        .unwrap();
         assert_eq!(state(&project).progress, Progress::Wip);
     }
 
@@ -550,7 +586,7 @@ mod tests {
 
         let answered = ask();
         assert_eq!(
-            on_prompt(&project, "login", "implementer", reply).unwrap(),
+            on_prompt(&project, "login", "implementer", reply, None).unwrap(),
             Prompted::Taken
         );
         assert!(runtime::dialog_answer_taken(
@@ -566,7 +602,7 @@ mod tests {
         assert_eq!(state(&project).progress, Progress::Wip, "the user's answer");
 
         let dropped = ask();
-        on_prompt(&project, "login", "implementer", "skip that").unwrap();
+        on_prompt(&project, "login", "implementer", "skip that", None).unwrap();
         assert!(runtime::dialog_closed(
             &project,
             "login",
@@ -610,7 +646,7 @@ mod tests {
                    "tool_input": {"command": "ls"}}),
             false,
         );
-        on_prompt(&project, "login", "implementer", "go on").unwrap();
+        on_prompt(&project, "login", "implementer", "go on", None).unwrap();
         assert_eq!(marker(), None, "the main thread's dialog: busy");
 
         let subagents = open(
@@ -621,7 +657,7 @@ mod tests {
         let mut idle = runtime::Waiting::now(WaitingKind::Idle, None);
         idle.between_turns = true;
         runtime::write_waiting(&project, "login", "implementer", &idle).unwrap();
-        on_prompt(&project, "login", "implementer", "go on").unwrap();
+        on_prompt(&project, "login", "implementer", "go on", None).unwrap();
         let at = marker().expect("asking");
         assert_eq!(at, subagents.dialog.waiting());
         assert!(!at.between_turns, "the prompt runs a turn");
@@ -639,7 +675,7 @@ mod tests {
                    "message": "Pick a colour", "mode": "form"}),
             true,
         );
-        on_prompt(&project, "login", "implementer", "go on").unwrap();
+        on_prompt(&project, "login", "implementer", "go on", None).unwrap();
         assert_eq!(marker(), Some(elicitation.dialog.waiting()));
     }
 }

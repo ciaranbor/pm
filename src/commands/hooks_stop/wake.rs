@@ -22,6 +22,14 @@
 //! gone, ends without a word or a marker. A continuation delivered twice
 //! UserPromptSubmit drops once the inbox is empty.
 //!
+//! The next turn's prompt can be taken before the waiter starts — input
+//! queued behind the turn submits as it ends — so a release alone would
+//! leave that waiter to take the file over mid-turn. On a harness that
+//! names each turn ([`Harness::turn_id`]), a waiter whose turn is no
+//! longer the agent's newest prompt ([`runtime::superseded_turn`]) ends at
+//! once, its dialogs and marker untouched; agy's hook names its waiter
+//! before the prompt can run ([`Claim::Handed`]).
+//!
 //! While a command waits to stop the agent
 //! ([`runtime::stop_pending`]), the waiter does not wake it for messages: they
 //! stay unread, and are delivered once the mark clears or by the next
@@ -71,6 +79,17 @@ fn notice(project_root: &Path, scope: &str, agent: &str, why: &str) -> String {
     )
 }
 
+/// How the waiter becomes the agent's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Claim {
+    /// It takes the waiter file over as it starts; `busy` when the turn
+    /// reported background work still running.
+    Take { busy: bool },
+    /// The hook that started it named it in the waiter file already
+    /// ([`detach`](super::detach)), and stamped any background work.
+    Handed,
+}
+
 /// How a wait ended.
 #[derive(Debug, PartialEq)]
 pub(super) enum Waited {
@@ -91,15 +110,24 @@ pub(super) fn run(
     if std::env::var_os("PM_AGENT_NAME").is_none() {
         return 0;
     }
-    run_on(harness, Caller::current(), &read_stdin(), sweeper, on_turn)
+    run_on(
+        harness,
+        Caller::current(),
+        &read_stdin(),
+        false,
+        sweeper,
+        on_turn,
+    )
 }
 
 /// [`run`] on the hook payload `payload`, already read, for the harness
-/// `caller`.
+/// `caller`; `handed` when the hook that started it named it the agent's
+/// waiter ([`Claim::Handed`]).
 pub(super) fn run_on(
     harness: Harness,
     caller: Caller,
     payload: &str,
+    handed: bool,
     sweeper: Sweeper<'_>,
     on_turn: &mut dyn FnMut(AgentState, u32),
 ) -> i32 {
@@ -109,10 +137,18 @@ pub(super) fn run_on(
     let Ok((project_root, scope)) = paths::agent_scope() else {
         return 0;
     };
-    let payload = &serde_json::from_str(payload)
-        .map(|raw| harness.hook_payload(raw).to_string())
-        .unwrap_or_default();
-    let busy = parse_busy(payload);
+    let parsed = serde_json::from_str(payload)
+        .ok()
+        .map(|raw| harness.hook_payload(raw));
+    let turn = parsed.as_ref().and_then(|p| harness.turn_id(p));
+    let payload = &parsed.map(|p| p.to_string()).unwrap_or_default();
+    let claim = if handed {
+        Claim::Handed
+    } else {
+        Claim::Take {
+            busy: parse_busy(payload),
+        }
+    };
     runtime::log_stop_hook(
         &project_root,
         &scope,
@@ -125,7 +161,7 @@ pub(super) fn run_on(
         scope: &scope,
         name: &agent,
     };
-    let waited = wait(at, busy, sweeper, on_turn, |interval| {
+    let waited = wait(at, claim, turn.as_deref(), sweeper, on_turn, |interval| {
         std::thread::sleep(interval);
         !caller.alive()
     });
@@ -162,12 +198,25 @@ pub(super) fn run_on(
 /// How often a held waiter checks the inbox, as [`agent_wait`] does.
 const POLL: Duration = Duration::from_secs(2);
 
-/// Wait for `agent`'s inbox as its newest waiter. `gone` sleeps up to the
-/// poll interval and returns whether the harness that ran the waiter is
-/// gone.
+/// Whether a waiter whose turn reported background work still running,
+/// `reported`, waits on it: on a harness that
+/// [tracks its subagents](Harness::tracks_subagents), only while one runs.
+pub(super) fn waits_on_background(at: AgentAt<'_>, reported: bool) -> bool {
+    // agy's turn that takes a subagent's result can report background work
+    // after the subagent is gone.
+    reported
+        && (!at.harness.tracks_subagents()
+            || !runtime::running_subagents(at.project_root, at.scope, at.name).is_empty())
+}
+
+/// Wait for `agent`'s inbox as its newest waiter, once `claim` made it so,
+/// for the turn on prompt `turn`, if its harness names it. `gone` sleeps up
+/// to the poll interval and returns whether the harness that ran the waiter
+/// is gone.
 fn wait(
     at: AgentAt<'_>,
-    busy: bool,
+    claim: Claim,
+    turn: Option<&str>,
     sweeper: Sweeper<'_>,
     on_turn: &mut dyn FnMut(AgentState, u32),
     mut gone: impl FnMut(Duration) -> bool,
@@ -181,14 +230,39 @@ fn wait(
     let log = |line: &str| runtime::log_stop_hook(project_root, scope, agent, line);
     let waiter = std::process::id();
     let newest = || runtime::read_waiter(project_root, scope, agent) == Some(waiter);
-    let started = jiff::Timestamp::now();
-    // agy's turn that takes a subagent's result can report background work
-    // after the subagent is gone.
-    let busy = busy
-        && (!harness.tracks_subagents()
-            || !runtime::running_subagents(project_root, scope, agent).is_empty());
+    let superseded =
+        || turn.is_some_and(|t| runtime::superseded_turn(project_root, scope, agent, t));
+    if superseded() {
+        log("a newer prompt started a turn: ends");
+        return Ok(Waited::Ended);
+    }
+    let started = match claim {
+        Claim::Take { busy } => {
+            let started = jiff::Timestamp::now();
+            let busy = waits_on_background(at, busy);
+            runtime::take_waiter(project_root, scope, agent, waiter, busy.then_some(started))?;
+            started
+        }
+        Claim::Handed => {
+            if !newest() {
+                log("no longer its waiter as it starts: superseded, ends");
+                return Ok(Waited::Ended);
+            }
+            runtime::waiter_background(project_root, scope, agent)
+                .unwrap_or_else(jiff::Timestamp::now)
+        }
+    };
+    // Checked before the take too, so a newer turn's waiter keeps the file;
+    // and after it, as a prompt records its turn before it releases the
+    // file: one taken as this waiter took it is seen here, or releases it.
+    if superseded() {
+        log("a newer prompt started a turn: ends");
+        if newest() {
+            runtime::release_waiter(project_root, scope, agent)?;
+        }
+        return Ok(Waited::Ended);
+    }
     hooks_dialog::close_with_turn(project_root, scope, agent)?;
-    runtime::take_waiter(project_root, scope, agent, waiter, busy.then_some(started))?;
     if runtime::loop_tripped(project_root, scope, agent).is_some() {
         log("the loop is stopped: ends at once");
         return Ok(Waited::Ended);
@@ -202,6 +276,10 @@ fn wait(
     // After `immediate`: a send this delivers arrives during the wait, so a
     // wake for it is never counted wasted.
     sweep(project_root, scope, agent, sweeper);
+    if !newest() {
+        log("superseded: ends");
+        return Ok(Waited::Ended);
+    }
     if !immediate {
         let waiting = hooks_waiting::between_turns(project_root, scope, agent, harness, started);
         log(&format!("nothing unread: waits, marked {:?}", waiting.kind));
@@ -373,15 +451,22 @@ mod tests {
         let mut polls = 0;
         let mut turns = Vec::new();
 
-        let waited = wait(at(root), false, NO_SWEEP, &mut |s, _| turns.push(s), |_| {
-            polls += 1;
-            let marker = runtime::read_waiting(root, "login", "implementer").map(|w| w.kind);
-            assert_eq!(marker, Some(WaitingKind::Idle), "held, it reads idle");
-            if polls == 3 {
-                runtime::clear_stop_pending(root, "login", "implementer").unwrap();
-            }
-            false
-        })
+        let waited = wait(
+            at(root),
+            Claim::Take { busy: false },
+            None,
+            NO_SWEEP,
+            &mut |s, _| turns.push(s),
+            |_| {
+                polls += 1;
+                let marker = runtime::read_waiting(root, "login", "implementer").map(|w| w.kind);
+                assert_eq!(marker, Some(WaitingKind::Idle), "held, it reads idle");
+                if polls == 3 {
+                    runtime::clear_stop_pending(root, "login", "implementer").unwrap();
+                }
+                false
+            },
+        )
         .unwrap();
 
         assert_eq!(polls, 3);
@@ -399,19 +484,27 @@ mod tests {
         registry.save(&paths::agents_dir(&root), "login").unwrap();
         let mut polls = 0;
 
-        let waited = wait(at(&root), false, NO_SWEEP, &mut |_, _| {}, |_| {
-            polls += 1;
-            if polls == 2 {
-                crate::commands::hooks_user_prompt::on_prompt(
-                    &root,
-                    "login",
-                    "implementer",
-                    "fix the test",
-                )
-                .unwrap();
-            }
-            polls > 5
-        })
+        let waited = wait(
+            at(&root),
+            Claim::Take { busy: false },
+            None,
+            NO_SWEEP,
+            &mut |_, _| {},
+            |_| {
+                polls += 1;
+                if polls == 2 {
+                    crate::commands::hooks_user_prompt::on_prompt(
+                        &root,
+                        "login",
+                        "implementer",
+                        "fix the test",
+                        None,
+                    )
+                    .unwrap();
+                }
+                polls > 5
+            },
+        )
         .unwrap();
 
         assert_eq!(waited, Waited::Ended);
@@ -419,6 +512,123 @@ mod tests {
             polls, 2,
             "it ended at the prompt, not when its harness went"
         );
+    }
+
+    #[test]
+    fn a_waiter_starting_after_the_next_turn_s_prompt_ends_touching_nothing() {
+        let dir = tempdir().unwrap();
+        let root = dir.path();
+        let payload = serde_json::json!({"hook_event_name": "PreToolUse",
+            "tool_name": "request_user_input_async", "tool_use_id": "c",
+            "tool_input": {"questions": [{"title": "Which colour?"}]}});
+        let (dialog, reply_context) = Harness::Codex.typed_dialog(&payload).unwrap();
+        let asking = dialog.waiting();
+        let record = runtime::DialogRecord {
+            dialog,
+            pid: None,
+            reply_context,
+            terminal: false,
+        };
+        let open = || {
+            runtime::write_waiting(root, "login", "implementer", &asking).unwrap();
+            runtime::write_dialog(root, "login", "implementer", &record).unwrap();
+        };
+        let closed = || runtime::dialog_closed(root, "login", "implementer", &record.dialog.id);
+        runtime::record_prompt(root, "login", "implementer", "a").unwrap();
+        runtime::record_prompt(root, "login", "implementer", "b").unwrap();
+        let take = Claim::Take { busy: false };
+        open();
+
+        let mut turns = Vec::new();
+        let waited = wait(
+            at(root),
+            take,
+            Some("a"),
+            NO_SWEEP,
+            &mut |s, _| turns.push(s),
+            |_| panic!("waited for a superseded turn"),
+        )
+        .unwrap();
+
+        assert_eq!(waited, Waited::Ended);
+        assert!(turns.is_empty());
+        assert_eq!(runtime::read_waiter(root, "login", "implementer"), None);
+        assert_eq!(
+            runtime::read_waiting(root, "login", "implementer"),
+            Some(asking.clone())
+        );
+        assert!(!closed());
+
+        runtime::take_waiter(root, "login", "implementer", 999, None).unwrap();
+        let waited = wait(at(root), take, Some("a"), NO_SWEEP, &mut |_, _| {}, |_| {
+            panic!("waited for a superseded turn")
+        })
+        .unwrap();
+        assert_eq!(waited, Waited::Ended);
+        assert_eq!(
+            runtime::read_waiter(root, "login", "implementer"),
+            Some(999),
+            "the newer turn's waiter keeps the file"
+        );
+
+        for turn in [Some("b"), None] {
+            open();
+            wait(at(root), take, turn, NO_SWEEP, &mut |_, _| {}, |_| true).unwrap();
+            assert!(closed(), "{turn:?}: the newest turn's waiter waits");
+        }
+    }
+
+    #[test]
+    fn a_handed_waiter_waits_only_while_named_and_from_the_hook_s_stamp() {
+        use crate::harness::SubagentEvent;
+        let dir = tempdir().unwrap();
+        let root = dir.path();
+        let agy = AgentAt {
+            harness: Harness::Antigravity,
+            ..at(root)
+        };
+        let subagent = |event| runtime::record_subagent(root, "login", "implementer", &event);
+
+        runtime::take_waiter(root, "login", "implementer", 1, None).unwrap();
+        let waited = wait(agy, Claim::Handed, None, NO_SWEEP, &mut |_, _| {}, |_| {
+            panic!("waited though a prompt took the agent")
+        })
+        .unwrap();
+        assert_eq!(waited, Waited::Ended);
+        assert_eq!(runtime::read_waiting(root, "login", "implementer"), None);
+        assert_eq!(runtime::read_waiter(root, "login", "implementer"), Some(1));
+
+        subagent(SubagentEvent::Running("sub".into())).unwrap();
+        let stamp = jiff::Timestamp::now() - jiff::SignedDuration::from_secs(5);
+        runtime::take_waiter(
+            root,
+            "login",
+            "implementer",
+            std::process::id(),
+            Some(stamp),
+        )
+        .unwrap();
+        let mut polls = 0;
+        let mut turns = Vec::new();
+        let waited = wait(
+            agy,
+            Claim::Handed,
+            None,
+            NO_SWEEP,
+            &mut |s, _| turns.push(s),
+            |_| {
+                polls += 1;
+                if polls == 1 {
+                    let marker = runtime::read_waiting(root, "login", "implementer").unwrap();
+                    assert_eq!(marker.since, stamp);
+                    subagent(SubagentEvent::Finished("sub".into())).unwrap();
+                }
+                polls == 2
+            },
+        )
+        .unwrap();
+        assert_eq!(waited, Waited::Ended);
+        assert_eq!(turns, [AgentState::Background, AgentState::Idle]);
     }
 
     #[test]
@@ -438,13 +648,20 @@ mod tests {
         let mut polls = 0;
         let mut turns = Vec::new();
 
-        let waited = wait(agy, true, NO_SWEEP, &mut |s, _| turns.push(s), |_| {
-            polls += 1;
-            if polls == 2 {
-                subagent(SubagentEvent::Finished("sub".into())).unwrap();
-            }
-            polls == 3
-        })
+        let waited = wait(
+            agy,
+            Claim::Take { busy: true },
+            None,
+            NO_SWEEP,
+            &mut |s, _| turns.push(s),
+            |_| {
+                polls += 1;
+                if polls == 2 {
+                    subagent(SubagentEvent::Finished("sub".into())).unwrap();
+                }
+                polls == 3
+            },
+        )
         .unwrap();
 
         assert_eq!(waited, Waited::Ended);
@@ -472,9 +689,14 @@ mod tests {
             .unwrap();
         super::super::tests::due_send(&root, "implementer");
 
-        let waited = wait(at(&root), false, sweeper(&server), &mut |_, _| {}, |_| {
-            panic!("waited on a due send")
-        })
+        let waited = wait(
+            at(&root),
+            Claim::Take { busy: false },
+            None,
+            sweeper(&server),
+            &mut |_, _| {},
+            |_| panic!("waited on a due send"),
+        )
         .unwrap();
 
         assert_eq!(
@@ -503,7 +725,8 @@ mod tests {
 
         let waited = wait(
             agy,
-            true,
+            Claim::Take { busy: true },
+            None,
             NO_SWEEP,
             &mut |state, _| turns.push(state),
             |_| {
@@ -538,7 +761,8 @@ mod tests {
 
         wait(
             agy,
-            true,
+            Claim::Take { busy: true },
+            None,
             NO_SWEEP,
             &mut |state, _| turns.push(state),
             |_| true,
@@ -611,7 +835,8 @@ mod tests {
         };
         let waited = wait(
             codex,
-            false,
+            Claim::Take { busy: false },
+            None,
             NO_SWEEP,
             &mut |state, _| turns.push(state),
             |_| true,

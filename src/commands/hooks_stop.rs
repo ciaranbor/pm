@@ -86,7 +86,7 @@ pub fn wait_from(
     sweeper: Sweeper<'_>,
     on_turn: &mut dyn FnMut(AgentState, u32),
 ) -> i32 {
-    wake::run_on(harness, Caller::current(), payload, sweeper, on_turn)
+    wake::run_on(harness, Caller::current(), payload, false, sweeper, on_turn)
 }
 
 /// Send the project's due scheduled sends ([`msg_scheduled`]), logging
