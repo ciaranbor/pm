@@ -97,7 +97,7 @@ class UiTest {
         target = Target("app", "login", "implementer")
         compose.onNodeWithText("login").assertIsDisplayed()
         compose.onNodeWithText("Updated just now", substring = true).assertIsDisplayed()
-        compose.onNodeWithContentDescription("Agent was asking").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Agent was asking, 2 unread").assertIsDisplayed()
         compose
             .onNodeWithText("A dialog is up at the terminal: Postgres or SQLite?")
             .assertIsDisplayed()
@@ -105,6 +105,29 @@ class UiTest {
 
         back()
         compose.onNodeWithText("Notes").assertIsDisplayed()
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h640dp-440dpi")
+    fun with_tabs_the_state_pill_leaves_the_unread_count_to_its_agents_tab() {
+        val store = Store(ApplicationProvider.getApplicationContext())
+        store.pairing = Pairing("http://127.0.0.1:9", "pixel", "tok")
+        store.cacheSnapshot(
+            SNAPSHOT.replace(
+                """"waiting": {"kind": "question", "detail": "Postgres or SQLite?"}}],""",
+                """"waiting": {"kind": "question", "detail": "Postgres or SQLite?"}},
+                {"name": "reviewer", "state": "idle", "unread": 0, "window": "app/login:2",
+                 "waiting": null}],""",
+            )
+        )
+        val model = AppViewModel(Repository(store, OkHttpClient(), scope)) {}
+        var target by mutableStateOf<Target?>(null)
+        compose.setContent { PmTheme { App(model, target, targetShown = { target = null }) } }
+        compose.waitUntil(5_000) { model.snapshot.value != null }
+
+        target = Target("app", "login", "implementer")
+        compose.onNodeWithContentDescription("Agent was asking").assertIsDisplayed()
+        compose.onNodeWithContentDescription("implementer was asking, 2 unread").assertIsDisplayed()
     }
 
     @Test
