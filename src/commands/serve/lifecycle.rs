@@ -60,7 +60,7 @@ pub(super) fn feature(
         };
         Ok(serde_json::json!({ key: true, "warnings": ended.warnings }))
     });
-    finish(config, action.to_string(), done, |e| refusal(action, e))
+    finish(config, action.to_string(), done, refusal)
 }
 
 /// `POST projects/{project}/{open|close}` for the project at `root`.
@@ -99,7 +99,7 @@ pub(super) fn project(config: &Config, root: &Path, action: &str) -> Result<Writ
             });
         }
     };
-    finish(config, action.to_string(), done, |e| refusal(action, e))
+    finish(config, action.to_string(), done, refusal)
 }
 
 /// `POST projects/{project}/delete`, which also unregisters a project that
@@ -126,7 +126,7 @@ pub(super) fn delete_project(config: &Config, name: &str) -> Result<Written> {
         warnings.extend(deleted.into_iter().flat_map(|d| d.warnings));
         Ok(serde_json::json!({ "deleted": true, "warnings": warnings }))
     });
-    finish(config, "delete".into(), done, |e| refusal("delete", e))
+    finish(config, "delete".into(), done, refusal)
 }
 
 /// A restart's body; an empty one is `{}`.
@@ -167,7 +167,9 @@ pub(super) fn restart(config: &Config, agent: &Agent, body: &str) -> Result<Writ
         .map(|line| serde_json::json!({ "restarted": line }));
     restarted.finish(server);
     let action = if force { "restart --force" } else { "restart" };
-    finish(config, action.to_string(), done, |e| refusal(action, e))
+    finish(config, action.to_string(), done, |e| {
+        super::agents::refusal(&agent.scope, e)
+    })
 }
 
 /// The reply to an action that ended `done`, logged as `detail`. A
@@ -195,10 +197,9 @@ pub(super) fn finish(
     Ok(Written { reply, detail })
 }
 
-/// The refusals of a feature's, a project's or an agent's restart.
-fn refusal(action: &str, e: &PmError) -> Option<(&'static str, String)> {
+/// The refusals of a feature's merge or delete, or a project's close.
+fn refusal(e: &PmError) -> Option<(&'static str, String)> {
     Some(match e {
-        PmError::SafetyCheck(_) if action.starts_with("restart") => ("mid-turn", e.to_string()),
         PmError::SafetyCheck(_) => ("unsafe", e.to_string()),
         PmError::Unsafe { reason, remote, .. } => ("unsafe", format!("{reason} {remote}")),
         PmError::MergeAborted(_) => ("conflict", e.to_string()),

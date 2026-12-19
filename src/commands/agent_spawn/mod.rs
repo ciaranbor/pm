@@ -59,21 +59,41 @@ impl SpawnOutcome {
     }
 }
 
-/// The tmux session of `scope` in `project`, which must be running for a
-/// window to open in it.
+/// The tmux session of `scope` in the project at `project_root`, named
+/// `project`, which must be running for a window to open in it.
 pub(crate) fn require_session(
+    project_root: &Path,
     project: &str,
     scope: &str,
     tmux_server: Option<&str>,
 ) -> Result<String> {
     let session = tmux::session_name(project, scope);
-    if !tmux::has_session(tmux_server, &session)? {
-        return Err(PmError::SessionNotRunning {
-            session,
-            project: project.to_string(),
-        });
+    if tmux::has_session(tmux_server, &session)? {
+        return Ok(session);
     }
-    Ok(session)
+    // A scope with no readable feature state gets the plain refusal.
+    if scope != crate::state::scope::MAIN
+        && let Ok(state) =
+            crate::state::feature::FeatureState::load(&paths::features_dir(project_root), scope)
+    {
+        use crate::state::feature::FeatureStatus;
+        let status = match state.status {
+            FeatureStatus::Wip | FeatureStatus::Review | FeatureStatus::Approved => None,
+            FeatureStatus::Merged => Some("merged"),
+            FeatureStatus::Stale => Some("closed"),
+            FeatureStatus::Initializing => Some("not finished being created"),
+        };
+        if let Some(status) = status {
+            return Err(PmError::InactiveFeatureSession {
+                feature: scope.to_string(),
+                status: status.to_string(),
+            });
+        }
+    }
+    Err(PmError::SessionNotRunning {
+        session,
+        project: project.to_string(),
+    })
 }
 
 /// Spawn a named agent in a tmux window within the feature session.
@@ -170,7 +190,7 @@ fn spawn_agent(
     let global = GlobalConfig::load_or_default();
     let session_name = match pane {
         Some(_) => tmux::session_name(&config.project.name, feature),
-        None => require_session(&config.project.name, feature, tmux_server)?,
+        None => require_session(project_root, &config.project.name, feature, tmux_server)?,
     };
 
     let registry = AgentRegistry::load(&agents_dir, feature)?;
@@ -610,6 +630,36 @@ mod tests {
         let unread = crate::messages::check(&paths::messages_dir(dir.path()), &feature, "reviewer")
             .unwrap_or_default();
         assert!(unread.is_empty(), "no context is queued");
+    }
+
+    #[test]
+    fn spawn_into_an_inactive_feature_s_lost_session_says_open_cannot_restore_it() {
+        use crate::state::feature::{FeatureState, FeatureStatus};
+        let server = TestServer::new();
+        let dir = tempdir().unwrap();
+        let (session_name, feature) = setup_project(dir.path(), &server);
+        tmux::kill_session(server.name(), &session_name).unwrap();
+        let features_dir = paths::features_dir(dir.path());
+
+        for (status, word) in [
+            (FeatureStatus::Merged, "is merged"),
+            (FeatureStatus::Stale, "is closed"),
+            (FeatureStatus::Initializing, "is not finished being created"),
+        ] {
+            let mut state = FeatureState::load(&features_dir, &feature).unwrap();
+            state.status = status;
+            state.save(&features_dir, &feature).unwrap();
+
+            let err = agent_spawn(dir.path(), &feature, "reviewer", None, None, server.name())
+                .unwrap_err();
+
+            let text = err.to_string();
+            assert!(
+                text.contains(word) && text.contains(&format!("`pm feat delete {feature}`")),
+                "{text}"
+            );
+            assert!(!text.contains("pm open --project"), "{text}");
+        }
     }
 
     #[test]

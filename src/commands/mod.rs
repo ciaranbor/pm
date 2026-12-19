@@ -1,3 +1,4 @@
+pub mod agent_definitions;
 pub mod agent_delete;
 pub mod agent_fork;
 pub mod agent_input;

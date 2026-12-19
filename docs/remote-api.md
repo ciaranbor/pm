@@ -157,7 +157,8 @@ aborted), `mid-turn` (an agent of a stop, restart or delete still busy or in
 background work after up to 60s of waiting, or asking; one at a startup
 prompt is never refused: send `"force": true` to interrupt it, and a
 restarted one is told to resume), `no-session` (the scope's
-session isn't running: open the project), `definition` (the definition
+session isn't running: open the project; a merged or closed feature's
+session no open restores), `definition` (the definition
 doesn't resolve), `fork` (the source has no conversation to fork, its
 harness changed, or the new name is taken). A name no agent may take is a
 `400`. Any other failure is a `500` with `{"error"}` and may have come

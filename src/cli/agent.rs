@@ -5,6 +5,8 @@ use super::{ProjectFlag, WaitFlag};
 #[derive(Subcommand)]
 pub enum AgentCommands {
     /// Spawn an agent in a tmux window
+    ///
+    /// `pm agent definitions` lists the definitions it can launch.
     Spawn {
         /// Agent definition to launch (`main/.agents/agents/<name>.md` or
         /// `~/.agents/agents/`); `plain` launches a vanilla session with no
@@ -36,6 +38,14 @@ pub enum AgentCommands {
         /// Target scope (feature name or "main"; defaults to current scope)
         #[arg(long)]
         scope: Option<String>,
+        #[command(flatten)]
+        target: ProjectFlag,
+    },
+    /// List the agent definitions a spawn can launch
+    ///
+    /// The project's (`main/.agents/agents/`), the global ones
+    /// (`~/.agents/agents/`) it doesn't shadow, and `plain`.
+    Definitions {
         #[command(flatten)]
         target: ProjectFlag,
     },

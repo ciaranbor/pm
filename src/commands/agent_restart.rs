@@ -58,59 +58,73 @@ fn restart_one(
 
     registry.require(agent_name, feature)?;
 
-    if resume {
-        messages::send(
-            &paths::messages_dir(project_root),
+    let messages_dir = paths::messages_dir(project_root);
+    let told = if resume {
+        Some(messages::send(
+            &messages_dir,
             feature,
             agent_name,
             RESUME_SENDER,
             resume_body(keep_old),
-        )?;
-    }
+        )?)
+    } else {
+        None
+    };
 
-    // `None` for the definition makes agent_spawn re-read the stored one,
-    // so an aliased agent keeps its definition.
     let worktree = project_root.join(feature);
-    let old_pane = match tmux::find_window(tmux_server, &session_name, agent_name)? {
-        Some(window) => panes::agent_pane(tmux_server, &window)?,
-        None => None,
-    };
-    let ((outcome, _, notes), kept) = match old_pane {
-        None => (
-            agent_spawn(project_root, feature, agent_name, None, None, tmux_server)?,
-            None,
-        ),
-        Some(pane) if keep_old => {
-            let fresh = panes::split(tmux_server, &pane, &worktree)?;
-            (
-                agent_spawn_in(
-                    project_root,
-                    feature,
-                    agent_name,
-                    None,
-                    &fresh,
-                    false,
-                    tmux_server,
-                )?,
-                Some(pane),
-            )
-        }
-        Some(pane) => {
-            panes::respawn(tmux_server, &pane, &worktree)?;
-            (
-                agent_spawn_in(
-                    project_root,
-                    feature,
-                    agent_name,
-                    None,
-                    &pane,
-                    idle,
-                    tmux_server,
-                )?,
+    // The resume message is queued first, so the spawn sees it unread and
+    // launches no prompt of its own; a refused spawn takes it back.
+    let spawned = (|| -> Result<_> {
+        let old_pane = match tmux::find_window(tmux_server, &session_name, agent_name)? {
+            Some(window) => panes::agent_pane(tmux_server, &window)?,
+            None => None,
+        };
+        // `None` for the definition makes agent_spawn re-read the stored one,
+        // so an aliased agent keeps its definition.
+        Ok(match old_pane {
+            None => (
+                agent_spawn(project_root, feature, agent_name, None, None, tmux_server)?,
                 None,
-            )
-        }
-    };
+            ),
+            Some(pane) if keep_old => {
+                let fresh = panes::split(tmux_server, &pane, &worktree)?;
+                (
+                    agent_spawn_in(
+                        project_root,
+                        feature,
+                        agent_name,
+                        None,
+                        &fresh,
+                        false,
+                        tmux_server,
+                    )?,
+                    Some(pane),
+                )
+            }
+            Some(pane) => {
+                panes::respawn(tmux_server, &pane, &worktree)?;
+                (
+                    agent_spawn_in(
+                        project_root,
+                        feature,
+                        agent_name,
+                        None,
+                        &pane,
+                        idle,
+                        tmux_server,
+                    )?,
+                    None,
+                )
+            }
+        })
+    })();
+    if spawned.is_err()
+        && let Some(index) = told
+    {
+        let _ = messages::withdraw(&messages_dir, feature, agent_name, RESUME_SENDER, index);
+    }
+    let ((outcome, _, notes), kept) = spawned?;
+
     if focus && let Some(window) = tmux::find_window(tmux_server, &session_name, agent_name)? {
         let _ = tmux::select_window(tmux_server, &window);
     }
@@ -829,6 +843,39 @@ mod tests {
         let line = results[0].as_ref().unwrap();
         assert!(line.ends_with("is told to resume"), "{line}");
         assert_eq!(told("implementer"), 1);
+    }
+
+    #[test]
+    fn a_restart_refused_for_a_closed_session_leaves_no_resume_message() {
+        let server = TestServer::new();
+        let dir = tempdir().unwrap();
+        let (project, _, _) = server.setup_project_with_feature_no_tmux(dir.path(), "login");
+        let agents_dir = paths::agents_dir(&project);
+        let mut registry = AgentRegistry::default();
+        registry.register("implementer", agent_entry("implementer"));
+        registry.save(&agents_dir, "login").unwrap();
+
+        let refused = restart_one(
+            &project,
+            "login",
+            "implementer",
+            server.name(),
+            false,
+            true,
+            false,
+            false,
+        )
+        .unwrap_err();
+
+        assert!(
+            matches!(refused, PmError::SessionNotRunning { .. }),
+            "{refused}"
+        );
+        let messages_dir = paths::messages_dir(&project);
+        assert_eq!(
+            messages::unread_count(&messages_dir, "login", "implementer"),
+            0
+        );
     }
 
     #[test]

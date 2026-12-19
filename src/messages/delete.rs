@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use super::layout::{inbox_dir, remove_dir};
+use super::layout::{inbox_dir, meta_dir, remove_dir, sender_dir};
 use crate::error::Result;
 
 /// Delete all messages for a feature. No-op if the directory doesn't exist.
@@ -16,6 +16,29 @@ pub fn delete_feature(messages_dir: &Path, feature: &str) -> Result<()> {
 /// for a registry entry that has been permanently removed.
 pub fn delete_inbox(messages_dir: &Path, feature: &str, agent: &str) -> Result<()> {
     remove_dir(&inbox_dir(messages_dir, feature, agent))
+}
+
+/// Take back message `index` that `sender` queued for `agent` before anyone
+/// read it. Meant for the sender's last message: a later send from it
+/// reuses the index.
+pub fn withdraw(
+    messages_dir: &Path,
+    feature: &str,
+    agent: &str,
+    sender: &str,
+    index: u32,
+) -> Result<()> {
+    let file = |dir: std::path::PathBuf, ext: &str| dir.join(format!("{index:03}.{ext}"));
+    for path in [
+        file(sender_dir(messages_dir, feature, agent, sender), "md"),
+        file(meta_dir(messages_dir, feature, agent, sender), "json"),
+    ] {
+        match std::fs::remove_file(&path) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
+            _ => {}
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -94,6 +117,25 @@ mod tests {
         assert!(implementer_inbox.exists());
         // the feature directory itself is preserved
         assert!(mdir.join("login").exists());
+    }
+
+    #[test]
+    fn withdraw_takes_back_only_the_given_message_and_its_index_is_reused() {
+        let dir = tempdir().unwrap();
+        let mdir = messages_dir(dir.path());
+        send(&mdir, "login", "reviewer", "no-reply-x", "first").unwrap();
+        let second = send(&mdir, "login", "reviewer", "no-reply-x", "second").unwrap();
+
+        withdraw(&mdir, "login", "reviewer", "no-reply-x", second).unwrap();
+
+        let left = crate::messages::list(&mdir, "login", "reviewer", Some("no-reply-x")).unwrap();
+        assert_eq!(left.len(), 1, "{left:?}");
+        let meta = meta_dir(&mdir, "login", "reviewer", "no-reply-x");
+        assert!(!meta.join(format!("{second:03}.json")).exists());
+        assert_eq!(
+            send(&mdir, "login", "reviewer", "no-reply-x", "again").unwrap(),
+            second
+        );
     }
 
     #[test]
