@@ -5,16 +5,16 @@
 //! own (`pm-test-<pid>-<suffix>`), and a `pm-test-home-<pid>` home. However
 //! the binary ends, they go:
 //!
-//! - **Guardian**: the binary's first use of either spawns a `sh` holding a
-//!   pipe from it, in its own process group and deaf to the terminal's
-//!   signals. Whenever the binary dies (exit, panic, Ctrl-C, SIGTERM,
-//!   SIGKILL), the pipe closes and the guardian kills those servers and
+//! - **Guardian**: the binary, as it loads, spawns a `sh` holding a pipe
+//!   from it, in its own process group and deaf to the terminal's signals.
+//!   Whenever the binary dies (exit, panic, Ctrl-C, SIGTERM, SIGKILL), the
+//!   pipe closes and the guardian kills those servers and
 //!   removes the home. An atexit handler does the same on a normal exit, so
 //!   that is done before the binary returns.
 //! - **Run limit**: a binary still running past its limit
-//!   (`PM_TEST_DEADLINE_SECS`, default in `guardian.rs`) has hung. It
-//!   names the tests holding a [`TestServer`], kills its servers and exits
-//!   101.
+//!   (`PM_TEST_DEADLINE_SECS`, default in `guardian.rs`), counted from its
+//!   load, has hung. It names the tests holding a [`TestServer`], kills its
+//!   servers and exits 101.
 //! - **Sweep**: each binary reaps the servers and homes of binaries that are
 //!   gone, by pid or by a pid reused since. A socket is unlinked only once no
 //!   server listens on it: a server whose socket is deleted keeps running,
@@ -36,6 +36,7 @@ pub const NO_SERVER: Option<&str> = Some("pm-test-none");
 
 mod control_client;
 mod entries;
+mod executable;
 mod fake_agents;
 mod fake_app_server;
 mod fake_harness;
@@ -52,6 +53,7 @@ mod tmux_server;
 
 pub use control_client::ControlClient;
 pub use entries::{agent_entry, feature_state, project_config, project_entry, register_project};
+pub use executable::write_executable;
 pub use fake_app_server::FakeAppServer;
 pub(crate) use fake_harness::{HOLD_START, fake_claude, fake_harness_binary, window_path};
 pub use fake_harness::{
@@ -104,27 +106,6 @@ pub fn lock_in(worktree: &std::path::Path) -> std::path::PathBuf {
     std::fs::write(locked.join("file"), "x").unwrap();
     std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o555)).unwrap();
     locked
-}
-
-/// Write `contents` to `path` as an executable script. A child process
-/// writes it: a write handle this process held would be inherited by a
-/// child another test thread forks, until that child execs, and an exec of
-/// the script meanwhile fails on Linux with "Text file busy".
-pub fn write_executable(path: &std::path::Path, contents: &str) {
-    use std::io::Write;
-    let mut child = std::process::Command::new("/bin/sh")
-        .args(["-c", "cat > \"$0\" && chmod 755 \"$0\""])
-        .arg(path)
-        .stdin(std::process::Stdio::piped())
-        .spawn()
-        .expect("run sh");
-    child
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(contents.as_bytes())
-        .expect("write script");
-    assert!(child.wait().unwrap().success(), "write {}", path.display());
 }
 
 pub fn unlock(locked: &std::path::Path) {

@@ -59,7 +59,6 @@ pub(super) fn test_home_path() -> std::path::PathBuf {
 /// *mutate* it must use the explicit-dir variants against its own tempdir.
 pub fn test_home() -> &'static std::path::Path {
     TEST_HOME.get_or_init(|| {
-        super::guardian::guard_run();
         reap_dead_test_homes();
         let dir = test_home_path();
         // Pid reuse: a stale dir under our own pid holds another run's state.

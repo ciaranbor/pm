@@ -1,3 +1,7 @@
+#![allow(
+    clippy::disallowed_methods,
+    reason = "clippy.toml lists what only tests/ may not call"
+)]
 pub mod bounded;
 pub mod commands;
 pub mod editor;

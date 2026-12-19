@@ -16,6 +16,10 @@ use predicates::prelude::*;
 #[path = "../../src/testing/system_ptys.rs"]
 pub mod system_ptys;
 
+#[path = "../../src/testing/executable.rs"]
+mod executable;
+pub use executable::write_executable;
+
 pub const SANDBOX: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/scripts/sandbox");
 
 /// Scenarios each own the sandbox named after this pid, so they run one at

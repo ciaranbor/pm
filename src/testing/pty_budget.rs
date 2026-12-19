@@ -24,7 +24,51 @@ pub(super) fn enforce_soft_cap(count: usize, pid: u32) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testing::system_ptys::{check_system_ptys, system_ptys};
+    use crate::testing::reaper::test_support::{PrivateServer, private_socket_dir};
+    use crate::testing::system_ptys::{KILL_ALL_TEST_SERVERS, check_system_ptys, system_ptys};
+    use std::os::unix::fs::PermissionsExt;
+
+    /// Catches: the recovery command unlinking the socket of a server it
+    /// failed to kill, leaving that server running, unreachable.
+    #[test]
+    fn the_recovery_command_keeps_the_socket_of_a_server_it_cannot_kill() {
+        let dir = private_socket_dir();
+        let unkillable = PrivateServer::start(dir.path(), "pm-test-4000001");
+        let killable = PrivateServer::start(dir.path(), "pm-test-4000002");
+        let dead = dir.path().join("pm-test-4000003");
+        drop(std::os::unix::net::UnixListener::bind(&dead).unwrap());
+        let not_a_socket = dir.path().join("pm-test-4000004");
+        std::fs::write(&not_a_socket, "").unwrap();
+        let perms = |mode| std::fs::Permissions::from_mode(mode);
+        std::fs::set_permissions(&unkillable.socket, perms(0o000)).unwrap();
+        // Aimed at the private dir alone: the real globs reach live runs.
+        let dir_str = dir.path().to_str().unwrap();
+        let sandboxes = "/tmp/pm-test-tmux-*/tmux-$(id -u)/pm-test-*";
+        let tests = "/tmp/tmux-$(id -u)/pm-test-*";
+        assert!(KILL_ALL_TEST_SERVERS.contains(sandboxes) && KILL_ALL_TEST_SERVERS.contains(tests));
+        let script = KILL_ALL_TEST_SERVERS
+            .replace(sandboxes, &format!("{dir_str}/none-*"))
+            .replace(tests, &format!("{dir_str}/pm-test-*"));
+
+        let out = std::process::Command::new("/bin/sh")
+            .args(["-c", &script])
+            .output()
+            .unwrap();
+        std::fs::set_permissions(&unkillable.socket, perms(0o700)).unwrap();
+
+        assert!(unkillable.running(), "the server it could not reach died");
+        assert!(
+            unkillable.socket.exists(),
+            "unlinked a live server's socket"
+        );
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains("kept"),
+            "{out:?}"
+        );
+        assert!(!killable.running() && !killable.socket.exists());
+        assert!(!dead.exists(), "kept a socket nothing listens on");
+        assert!(!not_a_socket.exists(), "kept a file that is no socket");
+    }
 
     #[test]
     fn the_system_pty_count_and_limit_are_readable() {

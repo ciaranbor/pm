@@ -39,5 +39,6 @@ anstyle = "1.0.14"
 
 [dev-dependencies]
 assert_cmd = "2.2.0"
+ctor = "1"
 predicates = "3.1.4"
 regex = "1"

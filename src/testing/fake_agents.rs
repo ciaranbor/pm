@@ -225,7 +225,7 @@ impl TestServer {
         };
         crate::testing::write_executable(
             &script,
-            &format!(
+            format!(
                 "#!/bin/sh\nclear\nprintf '\\033[?2004h{input_box}\\033[3G'\n\
                  stty raw -echo\nexec {} -u > {}\n",
                 cat.display(),

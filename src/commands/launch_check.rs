@@ -441,7 +441,7 @@ mod tests {
         std::fs::create_dir_all(bin.parent().unwrap()).unwrap();
         crate::testing::write_executable(
             &bin,
-            &format!("#!/bin/sh\n{body}\nexec {} 999\n", fake_claude().display()),
+            format!("#!/bin/sh\n{body}\nexec {} 999\n", fake_claude().display()),
         );
         bin
     }

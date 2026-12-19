@@ -221,7 +221,7 @@ mod tests {
         let bin = dir.join("opencode");
         crate::testing::write_executable(
             &bin,
-            &format!(
+            format!(
                 "#!/bin/sh\nsed \"s|@OWN@|$OPENCODE_CONFIG|\" <<'ANSWER'\n{documents}\nANSWER\n"
             ),
         );

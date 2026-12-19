@@ -12,7 +12,7 @@ fn fake_opencode(dir: &Path) -> String {
     let bin = dir.join("opencode");
     crate::testing::write_executable(
         &bin,
-        &format!(
+        format!(
             r#"#!/bin/sh
 d='{d}'
 if [ "$1" = serve ]; then
