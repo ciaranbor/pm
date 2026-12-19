@@ -20,7 +20,9 @@ pub use session::{
     spawn_session,
 };
 pub use spawn_all::{SpawnAllResult, agent_spawn_all};
-pub(crate) use validate::validate_definition_resolves;
+pub(crate) use validate::{
+    UnmatchedRowKey, present_project_roots, unmatched_row_key, validate_definition_resolves,
+};
 
 use std::path::Path;
 
@@ -612,15 +614,23 @@ mod tests {
 
     #[test]
     fn spawn_with_alias_registers_under_display_name_with_definition() {
-        // `pm agent spawn frontend-dev --agent implementer` should:
+        // `pm agent spawn implementer --name frontend-dev` should:
         //   - Register the entry under `frontend-dev`
         //   - Store `agent_definition = Some("implementer")` for restart/resume
         //   - Create a tmux window named `frontend-dev`
+        //   - Say that a row keyed on `frontend-dev` does not apply
         let server = TestServer::new();
         let dir = tempdir().unwrap();
         let (session_name, feature) = setup_project(dir.path(), &server);
+        let pm_dir = paths::pm_dir(dir.path());
+        let mut config = ProjectConfig::load(&pm_dir).unwrap();
+        config
+            .agents
+            .models
+            .insert("frontend-dev".into(), "opus".into());
+        config.save(&pm_dir).unwrap();
 
-        let (outcome, _msg, _) = agent_spawn(
+        let (outcome, msg, _) = agent_spawn(
             dir.path(),
             &feature,
             "frontend-dev",
@@ -630,6 +640,13 @@ mod tests {
         )
         .unwrap();
         assert_eq!(outcome, SpawnOutcome::Spawned);
+        assert!(
+            msg.contains(
+                "project [agents.models] row for 'frontend-dev' not applied: rows key on the \
+                 definition, 'implementer'"
+            ),
+            "{msg}"
+        );
 
         // Window registered under display name
         assert!(
@@ -681,7 +698,7 @@ mod tests {
 
     #[test]
     fn spawn_alias_equal_to_name_does_not_persist_definition() {
-        // `pm agent spawn implementer --agent implementer` is silly but
+        // `pm agent spawn implementer --name implementer` is silly but
         // should be a no-op as far as on-disk state goes — keep TOML clean.
         let server = TestServer::new();
         let dir = tempdir().unwrap();
@@ -813,7 +830,7 @@ mod tests {
 
     #[test]
     fn spawn_validates_effective_definition_not_display_name() {
-        // `pm agent spawn frontend-dev --agent ghost-def`: the display name is
+        // `pm agent spawn ghost-def --name frontend-dev`: the display name is
         // arbitrary, but the *definition* passed to `claude --agent` must
         // resolve. `ghost-def` doesn't, so this fails.
         let server = TestServer::new();

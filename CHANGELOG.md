@@ -8,6 +8,12 @@ notes.
 
 - `[serve] port = 0` is refused, by `pm config set`, `pm serve install --port`
 and when the config is loaded, as `https_port = 0` already was.
+- `pm agent spawn` takes the definition first: `pm agent spawn <definition>
+--name <name>` replaces `pm agent spawn <name> --agent <definition>`, since
+`[agents.*]` settings key on the definition. `--agent` still works for this
+release, with a warning. `pm config set` and `pm doctor` warn about an
+`[agents.*]` row keyed on no installed definition, which applies to no agent,
+and the spawn line names a row keyed on the agent's display name.
 
 ## 0.7.4 — 2026-12-02
 

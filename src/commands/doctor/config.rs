@@ -36,8 +36,20 @@ pub(super) fn harness_config_issues(project_root: &Path) -> Result<Vec<Issue>> {
     definitions.sort();
     definitions.dedup();
 
-    let config = harness_config(Some(project_root));
     let mut issues = Vec::new();
+    let others = paths::global_projects_dir()
+        .map(|dir| agent_spawn::present_project_roots(&dir))
+        .unwrap_or_default();
+    for (file, key) in unmatched_rows(&project, &global, project_root, &others) {
+        definitions.retain(|definition| *definition != key.key);
+        issues.push(Issue {
+            kind: IssueKind::AgentRowRemark,
+            message: format!("{file} config: {key}"),
+            fix: Fix::None,
+        });
+    }
+
+    let config = harness_config(Some(project_root));
     let mut rows: Vec<(Harness, String)> = Vec::new();
     // The catch-all row reaches agents no other row names.
     if let Ok(settings) = resolve_agent_settings(&project, &global, WILDCARD_AGENT)
@@ -102,6 +114,38 @@ pub(super) fn harness_config_issues(project_root: &Path) -> Result<Vec<Issue>> {
         }
     }
     Ok(issues)
+}
+
+/// Each config file's `[agents.*]` row keys that name no definition its
+/// rows reach, by key then file. A project row reaches `project_root`'s
+/// agents; a global row also those of `others`, the other projects here.
+fn unmatched_rows(
+    project: &AgentsConfig,
+    global: &AgentsConfig,
+    project_root: &Path,
+    others: &[PathBuf],
+) -> Vec<(&'static str, agent_spawn::UnmatchedRowKey)> {
+    let project_roots = [project_root.to_path_buf()];
+    let all_roots: Vec<PathBuf> = project_roots.iter().chain(others).cloned().collect();
+    let mut unmatched = Vec::new();
+    for (file, tier, roots) in [
+        ("project", project, &project_roots[..]),
+        ("global", global, &all_roots[..]),
+    ] {
+        let mut keys: Vec<&String> = [&tier.harness, &tier.models, &tier.permissions]
+            .into_iter()
+            .flat_map(|rows| rows.keys())
+            .collect();
+        keys.sort();
+        keys.dedup();
+        for key in keys {
+            if let Some(key) = agent_spawn::unmatched_row_key(key, roots, Some(project_root)) {
+                unmatched.push((file, key));
+            }
+        }
+    }
+    unmatched.sort_by(|a, b| (&a.1.key, a.0).cmp(&(&b.1.key, b.0)));
+    unmatched
 }
 
 /// Keys pm does not read where they are set: one a harness no longer
@@ -387,6 +431,87 @@ mod tests {
             )),
             "{}",
             issues[0].message()
+        );
+    }
+
+    #[test]
+    fn rows_keyed_on_no_definition_are_reported_as_unused_not_invalid() {
+        let dir = tempdir().unwrap();
+        let server = TestServer::new();
+        let (project_path, _, _) = server.setup_project_no_tmux(dir.path());
+        use_opencode(&project_path, "oc", "opencode v2.0.23");
+        let pm_dir = paths::pm_dir(&project_path);
+        let mut config = ProjectConfig::load(&pm_dir).unwrap();
+        config.agents.models.insert("oc".into(), "qwen".into());
+        config.save(&pm_dir).unwrap();
+        let agents_dir = paths::agents_dir(&project_path);
+        let mut registry = AgentRegistry::load(&agents_dir, "main").unwrap();
+        let mut oc = crate::testing::agent_entry("oc");
+        oc.agent_definition = Some("plain".into());
+        registry.register("oc", oc);
+        let mut fe = crate::testing::agent_entry("fe");
+        fe.agent_definition = Some("reviewer".into());
+        registry.register("fe", fe);
+        registry.save(&agents_dir, "main").unwrap();
+        let mut config = ProjectConfig::load(&pm_dir).unwrap();
+        config.agents.permissions.insert("fe".into(), "plan".into());
+        config
+            .agents
+            .models
+            .insert("implementr".into(), "opus".into());
+        config.save(&pm_dir).unwrap();
+
+        let issues = harness_config_issues(&project_path).unwrap();
+        assert!(messages(&issues, IssueKind::AgentRowInvalid).is_empty());
+        assert!(messages(&issues, IssueKind::AgentModelMissing).is_empty());
+        assert_eq!(
+            messages(&issues, IssueKind::AgentRowRemark),
+            [
+                "project config: 'fe' names no agent definition, so its [agents.*] rows apply to no agent \
+                 ('fe' is the name of an agent spawned from 'reviewer': key its rows on \
+                 'reviewer')",
+                "project config: 'implementr' names no agent definition, so its [agents.*] rows \
+                 apply to no agent",
+                "project config: 'oc' names no agent definition, so its [agents.*] rows apply to no agent \
+                 ('oc' is the name of an agent spawned from 'plain': key its rows on 'plain')",
+            ]
+        );
+    }
+
+    #[test]
+    fn each_file_reports_its_own_unmatched_keys_and_a_global_row_matches_other_projects() {
+        let dir = tempdir().unwrap();
+        let root = dir.path().join("proj");
+        std::fs::create_dir_all(paths::main_worktree(&root)).unwrap();
+        let other = dir.path().join("other");
+        let other_defs = paths::main_worktree(&other).join(".agents/agents");
+        std::fs::create_dir_all(&other_defs).unwrap();
+        std::fs::write(other_defs.join("scout.md"), "# stub").unwrap();
+        let rows = |keys: &[&str]| AgentsConfig {
+            models: keys
+                .iter()
+                .map(|k| (k.to_string(), "opus".to_string()))
+                .collect(),
+            ..Default::default()
+        };
+
+        let unmatched = unmatched_rows(
+            &rows(&["ghost", "scout"]),
+            &rows(&["ghost", "scout", "*"]),
+            &root,
+            &[other],
+        );
+        let found: Vec<(&str, &str)> = unmatched
+            .iter()
+            .map(|(file, key)| (*file, key.key.as_str()))
+            .collect();
+        assert_eq!(
+            found,
+            [
+                ("global", "ghost"),
+                ("project", "ghost"),
+                ("project", "scout")
+            ]
         );
     }
 

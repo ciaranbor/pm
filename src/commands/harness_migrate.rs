@@ -7,6 +7,7 @@ use std::path::Path;
 
 use crate::error::Result;
 use crate::harness::{Harness, InUse, SessionStore};
+use crate::state::agent::AgentRegistry;
 use crate::state::paths;
 use crate::state::project::{GlobalConfig, HarnessConfig, ProjectConfig, harness_config_in};
 
@@ -122,16 +123,7 @@ fn sessions_in_use(project_root: &Path, harness: Harness, tmux_server: Option<&s
     let Ok(config) = ProjectConfig::load(&paths::pm_dir(project_root)) else {
         return Vec::new();
     };
-    let Ok(entries) = std::fs::read_dir(paths::agents_dir(project_root)) else {
-        return Vec::new();
-    };
-
-    let mut scopes: Vec<String> = entries
-        .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
-        .filter(|name| !name.starts_with('.'))
-        .filter_map(|name| name.strip_suffix(".toml").map(str::to_string))
-        .collect();
-    scopes.sort();
+    let scopes = AgentRegistry::scopes(&paths::agents_dir(project_root));
     let Ok(windows) = Windows::read(tmux_server) else {
         return Vec::new();
     };

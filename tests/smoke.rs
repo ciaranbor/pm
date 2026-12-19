@@ -246,7 +246,7 @@ fn restart_from_inside_an_agents_own_window() {
     let s = Smoke::new();
     let login = s.init_with_spawned_reviewer();
     s.pm(&login)
-        .args(["agent", "spawn", "helper", "--agent", "implementer"])
+        .args(["agent", "spawn", "implementer", "--name", "helper"])
         .assert()
         .success();
     s.argv_records("reviewer", 1);
@@ -302,7 +302,7 @@ fn restart_all_global_from_inside_an_agents_own_window_restarts_it_last() {
     s.init_with_spawned_reviewer();
     let main = s.proj().join("main");
     s.pm(&main)
-        .args(["agent", "spawn", "scout", "--agent", "implementer"])
+        .args(["agent", "spawn", "implementer", "--name", "scout"])
         .assert()
         .success();
     s.argv_records("reviewer", 1);
@@ -344,7 +344,7 @@ fn upgrade_from_inside_a_stale_agents_window_defers_it_and_restarts_the_rest() {
     s.init_with_spawned_reviewer();
     let main = s.proj().join("main");
     s.pm(&main)
-        .args(["agent", "spawn", "scout", "--agent", "implementer"])
+        .args(["agent", "spawn", "implementer", "--name", "scout"])
         .assert()
         .success();
     s.argv_records("reviewer", 1);

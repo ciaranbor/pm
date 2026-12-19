@@ -246,8 +246,8 @@ phone app does.
 
 When an agent misbehaves, `pm agent restart <name>` respawns it on the same
 conversation, or on a new one, saying so, when there is none to resume (its
-harness changed, or it never took a turn); `pm agent spawn <name>` adds one
-to the feature. `pm agent stop <name>` stops one, keeping it registered
+harness changed, or it never took a turn); `pm agent spawn <definition>`
+adds one to the feature. `pm agent stop <name>` stops one, keeping it registered
 so a spawn brings it back; `pm agent delete <name>` removes it for good.
 `pm doctor` reports an agent whose harness has exited.
 
@@ -723,7 +723,7 @@ feature's PR) and `workflow.md` (the routing). `pm workflow list` shows what is
 installed and where from; `pm harness agents list` and `pm harness skills
 list` show each bundled one, whether it is installed globally, and any
 project override; their `install` and `uninstall` act on one by name, or
-on all. `pm agent spawn <name> --agent <def>` runs several agents off one
+on all. `pm agent spawn <def> --name <name>` runs several agents off one
 definition; the reserved definition `plain` is a vanilla session with
 none.
 
@@ -900,8 +900,11 @@ commit_style = "Conventional Commits: type(scope): summary"  # shipping agents' 
 signoff = true               # shipping agents sign off commits; ready refuses unsigned ones
 ```
 
-**Rows.** Keys are the `--agent` definition, not the display name: an agent
-spawned as `frontend-dev --agent implementer` takes `implementer`'s row.
+**Rows.** Keys are the definition, not the display name: an agent
+spawned as `implementer --name frontend-dev` takes `implementer`'s row,
+and a `frontend-dev` row never applies to it (the spawn line says so). A
+row keyed on no installed definition applies to no agent: `pm config set`
+and `pm doctor` warn about it.
 `"*"` applies to every agent without a row of its own; `plain` keys the
 vanilla agent. Per setting, the
 first of these wins: project named row, project `"*"`, global named row,

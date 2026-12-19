@@ -62,8 +62,9 @@ struct SpawnBody {
 }
 
 /// `POST agents/{project}/{scope}/{agent}/spawn`, `{"definition",
-/// "context"}` both optional: `pm agent spawn <agent> [--agent definition]
-/// [--context context]` in `scope` of the project at `root`.
+/// "context"}` both optional: `pm agent spawn <definition> --name <agent>
+/// [--context context]`, the definition defaulting to `agent`, in `scope`
+/// of the project at `root`.
 pub(super) fn spawn(
     config: &Config,
     root: &Path,
@@ -85,10 +86,10 @@ pub(super) fn spawn(
     if context.as_ref().is_some_and(|c| c.len() > MAX_TEXT) {
         return Ok(bad(&format!("context is longer than {MAX_TEXT} bytes")));
     }
-    let mut detail = format!("spawn {name}");
-    if let Some(definition) = &definition {
-        detail.push_str(&format!(" --agent {definition}"));
-    }
+    let mut detail = match &definition {
+        Some(definition) => format!("spawn {definition} --name {name}"),
+        None => format!("spawn {name}"),
+    };
     if let Some(context) = &context {
         detail.push_str(&format!(" context sha256:{}", agent_input::sha256(context)));
     }

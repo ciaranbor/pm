@@ -86,6 +86,36 @@ pub fn resolve_agent_settings(
     })
 }
 
+/// One note per `[agents.*]` row keyed on `name`, the display name of an
+/// agent launched from `definition`: rows key on the definition, so such a
+/// row never applies to it.
+pub fn display_name_rows(
+    project: &AgentsConfig,
+    global: &AgentsConfig,
+    name: &str,
+    definition: &str,
+) -> Vec<String> {
+    if name == definition {
+        return Vec::new();
+    }
+    let mut notes = Vec::new();
+    for (tier, config) in [("project", project), ("global", global)] {
+        for (table, rows) in [
+            ("harness", &config.harness),
+            ("models", &config.models),
+            ("permissions", &config.permissions),
+        ] {
+            if rows.contains_key(name) {
+                notes.push(format!(
+                    "{tier} [agents.{table}] row for '{name}' not applied: rows key on the \
+                     definition, '{definition}'"
+                ));
+            }
+        }
+    }
+    notes
+}
+
 /// The harness the given harness tiers configure under `key` (first tier
 /// with a row wins, `""` masks to the default), and its name for a report.
 /// An unparseable value only errors when it is the effective harness; here
@@ -483,5 +513,23 @@ mod tests {
         );
         // Other agents are unaffected by a bad row they don't use.
         resolve_agent_settings(&AgentsConfig::default(), &global, "reviewer").unwrap();
+    }
+
+    #[test]
+    fn rows_keyed_on_a_display_name_are_reported_never_the_definitions() {
+        let mut project = agents_config(&[], &[("oc", "opus"), ("plain", "sonnet")]);
+        project.harness.insert("oc".into(), "opencode".into());
+        let global = agents_config(&[("oc", "plan")], &[]);
+
+        let notes = display_name_rows(&project, &global, "oc", "plain");
+        assert_eq!(
+            notes,
+            [
+                "project [agents.harness] row for 'oc' not applied: rows key on the definition, 'plain'",
+                "project [agents.models] row for 'oc' not applied: rows key on the definition, 'plain'",
+                "global [agents.permissions] row for 'oc' not applied: rows key on the definition, 'plain'",
+            ]
+        );
+        assert!(display_name_rows(&project, &global, "oc", "oc").is_empty());
     }
 }
