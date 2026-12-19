@@ -4,10 +4,10 @@
 //! means waiting on a merge or delete, which main never is. It requires a
 //! non-empty summary and, in a shipping project, a green PR
 //! ([`super::ship_gate`]), and tells `main` ([`ready_notice`] has when, and
-//! when not again). `main` reviews it for gaps; triage waits for the merge
+//! when not again). `main` reviews the summary; triage waits for the merge
 //! or delete notice (see [`super::feat_delete`]). The notice carries the
-//! sender's feature scope, so `main` can reply to the agent with follow-up
-//! questions while the team is still running. `blocked` and `wip` message
+//! sender's feature scope, so `main` can reply to the agent about the
+//! summary while the team is still running. `blocked` and `wip` message
 //! no one.
 //!
 //! A blocked scope may carry a reason, the question the user is to answer,

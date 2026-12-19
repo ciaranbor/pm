@@ -258,7 +258,7 @@ fn send(project_root: &Path, name: &str, due: &Due) -> Result<()> {
 fn body(project_root: &Path, name: &str, due: &Due) -> String {
     let mut body = format!(
         "Feature '{name}' is ready: its work is done and waits on the user to merge or delete it. \
-         Review its summary at {} for gaps; triage happens at merge or delete.",
+         Its summary is at {}; review it as `pm workflow show` says. Triage happens at merge or delete.",
         paths::summary_path(project_root, name).display()
     );
     if let Some(again) = &due.again {
@@ -266,7 +266,7 @@ fn body(project_root: &Path, name: &str, due: &Due) -> String {
         body.push_str(&again.why);
     }
     if due.agent.is_some() {
-        body.push_str(" The team is still running; reply here with any follow-up questions.");
+        body.push_str(" The team is still running; reply here if the summary needs it.");
     }
     body
 }

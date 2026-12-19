@@ -363,8 +363,8 @@ state remote; on another machine, `pm restore --project home` and then
 ### Finish a feature
 
 When a feature is `ready`, its summary owner has written a summary for
-`main`, and `main` has reviewed it for gaps while the team can still
-answer. Then, from any pane of the feature's session:
+`main`, and `main` has reviewed it while the team can still answer. Then,
+from any pane of the feature's session:
 
 ```sh
 pm feat merge              # merge into its base, then remove worktree, session, branch

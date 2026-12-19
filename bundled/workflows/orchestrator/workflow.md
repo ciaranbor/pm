@@ -12,7 +12,10 @@ feature only on these notices about its summary
 (`../.pm/summaries/<feature>.md`):
 
 - **"Feature 'X' is ready"**: review the summary against the guidance
-  below; don't triage yet. Who sent it says who hears about gaps:
+  below; don't triage yet. Raise something only if the summary leaves it
+  out or is unclear; most summaries need nothing. Don't ask about process
+  (tests, checks, reviews, commits, rebases, conflicts): the team, pm,
+  and the user own those. Who sent it says who hears about gaps:
   - an agent of the team, which is still running: reply to it. A
     decision left open is the user's to make in the feature's session:
     tell the sender so, and don't raise it with the user here.
