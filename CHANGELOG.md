@@ -6,14 +6,116 @@ notes.
 
 ## Unreleased
 
-- `[serve] port = 0` is refused, by `pm config set`, `pm serve install --port`
-and when the config is loaded, as `https_port = 0` already was.
+- Claude Code 2.1.335 or later is required: pm refuses to spawn on an older
+`claude`, which opens a warning about pm's new `Interrupt` hook in every
+session. `pm harness probe` now reports an unusable version for every
+harness. Update Claude Code, then run `pm update`.
+- A Claude Code turn you interrupt (Esc, or a rejected dialog) is caught by
+Claude Code's `Interrupt` hook, which replaces pm's prompt-submit turn
+waiter and its "UserPromptSubmit operation blocked by hook" noise; a
+message that arrived during the turn wakes the agent at once. `pm update`
+removes the old hook entry. The previous turn's waiter no longer wakes an
+agent mid-turn (Claude Code, codex, agy).
 - `pm agent spawn` takes the definition first: `pm agent spawn <definition>
 --name <name>` replaces `pm agent spawn <name> --agent <definition>`, since
 `[agents.*]` settings key on the definition. `--agent` still works for this
 release, with a warning. `pm config set` and `pm doctor` warn about an
 `[agents.*]` row keyed on no installed definition, which applies to no agent,
-and the spawn line names a row keyed on the agent's display name.
+and the spawn line names a row keyed on the agent's display name. A global
+row is checked only in projects where its definition resolves. `pm agent
+definitions` lists every definition a spawn can launch, custom ones
+included.
+- Commands that end a live agent (`pm agent stop`, `restart` and `delete`,
+`pm close`, `pm feat delete` and `merge`, `pm delete`, and the app's same
+actions) first wait, up to 60s in all (`--timeout <secs>`), for agents
+mid-turn or in background work to settle, holding their message wakes
+meanwhile. One still busy, or asking, is left running and named, and the
+command exits non-zero; `--force` skips the wait and interrupts it (`pm
+feat merge` has no `--force`, and `--keep` does not wait). An idle
+agent restarts without taking a turn ("Stand by." on codex and agy).
+- `pm feat adopt` takes a branch only a remote has (`origin/<branch>` or the
+bare name): it fetches it and checks it out as a local branch tracking it.
+In a `[github] ship` project it records the branch's open PR and takes the
+PR's base when that is a local branch. An adopted feature's name now leaves out the project's
+`[project] branch_prefix`, as `pm feat new`'s does: `ciaran/login` adopts
+as `login`, not `ciaran-login`.
+- `pm serve install --https-port <port>` (`[serve] https_port`) puts pm on a
+tailnet HTTPS port other than 443, moving pm's own `tailscale serve` entry
+and leaving others alone; pairing, status and doctor use it. `[serve]
+port = 0` and `https_port = 0` are refused, by `pm config set`, `pm serve
+install` and when the config is loaded.
+- In a terminal, status, listing and doctor output is coloured by state, and
+summaries, feature context and agent logs render as wrapped markdown.
+Piped, redirected or agent-run output stays plain; `NO_COLOR` drops the
+colour.
+- `pm workflow show` (with `--scope`), `pm harness settings` and `pull`,
+`pm notes` (its positional name still works) and `pm state` take
+`--project <name>`. An agent's commands and hooks resolve its
+project and scope from the worktree it was spawned in, not where its shell
+has `cd`'d. Commands run inside a `pm register`ed repo find their project
+again, where they failed with "Not inside a pm project".
+- tmux: prefix `A` (`@pm-projects-key`) opens a tree of every project's
+`main` session, each summarising its features and what needs you there.
+`pm open` leaves a session holding only its agent windows, and a lifecycle
+hook's window closes when the hook succeeds, staying open with its output
+when it fails.
+- `[github] ship`: `pm feat status ready` refuses a draft PR, and `pm feat
+pr create --ready` takes an existing draft out of draft. `pm feat merge`
+refuses a PR whose checks are still running, and cleanup counts a PR as
+landed only when it merged into the feature's base. A ready feature is
+announced to `main` again once its PR's checks recover.
+- Ready notices: `main` is told of a changed summary once it has read the
+last notice, rather than once it has replied, and replies only when the
+summary leaves something out. A feature marked ready from a shell is
+announced by its summary owner, so `main` can reply; the merge/delete
+notice comes from `no-reply-end`.
+- Dialogs: each asking agent alerts on its own, and its answer withdraws
+only its own alert. A Claude Code MCP request (elicitation), or a background
+subagent's dialog, keeps the agent asking until it closes; an MCP request
+is answered only in the terminal, and Interrupt cancels it before
+stopping the turn. The phone offers the choices Claude
+Code's CLI does: one choice applying every suggestion, "use auto mode" only
+where the CLI offers it, and "Manually approve edits" setting default mode.
+pm no longer reads agent state from screen captures, so dialogs no hook
+reports (such as the Teach auto mode offer) read idle.
+- Antigravity: agents can read the bundled workflows (`pm workflow show`
+failed with "Workflow not found") and use git in a feature worktree. `pm
+doctor` no longer warns falsely that agy agents can't be woken. A busy agy
+agent reads busy throughout its turn, and its latest line is its newest
+reply, thought or tool call; its chat view shows thought summaries.
+- Read-only codex agents get a writable temp dir, so here-documents (`pm msg
+send <<'EOF'`) and `mktemp` work. An opencode spawn warns about providers
+the agent can't reach, before a subagent fails with `Model unavailable`.
+- From inside a harness sandbox whose tmux socket refuses connections, `pm
+msg send` no longer tells you to `pm open` a live recipient, and doctor
+and status warn once instead of reporting every session missing.
+- `pm open` run without a terminal skips the attach quietly. `pm update`
+prints only what changed in each project. `pm feat status <name>`
+reads like the list, including an asking agent. `pm onboard` takes back a
+home that `pm delete` left on disk. Errors tell a missing agent from a
+missing definition and call a mistyped harness unknown; a multi-agent stop,
+delete or restart names the agents that failed, and `pm agent delete` no
+longer fails when its scope's tmux session is gone. An agent's latest line
+drops all inline markdown. The status line no longer goes stale when Claude
+Code exits mid-refresh.
+- Stops and deletes no longer lose a hook's concurrent registry write, and a
+held `pm msg send --in` whose claimer died is sent even once its pid is
+reused.
+- App: an answer slower than the app's timeout is checked against pm serve
+before "Couldn't answer" and Retry show; a missing dialog card is re-read
+until it arrives. A busy agent's stop, restart or delete, and a project's close, can be
+forced from the phone. A
+lone agent's unread count shows on its state pill, a new agent's first
+message no longer stays a faded Sent copy, the chat's jump buttons keep
+clear of the last row, a declined question shows its questions instead of
+JSON, and the first request after resuming no longer stalls 10s. A dialog's
+split button no longer loses its label mid-send, and the title's tooltip is gone.
+- Removed: the unversioned APK that apps up to 0.4.0 update from, the
+migration of `default` agents to `plain`, and the cleanup of bundled
+workflow copies in `~/.config/pm/workflows/`. A machine that hasn't run
+`pm update` since before 0.7.2 should update to 0.7.4 first.
+- web-push-native 0.6 drops crypto-bigint 0.5 (RUSTSEC-2026-0387) and
+patches rsa (RUSTSEC-2023-0071).
 
 ## 0.7.4 — 2026-12-02
 
