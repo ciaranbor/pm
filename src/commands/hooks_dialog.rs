@@ -374,13 +374,15 @@ pub fn answer(
             if runtime::take_answer(project_root, scope, agent, id)?.is_some() {
                 return Ok(Answered::Gone);
             }
-            let held = runtime::read_dialog(project_root, scope, agent, id).is_some();
-            return Ok(
-                match held || runtime::dialog_answer_taken(project_root, scope, agent, id) {
-                    true => Answered::Taken,
-                    false => Answered::Elsewhere,
-                },
-            );
+            continue;
+        }
+        // Its hook took the answer and died before closing the record, so
+        // whether the harness got the decision is unknown.
+        if !pending && !hook_alive && runtime::read_dialog(project_root, scope, agent, id).is_some()
+        {
+            runtime::close_dialog(project_root, scope, agent, id, false)?;
+            hooks_waiting::dialog_closed(project_root, scope, agent, harness, &record.dialog)?;
+            return Ok(Answered::Gone);
         }
         if !pending && held && Instant::now() >= deadline {
             return Ok(Answered::Taken);
@@ -626,6 +628,55 @@ mod tests {
         };
         assert_eq!(race(false), Answered::Elsewhere, "rejected at the terminal");
         assert_eq!(race(true), Answered::Taken);
+    }
+
+    #[test]
+    fn an_answer_taken_by_a_hook_that_dies_before_closing_its_dialog_is_reported_gone() {
+        let dir = tempdir().unwrap();
+        let root = dir.path().to_path_buf();
+        let mut hook = std::process::Command::new("sleep")
+            .arg("30")
+            .spawn()
+            .unwrap();
+        let mut record = question(&root);
+        record.pid = Some(hook.id());
+        runtime::write_dialog(&root, "login", AGENT, &record).unwrap();
+        runtime::write_waiting(&root, "login", AGENT, &record.dialog.waiting()).unwrap();
+        let id = record.dialog.id.clone();
+        let dies = {
+            let (root, id) = (root.clone(), id.clone());
+            std::thread::spawn(move || {
+                while !runtime::answer_pending(&root, "login", AGENT, &id) {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                runtime::take_answer(&root, "login", AGENT, &id).unwrap();
+                hook.kill().unwrap();
+                hook.wait().unwrap();
+            })
+        };
+        let started = Instant::now();
+        let answered = answer(
+            &root,
+            "login",
+            AGENT,
+            Harness::ClaudeCode,
+            &decline(&id),
+            Duration::from_secs(20),
+            None,
+        )
+        .unwrap();
+        dies.join().unwrap();
+        assert_eq!(answered, Answered::Gone);
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "not the deadline"
+        );
+        assert!(runtime::dialog_closed(&root, "login", AGENT, &id));
+        assert_eq!(
+            runtime::read_waiting(&root, "login", AGENT),
+            None,
+            "its marker goes with it"
+        );
     }
 
     #[test]
