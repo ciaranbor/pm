@@ -248,7 +248,7 @@ mod tests {
         let bin = dir.path().join("pm");
         crate::testing::write_executable(
             &bin,
-            &format!("#!/bin/sh\necho \"$@\" >> '{}'\n", log.display()),
+            format!("#!/bin/sh\necho \"$@\" >> '{}'\n", log.display()),
         );
         tmux(&server, &["set", "-g", BIN, bin.to_str().unwrap()]);
         // Choosing a line runs its command for a client.

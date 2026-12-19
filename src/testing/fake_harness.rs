@@ -198,7 +198,7 @@ pub(super) fn fake_claude_at_prompt() -> std::path::PathBuf {
         let script = claude.with_file_name("claude-at-prompt");
         super::write_executable(
             &script,
-            &format!(
+            format!(
                 "#!/bin/sh\nclear\nprintf '──── agent ─\\n❯ \\n────────\\n\\033[2A\\033[3G'\n\
                  exec {} 999\n",
                 claude.display()

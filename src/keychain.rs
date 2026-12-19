@@ -86,7 +86,7 @@ mod tests {
 
     fn fake_security(dir: &std::path::Path, body: &str) -> String {
         let path = dir.join("security");
-        crate::testing::write_executable(&path, &format!("#!/bin/sh\n{body}\n"));
+        crate::testing::write_executable(&path, format!("#!/bin/sh\n{body}\n"));
         path.display().to_string()
     }
 

@@ -262,18 +262,13 @@ fn opencode_a_failed_move_is_reported_and_can_be_retried() {
         .unwrap();
     let real = String::from_utf8(real.stdout).unwrap().trim().to_string();
     let wrapper = s.home().join("bin/opencode-empty-serve");
-    std::fs::write(
+    write_executable(
         &wrapper,
         format!(
             "#!/bin/sh\n[ \"$1\" = serve ] && export XDG_DATA_HOME=\"$HOME/empty-store\"\n\
              exec '{real}' \"$@\"\n"
         ),
-    )
-    .unwrap();
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755)).unwrap();
-    }
+    );
     std::fs::create_dir_all(s.global_config().parent().unwrap()).unwrap();
     std::fs::write(
         s.global_config(),

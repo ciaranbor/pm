@@ -36,6 +36,7 @@ pub const NO_SERVER: Option<&str> = Some("pm-test-none");
 
 mod control_client;
 mod entries;
+mod executable;
 mod fake_agents;
 mod fake_app_server;
 mod fake_harness;
@@ -52,6 +53,7 @@ mod tmux_server;
 
 pub use control_client::ControlClient;
 pub use entries::{agent_entry, feature_state, project_config, project_entry, register_project};
+pub use executable::write_executable;
 pub use fake_app_server::FakeAppServer;
 pub(crate) use fake_harness::{HOLD_START, fake_claude, fake_harness_binary, window_path};
 pub use fake_harness::{
@@ -104,27 +106,6 @@ pub fn lock_in(worktree: &std::path::Path) -> std::path::PathBuf {
     std::fs::write(locked.join("file"), "x").unwrap();
     std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o555)).unwrap();
     locked
-}
-
-/// Write `contents` to `path` as an executable script. A child process
-/// writes it: a write handle this process held would be inherited by a
-/// child another test thread forks, until that child execs, and an exec of
-/// the script meanwhile fails on Linux with "Text file busy".
-pub fn write_executable(path: &std::path::Path, contents: &str) {
-    use std::io::Write;
-    let mut child = std::process::Command::new("/bin/sh")
-        .args(["-c", "cat > \"$0\" && chmod 755 \"$0\""])
-        .arg(path)
-        .stdin(std::process::Stdio::piped())
-        .spawn()
-        .expect("run sh");
-    child
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(contents.as_bytes())
-        .expect("write script");
-    assert!(child.wait().unwrap().success(), "write {}", path.display());
 }
 
 pub fn unlock(locked: &std::path::Path) {

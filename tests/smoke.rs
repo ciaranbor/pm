@@ -981,16 +981,14 @@ fn interrupting_pm_kills_the_opencode_call_it_is_waiting_on() {
     s.set_agents_config("models", "reviewer = \"local/qwen\"");
     let (call_pid, child_pid) = (s.home().join("call.pid"), s.home().join("child.pid"));
     let hang = s.home().join("hang");
-    std::fs::write(
+    write_executable(
         &hang,
         format!(
             "#!/bin/sh\necho $$ > {}\nsleep 300 &\necho $! > {}\nwait\n",
             shell_quote(&call_pid.to_string_lossy()),
             shell_quote(&child_pid.to_string_lossy())
         ),
-    )
-    .unwrap();
-    std::fs::set_permissions(&hang, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    );
     s.append_config(&format!(
         "[harness.opencode]\nbinary = {:?}\n",
         hang.to_string_lossy()
@@ -1048,7 +1046,7 @@ fn interrupting_pm_mid_migration_kills_its_opencode_server() {
         s.home().join("moving"),
     );
     let fake = s.home().join("fake-opencode");
-    std::fs::write(
+    write_executable(
         &fake,
         format!(
             "#!/bin/sh\ncase \"$*\" in\n\
@@ -1062,9 +1060,7 @@ fn interrupting_pm_mid_migration_kills_its_opencode_server() {
             child = shell_quote(&child_pid.to_string_lossy()),
             moving = shell_quote(&moving.to_string_lossy()),
         ),
-    )
-    .unwrap();
-    std::fs::set_permissions(&fake, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    );
     s.append_config(&format!(
         "[harness.opencode]\nbinary = {:?}\n",
         fake.to_string_lossy()
@@ -1120,7 +1116,6 @@ fn interrupting_pm_mid_migration_kills_its_opencode_server() {
 #[test]
 #[ignore]
 fn feat_new_refuses_a_mixed_team_whose_harness_binaries_cannot_run() {
-    use std::os::unix::fs::PermissionsExt;
     let s = Smoke::new();
     let proj = s.proj();
     s.pm(s.home())
@@ -1136,8 +1131,7 @@ fn feat_new_refuses_a_mixed_team_whose_harness_binaries_cannot_run() {
         .map(|name| s.home().join("bin").join(name))
         .map(|path| {
             let shim = std::fs::read(&path).unwrap();
-            std::fs::write(&path, "#!/bin/sh\nexit 127\n").unwrap();
-            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+            write_executable(&path, "#!/bin/sh\nexit 127\n");
             (path, shim)
         })
         .collect();
@@ -1160,7 +1154,7 @@ fn feat_new_refuses_a_mixed_team_whose_harness_binaries_cannot_run() {
     assert!(!s.sessions().iter().any(|n| n == "proj/login"));
 
     for (path, shim) in shims {
-        std::fs::write(path, shim).unwrap();
+        write_executable(&path, shim);
     }
     s.pm(&main)
         .args(["feat", "new", "login", "--workflow", "implement-and-review"])
@@ -1174,7 +1168,6 @@ fn feat_new_refuses_a_mixed_team_whose_harness_binaries_cannot_run() {
 #[test]
 #[ignore]
 fn doctor_reports_an_unrunnable_claude_only_when_an_agent_is_on_it() {
-    use std::os::unix::fs::PermissionsExt;
     let s = Smoke::new();
     let proj = s.proj();
     s.pm(s.home())
@@ -1183,8 +1176,7 @@ fn doctor_reports_an_unrunnable_claude_only_when_an_agent_is_on_it() {
         .success();
     let main = proj.join("main");
     let claude = s.home().join("bin/claude");
-    std::fs::write(&claude, "#!/bin/sh\nexit 127\n").unwrap();
-    std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
+    write_executable(&claude, "#!/bin/sh\nexit 127\n");
     let finding = "agents configured for claude-code cannot run: `claude` could not be run";
 
     s.pm(&main)

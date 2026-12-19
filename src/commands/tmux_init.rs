@@ -291,7 +291,7 @@ mod tests {
         let bin = dir.join("pm-bin with space");
         crate::testing::write_executable(
             &bin,
-            &format!("#!/bin/sh\necho \"$@\" >> '{}'\n", log.display()),
+            format!("#!/bin/sh\necho \"$@\" >> '{}'\n", log.display()),
         );
         (bin.display().to_string(), log)
     }
