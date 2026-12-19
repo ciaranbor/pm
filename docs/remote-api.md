@@ -221,10 +221,13 @@ the turn ends, and so does pm: the agent reads `asking` until then.
 
 A Claude Code permission prompt's "No" (`deny`) stops the agent's turn, as
 the CLI's does; with a `message` it instead tells the agent why and lets
-it carry on, as the CLI's "No" with feedback does. Its "Yes, and switch to
-…" (`mode`) is offered when Claude Code suggests a mode for the prompt (a
-file edit suggests accept edits); the CLI's "switch to auto mode" on a
-shell command is not, since nothing says whether auto mode is available.
+it carry on, as the CLI's "No" with feedback does. Its "Yes, and …"
+(`suggested`) applies every rule, directory and mode switch Claude Code
+suggests for the prompt at once, as the CLI's row does; it is offered when
+there are any. The CLI's "switch to auto mode" on a shell command is not
+offered. A plan's "use auto mode" is offered only where auto mode is on
+for the session's model and no settings file turns it off; otherwise
+"auto-accept edits" takes its place, as in the CLI.
 
 Any other dialog — codex's approvals and Plan-mode questions, an opencode
 question, a startup dialog (trust, login), an MCP server's request, an
