@@ -42,14 +42,7 @@ pub(super) fn land(project_root: &Path, repo: &Path, plan: &Plan) -> Result<()> 
     let pr = gh::pr_merge_state(repo, number)?;
     match pr.state.as_str() {
         "MERGED" => {
-            if pr.base_ref != base {
-                return Err(PmError::SafetyCheck(format!(
-                    "PR #{number} was merged into '{}', not feature '{name}''s base '{base}'{}",
-                    pr.base_ref,
-                    way_out(plan)
-                )));
-            }
-            ensure_shipped(repo, plan, &pr.head_oid)?;
+            ensure_merged_whole(repo, plan, &pr)?;
             eprintln!("PR #{number} is already merged on GitHub — cleaning up");
             return Ok(());
         }
@@ -162,9 +155,10 @@ pub(super) fn recorded_blocker(
     })
 }
 
-/// Refuses a cleanup of `plan`'s feature, recorded merged, that would lose
-/// commits of its local branch the PR lacks. GitHub is asked only while
-/// that branch exists and its base doesn't already have it.
+/// Refuses a cleanup of `plan`'s feature, recorded merged, unless its PR
+/// merged into the feature's base with every commit of its local branch.
+/// GitHub is asked only while that branch exists and its base doesn't
+/// already have it.
 pub(super) fn ensure_recorded_shipped(repo: &Path, plan: &Plan) -> Result<()> {
     let (name, branch) = (&plan.name, &plan.state.branch);
     if git::branch_commit(repo, branch)?.is_none()
@@ -179,6 +173,31 @@ pub(super) fn ensure_recorded_shipped(repo: &Path, plan: &Plan) -> Result<()> {
             plan.state.pr
         ))
     })?;
+    if pr.state != "MERGED" {
+        return Err(PmError::SafetyCheck(format!(
+            "feature '{name}' is recorded merged, but PR #{} is {} on GitHub — \
+             refresh its status with `pm feat sync {name}`, or end the feature with \
+             `pm feat delete --force {name}`",
+            plan.state.pr,
+            pr.state.to_lowercase(),
+        )));
+    }
+    ensure_merged_whole(repo, plan, &pr)
+}
+
+/// Refuses unless `pr`, merged, merged into `plan`'s base with every commit
+/// of the local branch.
+fn ensure_merged_whole(repo: &Path, plan: &Plan, pr: &gh::PrMergeState) -> Result<()> {
+    let base = plan.base();
+    if pr.base_ref != base {
+        return Err(PmError::SafetyCheck(format!(
+            "PR #{} was merged into '{}', not feature '{}''s base '{base}'{}",
+            plan.state.pr,
+            pr.base_ref,
+            plan.name,
+            way_out(plan)
+        )));
+    }
     ensure_shipped(repo, plan, &pr.head_oid)
 }
 
