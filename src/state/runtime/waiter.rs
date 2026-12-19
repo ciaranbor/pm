@@ -4,6 +4,11 @@
 //! ([`running_agents`](crate::commands::running_agents)): a marker whose
 //! waiter is gone leaves the agent at its prompt with nothing to wake it.
 //!
+//! The **prompt record** lists the ids of the agent's latest prompts, oldest
+//! first ([`Harness::turn_id`](crate::harness::Harness::turn_id)), so a
+//! waiter that starts only after the next turn's prompt was taken can tell
+//! that turn is no longer the agent's newest ([`superseded_turn`]).
+//!
 //! The **breaker** counts the waiter's wakes in a row that found the inbox
 //! unread since the last one; once it trips, the **stopped-loop** file
 //! says why, and no waiter wakes the agent again until a spawn forgets both.
@@ -25,6 +30,8 @@ const WAITER_FILE: &str = "waiter";
 const BREAKER_FILE: &str = "breaker.json";
 const TRIPPED_FILE: &str = "loop-tripped";
 const STOP_LOG: &str = "stop-hook.log";
+const PROMPTS_FILE: &str = "prompts";
+const PROMPTS_KEPT: usize = 16;
 /// The size past which the Stop hook's log keeps only its newer half.
 const STOP_LOG_MAX: u64 = 64 * 1024;
 
@@ -73,6 +80,29 @@ pub fn waiter_background(project_root: &Path, scope: &str, agent: &str) -> Optio
     let text = waiter_file(project_root, scope, agent)?;
     let since = text.split_whitespace().nth(1)?;
     since.parse().ok()
+}
+
+fn recorded_prompts(project_root: &Path, scope: &str, agent: &str) -> Vec<String> {
+    std::fs::read_to_string(agent_file(project_root, scope, agent, PROMPTS_FILE))
+        .map(|text| text.lines().map(str::to_string).collect())
+        .unwrap_or_default()
+}
+
+/// Record `id` as the agent's newest prompt.
+pub fn record_prompt(project_root: &Path, scope: &str, agent: &str, id: &str) -> Result<()> {
+    let mut ids = recorded_prompts(project_root, scope, agent);
+    ids.retain(|kept| kept != id);
+    ids.push(id.to_string());
+    let start = ids.len().saturating_sub(PROMPTS_KEPT);
+    let file = agent_dir(project_root, scope, agent)?.join(PROMPTS_FILE);
+    write_atomic(&file, (ids[start..].join("\n") + "\n").as_bytes())
+}
+
+/// Whether the turn on prompt `id` was followed by a newer prompt. An id
+/// never recorded is not: its turn had no prompt pm saw.
+pub fn superseded_turn(project_root: &Path, scope: &str, agent: &str, id: &str) -> bool {
+    let ids = recorded_prompts(project_root, scope, agent);
+    ids.iter().any(|kept| kept == id) && ids.last().is_some_and(|newest| newest != id)
 }
 
 /// What the waiter's breaker knew at its last wake.
@@ -162,6 +192,29 @@ pub fn log_stop_hook(project_root: &Path, scope: &str, agent: &str, line: &str) 
 mod tests {
     use super::*;
     use tempfile::tempdir;
+
+    #[test]
+    fn only_a_recorded_prompt_followed_by_another_is_superseded() {
+        let dir = tempdir().unwrap();
+        let root = dir.path();
+        let superseded = |id| superseded_turn(root, "login", "reviewer", id);
+        record_prompt(root, "login", "reviewer", "a").unwrap();
+        assert!(!superseded("a"));
+        record_prompt(root, "login", "reviewer", "b").unwrap();
+        assert!(superseded("a"));
+        assert!(!superseded("b"));
+        assert!(!superseded("never-seen"));
+        record_prompt(root, "login", "reviewer", "a").unwrap();
+        assert!(!superseded("a"), "a prompt recorded again is the newest");
+        assert!(superseded("b"));
+        for i in 0..PROMPTS_KEPT {
+            record_prompt(root, "login", "reviewer", &i.to_string()).unwrap();
+        }
+        assert!(
+            !superseded("b"),
+            "dropped from the record, so never refused"
+        );
+    }
 
     #[test]
     fn a_waiters_background_start_reads_back_in_either_offset_form() {

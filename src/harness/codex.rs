@@ -127,6 +127,10 @@ const RESUME_IN_CURRENT_DIR: &str = "tui.resume_cwd=\"current\"";
 /// posted to the session's server ([`post`]).
 pub(super) const STOP_HOOK_OPTIONS: &[(&str, bool)] = &[("async", true)];
 
+/// The field naming the turn in UserPromptSubmit's and Stop's input, which
+/// both require (0.173.0's hook schemas).
+pub(super) const TURN_ID_FIELD: &str = "turn_id";
+
 /// See the module docs.
 pub(super) const NEEDS_LAUNCH_PROMPT: bool = true;
 

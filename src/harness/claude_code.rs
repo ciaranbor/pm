@@ -94,6 +94,11 @@ pub(super) const STOP_HOOK_OPTIONS: &[(&str, bool)] = &[("asyncRewake", true)];
 /// See the module docs.
 pub(super) const SESSION_START_HOOK_OPTIONS: &[(&str, bool)] = STOP_HOOK_OPTIONS;
 
+/// The common hook field naming the prompt a turn runs on: UserPromptSubmit
+/// and that turn's Stop carry the same id, a rewake's turn and a posted
+/// one a fresh one (verified on 2.1.353). Older versions send none.
+pub(super) const TURN_ID_FIELD: &str = "prompt_id";
+
 /// The event pm's session-end hook runs on. It also fires, with the
 /// process running on, on `/clear` and an interactive `/resume`, so only
 /// [`EXIT_REASONS`] mark an exit. The harness gives it 1.5 s

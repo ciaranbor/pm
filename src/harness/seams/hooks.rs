@@ -82,6 +82,22 @@ impl Harness {
         }
     }
 
+    /// The id of the turn a UserPromptSubmit or Stop `payload` belongs to,
+    /// the same in both; `None` for a harness, or a version, that sends
+    /// none.
+    pub fn turn_id(self, payload: &serde_json::Value) -> Option<String> {
+        let field = match self {
+            Harness::ClaudeCode => claude_code::TURN_ID_FIELD,
+            Harness::Codex => codex::TURN_ID_FIELD,
+            Harness::OpenCode | Harness::Antigravity => return None,
+        };
+        payload
+            .get(field)?
+            .as_str()
+            .filter(|id| !id.is_empty())
+            .map(str::to_string)
+    }
+
     /// Files pm owns outright in the harness's user-level dir and writes
     /// verbatim, once per machine, with their bundled content — the
     /// counterpart of [`user_settings_file`](Self::user_settings_file) for a

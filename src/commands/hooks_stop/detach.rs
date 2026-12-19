@@ -5,6 +5,12 @@
 //! returns at once. The waiter then watches that pid where a hook watches
 //! its parent ([`Caller::detached`]).
 //!
+//! The hook names the waiter in the agent's waiter file itself, before it
+//! returns, and the waiter only checks it is still named
+//! ([`wake::Claim::Handed`]): agy holds a typed prompt behind the hook, and
+//! the prompt's release of the file must come after the handover, or a
+//! waiter starting late would take the file over mid-turn.
+//!
 //! A turn end of a conversation other than the agent's recorded session —
 //! a subagent's, whose hooks run with the agent's environment — is let
 //! end at once, recording the subagent finished when it says so
@@ -22,12 +28,13 @@ use std::process::{Command, Stdio};
 use crate::commands::attention::AgentState;
 use crate::commands::hook_process::Caller;
 use crate::commands::msg_scheduled::Sweeper;
+use crate::commands::running_agents::AgentAt;
 use crate::harness::Harness;
 use crate::state::agent::AgentRegistry;
 use crate::state::paths;
 use crate::state::runtime;
 
-use super::{allow_decision, read_stdin, wake};
+use super::{allow_decision, parse_busy, read_stdin, wake};
 
 /// Set on the detached waiter: the pid of the harness whose hook started it.
 const WAITER_FOR_ENV: &str = "PM_WAITER_FOR";
@@ -42,7 +49,7 @@ pub(super) fn run(
         .and_then(|pid| pid.parse().ok())
         .and_then(Caller::detached)
     {
-        return wake::run_on(harness, caller, &read_stdin(), sweeper, on_turn);
+        return wake::run_on(harness, caller, &read_stdin(), true, sweeper, on_turn);
     }
     let Ok(agent) = std::env::var("PM_AGENT_NAME") else {
         print!("{}", allow_decision());
@@ -80,7 +87,13 @@ pub(super) fn run(
         );
         return super::blocking(Some(harness), sweeper, on_turn);
     }
-    match start(harness, &payload) {
+    let at = AgentAt {
+        harness,
+        project_root: &project_root,
+        scope: &scope,
+        name: &agent,
+    };
+    match start(at, &payload) {
         Ok(()) => {
             print!("{}", allow_decision());
             0
@@ -119,8 +132,14 @@ fn own_conversation(recorded: &str, harness: Harness, payload: &str) -> bool {
     }
 }
 
-/// Start this hook again, detached, as `harness`'s waiter on `payload`.
-fn start(harness: Harness, payload: &str) -> std::io::Result<()> {
+/// Start this hook again, detached, as the agent's waiter on `payload`,
+/// and name it the agent's waiter before this hook returns.
+fn start(at: AgentAt<'_>, payload: &str) -> crate::error::Result<()> {
+    let harness = at.harness;
+    let busy = serde_json::from_str(payload)
+        .ok()
+        .is_some_and(|raw| parse_busy(&harness.hook_payload(raw).to_string()));
+    let busy = wake::waits_on_background(at, busy);
     let mut child = Command::new(std::env::current_exe()?)
         .args(["harness", "hooks", "stop", harness.as_str()])
         .env(WAITER_FOR_ENV, Caller::current().pid().to_string())
@@ -129,6 +148,8 @@ fn start(harness: Harness, payload: &str) -> std::io::Result<()> {
         .stderr(Stdio::null())
         .process_group(0)
         .spawn()?;
+    let since = busy.then(jiff::Timestamp::now);
+    runtime::take_waiter(at.project_root, at.scope, at.name, child.id(), since)?;
     if let Some(mut stdin) = child.stdin.take() {
         stdin.write_all(payload.as_bytes())?;
     }

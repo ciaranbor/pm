@@ -31,7 +31,8 @@ the same), once per machine:
   don't count. It
   also drops a wake that arrives once its messages are read — a duplicate
   — so no turn runs for it, and on every harness but opencode ends the
-  waiter left from the turn before, which the harness keeps running. The
+  waiter left from the turn before, which the harness keeps running, even
+  one that starts only after your prompt was taken. The
   SessionStart hook also records the session's messaging socket, which
   `pm msg send` posts to when the agent has no waiter.
 - the **status hook** (`pm harness hooks waiting`), on the events that open
