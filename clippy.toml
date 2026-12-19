@@ -1,0 +1,23 @@
+# Integration tests (`tests/`) link pm without `cfg(test)`, so these resolve
+# the developer's real home and XDG dirs there. The lib and bin allow them.
+disallowed-methods = [
+  { path = "dirs::home_dir", reason = "reads the developer's real home: give pm a temp HOME" },
+  { path = "dirs::config_dir", reason = "reads the developer's real dirs: give pm a temp HOME" },
+  { path = "dirs::config_local_dir", reason = "reads the developer's real dirs: give pm a temp HOME" },
+  { path = "dirs::data_dir", reason = "reads the developer's real dirs: give pm a temp HOME" },
+  { path = "dirs::data_local_dir", reason = "reads the developer's real dirs: give pm a temp HOME" },
+  { path = "dirs::cache_dir", reason = "reads the developer's real dirs: give pm a temp HOME" },
+  { path = "dirs::state_dir", reason = "reads the developer's real dirs: give pm a temp HOME" },
+  { path = "dirs::runtime_dir", reason = "reads the developer's real dirs: give pm a temp HOME" },
+  { path = "dirs::preference_dir", reason = "reads the developer's real dirs: give pm a temp HOME" },
+  { path = "std::env::home_dir", reason = "reads the developer's real home: give pm a temp HOME" },
+  { path = "pm::state::paths::home_dir", reason = "reads the developer's real home outside cfg(test)" },
+  { path = "pm::state::paths::dirs_under", reason = "reads the developer's XDG dirs outside cfg(test): use Dirs::resolve" },
+  { path = "pm::state::paths::global_dirs", reason = "reads the developer's real dirs outside cfg(test)" },
+  { path = "pm::state::paths::global_config_dir", reason = "reads the developer's real dirs outside cfg(test)" },
+  { path = "pm::state::paths::global_state_dir", reason = "reads the developer's real dirs outside cfg(test)" },
+  { path = "pm::state::paths::global_cache_dir", reason = "reads the developer's real dirs outside cfg(test)" },
+  { path = "pm::state::paths::global_runtime_dir", reason = "reads the developer's real dirs outside cfg(test)" },
+  { path = "pm::state::paths::global_projects_dir", reason = "reads the developer's real dirs outside cfg(test)" },
+  { path = "pm::state::paths::global_data_dir", reason = "reads the developer's real dirs outside cfg(test)" },
+]
