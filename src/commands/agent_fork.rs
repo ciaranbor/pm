@@ -42,7 +42,7 @@ pub fn agent_fork(
     }
 
     let config = ProjectConfig::load(&paths::pm_dir(project_root))?;
-    super::agent_spawn::require_session(&config.project.name, feature, tmux_server)?;
+    super::agent_spawn::require_session(project_root, &config.project.name, feature, tmux_server)?;
 
     let agents_dir = paths::agents_dir(project_root);
     let registry = AgentRegistry::load(&agents_dir, feature)?;

@@ -205,6 +205,48 @@ fn a_spawn_refused_before_anything_changed_leaves_no_agent_nor_message() {
 }
 
 #[test]
+fn a_restart_or_spawn_with_no_session_is_refused_as_no_session_in_the_device_s_words() {
+    let f = fixture();
+    let phone = pair(&f.config, "phone");
+    let mut agents = registry(&f, "login");
+    agents.register("helper", crate::testing::agent_entry("helper"));
+    agents
+        .save(&paths::agents_dir(&f.project), "login")
+        .unwrap();
+    let session = tmux::session_name(&f.project_name, "login");
+    tmux::kill_session(f.server.name(), &session).unwrap();
+    let refusal = |action: &str, body_text: &str| {
+        let (status, reply) = call(
+            &f.config,
+            "POST",
+            &agent_path(&f, "login", "helper", action),
+            &phone,
+            body_text,
+        );
+        assert_eq!(status, 409, "{reply}");
+        let reply = body(&reply);
+        assert_eq!(reply["refused"], "no-session", "{reply}");
+        reply["error"].as_str().unwrap().to_string()
+    };
+
+    let why = refusal("restart", "");
+    assert!(why.ends_with("open the project, then retry"), "{why}");
+
+    let features_dir = paths::features_dir(&f.project);
+    let mut state = crate::state::feature::FeatureState::load(&features_dir, "login").unwrap();
+    state.status = crate::state::feature::FeatureStatus::Merged;
+    state.save(&features_dir, "login").unwrap();
+    for (action, body_text) in [("restart", ""), ("spawn", r#"{"definition": "plain"}"#)] {
+        let why = refusal(action, body_text);
+        assert!(
+            why.contains("'login' is merged") && why.ends_with("delete the feature to remove it"),
+            "{why}"
+        );
+        assert!(!why.contains("pm "), "{why}");
+    }
+}
+
+#[test]
 fn a_stopped_agent_starts_again_and_a_deleted_one_is_gone() {
     let f = fixture();
     let phone = pair(&f.config, "phone");

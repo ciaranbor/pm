@@ -44,6 +44,12 @@ pub enum PmError {
     SessionNotRunning { session: String, project: String },
 
     #[error(
+        "feature '{feature}' is {status}, and `pm open` restores no tmux session for it, so \
+         no agent can run there: `pm feat delete {feature}` removes it"
+    )]
+    InactiveFeatureSession { feature: String, status: String },
+
+    #[error(
         "{} holds pm state but no main checkout: `pm restore` or `pm delete` its project",
         .0.display()
     )]

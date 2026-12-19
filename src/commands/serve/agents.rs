@@ -189,14 +189,22 @@ fn bad(message: &str) -> Written {
     }
 }
 
-/// The refusals of an agent's spawn, stop, delete and fork in `scope`.
-fn refusal(scope: &str, e: &PmError) -> Option<(&'static str, String)> {
+/// The refusals of an agent's spawn, stop, restart, delete and fork in
+/// `scope`.
+pub(super) fn refusal(scope: &str, e: &PmError) -> Option<(&'static str, String)> {
     Some(match e {
         PmError::SessionNotRunning { .. } => (
             "no-session",
             format!(
                 "the session of '{scope}' is not running (the project is closed, or its last \
                  agent was stopped): open the project, then retry"
+            ),
+        ),
+        PmError::InactiveFeatureSession { status, .. } => (
+            "no-session",
+            format!(
+                "feature '{scope}' is {status}, and opening the project restores no session for \
+                 it, so no agent can run there: delete the feature to remove it"
             ),
         ),
         PmError::AgentDefinitionMissing { .. } | PmError::BundledDisabled { .. } => {
