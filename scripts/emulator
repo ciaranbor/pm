@@ -713,6 +713,13 @@ clip_dex() {
   echo "$out"
 }
 
+# `input text` reads %s as a space and runs through the device's shell.
+type_text() {
+  local t=${1// /%s}
+  t=${t//\'/\'\\\'\'}
+  eadb shell "input text '$t'"
+}
+
 paste_file() {
   local dex n
   [ -f "$1" ] || die "no file $1"
@@ -751,6 +758,10 @@ pair() {
     || die "pm serve pair failed in sandbox '$sandbox'"
   url=$(sed -n 's/^url: *//p' <<<"$out")
   token=$(sed -n 's/^token: *//p' <<<"$out")
+  # A device name holds one token: one the app never took would refuse
+  # the next pair under that name.
+  # shellcheck disable=SC2064
+  trap "unpair $(printf '%q %q' "$sandbox" "$device")" EXIT
   [ -n "$url" ] && [ -n "$token" ] || die "no url and token in pm serve pair's output"
   json=$(printf '{"url":"%s","device":"%s","token":"%s"}' "$url" "$device" "$token")
   tap --class android.widget.EditText
@@ -758,7 +769,14 @@ pair() {
   tap Pair
   on_screen text "Pair with pm serve" 15 0 \
     || die "still on the pair screen after pairing (scripts/emulator screenshot to see why)"
+  trap - EXIT
   echo "emulator: paired as '$device' with $url" >&2
+}
+
+unpair() {
+  "$here/scripts/sandbox" -n "$1" run -- pm serve revoke "$2" >/dev/null 2>&1 \
+    && echo "emulator: revoked the token for '$2' after the failed pair" >&2 \
+    || echo "emulator: could not revoke '$2': run \`pm serve revoke $2\` in sandbox '$1'" >&2
 }
 
 # Whether, within SECONDS, a node whose ATTR is VALUE is on screen (with a
