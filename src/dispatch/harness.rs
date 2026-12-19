@@ -189,13 +189,7 @@ pub(super) fn run(cmd: HarnessCommands) -> Result<()> {
                     push();
                 }))
             }
-            HarnessHooksCommands::TurnWaiter { harness } => {
-                exit_unless_ok(commands::hooks_stop::turn_waiter(
-                    harness,
-                    waiter_sweeper(tmux_server_from_env().as_deref()),
-                    &mut waiter_turns(),
-                ))
-            }
+            HarnessHooksCommands::TurnWaiter { .. } => Ok(()),
             HarnessHooksCommands::Waiting { harness } => {
                 exit_unless_ok(commands::hooks_waiting::waiting(
                     harness,

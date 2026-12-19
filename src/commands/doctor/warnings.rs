@@ -9,7 +9,7 @@ use crate::commands::skills;
 use crate::error::Result;
 use crate::harness::{Harness, Probe};
 use crate::state::paths;
-use crate::state::project::{GlobalConfig, Presence, ProjectEntry, harness_config};
+use crate::state::project::{GlobalConfig, HarnessConfig, Presence, ProjectEntry, harness_config};
 
 /// tmux out of reach of this process, as from inside a harness's sandbox:
 /// the session and window checks are skipped rather than report every
@@ -164,11 +164,18 @@ fn prompt_delivery_unsupported(harness: Harness) -> String {
     )
 }
 
-/// One line for `pm harness probe`: whether the installed binary supports
-/// the capabilities pm relies on.
+/// One line for `pm harness probe`: whether the installed binary can run
+/// agents at all, and supports the capabilities pm relies on.
 pub fn probe_line(harness: Harness, project_root: Option<&Path>) -> String {
+    probe_line_for(harness, &harness_config(project_root))
+}
+
+fn probe_line_for(harness: Harness, config: &HarnessConfig) -> String {
+    if let Some(reason) = harness.unusable_reason(config, Probe::Fresh) {
+        return format!("{harness}: {reason}");
+    }
     let mechanism = harness.prompt_mechanism();
-    match harness.supports_prompt_delivery(&harness_config(project_root), Probe::Fresh) {
+    match harness.supports_prompt_delivery(config, Probe::Fresh) {
         Some(true) => format!("{harness}: {mechanism} supported — the shared baseline is applied"),
         Some(false) => format!(
             "{harness}: does not support {mechanism} — the shared agent baseline will not be \
@@ -183,6 +190,25 @@ mod tests {
     use super::*;
     use crate::testing::project_entry;
     use tempfile::tempdir;
+
+    #[test]
+    fn probe_names_a_harness_too_old_to_run_agents() {
+        let dir = tempdir().unwrap();
+        let config = |answer: &str| HarnessConfig {
+            opencode: crate::state::project::OpenCodeConfig {
+                binary: Some(crate::testing::fake_opencode(dir.path(), answer, 0)),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        assert_eq!(
+            probe_line_for(Harness::OpenCode, &config("opencode v2.0.22")),
+            "opencode: installed opencode is `opencode v2.0.22`; pm needs 2.0.23 or later"
+        );
+        assert!(
+            !probe_line_for(Harness::OpenCode, &config("opencode v2.0.23")).contains("pm needs"),
+        );
+    }
 
     #[test]
     fn capability_warning_skipped_when_baseline_absent() {

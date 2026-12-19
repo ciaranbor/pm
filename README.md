@@ -577,18 +577,17 @@ has unread messages, then wakes it to read them, so the brief at feature
 creation is just the first message. The wake-up names the sender a bare
 `pm msg read` takes next, quotes that message's first line, and says it is
 pm's; the body stays in the inbox. The turn has ended meanwhile, so the
-agent's prompt is yours. A Claude Code turn you interrupt with Esc still
-has a waiter, so a message sent after the Esc wakes the agent: Esc stops the
-turn, not the agent (`pm agent stop` does that). A codex turn you interrupt
-wakes the agent at once for a message that arrived during it. An agent left
-with no waiter — failed in a turn a message started, its harness ending the
-waiter, a session whose start armed none, or a codex turn interrupted with
-nothing unread — is `unarmed`: no message wakes it until something prompts
-it. [`pm msg send`](#messaging) re-arms it. A Claude Code agent gets the
+agent's prompt is yours. A Claude Code or codex turn you interrupt (Esc,
+or a rejected dialog) wakes the agent at once for a message that arrived
+during it: Esc stops the turn, not the agent (`pm agent stop` does that).
+An agent left with no waiter — failed in a turn a message started, its
+harness ending the waiter, a session whose start armed none, or a turn
+interrupted with nothing unread — is `unarmed`: no message wakes it until
+something prompts it. [`pm msg send`](#messaging) re-arms it. A Claude Code agent gets the
 prompt through its session's messaging socket when the session reported
 one, and a codex or opencode agent through its own server, whatever its
-window shows; `pm doctor` warns when Claude Code is too old for that or a
-`crossSessionInbound` setting refuses or holds it. pm never types into an
+window shows; `pm doctor` warns when a `crossSessionInbound` setting
+refuses or holds it. pm never types into an
 agent's window to wake it: a session that reported no such channel is not
 re-armed, `pm msg send` says so, and nothing wakes it to read the message
 until it is prompted or restarted; `pm doctor` lists those sessions. A loop that wakes an

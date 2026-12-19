@@ -1,10 +1,10 @@
 //! Claude Code's cross-session messaging socket, pm's way to prompt a
 //! session without typing into its window.
 //!
-//! Every interactive session (2.1.224 on; pm relies on 2.1.228 or later)
-//! binds a unix socket and exports its path and a per-session token to its
-//! hooks as [`SOCKET_ENV`] and [`TOKEN_ENV`]. A post is a JSON line authenticating with the token, so
-//! the session counts pm as its own child (a session that bypasses
+//! Every interactive session binds a unix socket and exports its path and
+//! a per-session token to its hooks as [`SOCKET_ENV`] and [`TOKEN_ENV`]. A
+//! post is a JSON line authenticating with the token, so the session counts
+//! pm as its own child (a session that bypasses
 //! permissions holds posts from senders it cannot verify), then the
 //! prompt's. Nothing comes back, so a sender cannot tell delivered from
 //! held or refused. Verified on 2.1.296: a post starts a turn when the
@@ -27,10 +27,6 @@ use crate::state::runtime::{Endpoint, Inbound};
 pub(in crate::harness) const SOCKET_ENV: &str = "CLAUDE_CODE_MESSAGING_SOCKET";
 pub(in crate::harness) const TOKEN_ENV: &str = "CLAUDE_CODE_MESSAGING_TOKEN";
 
-/// The oldest release pm relies on to take its posts. An older session
-/// that reports a socket is posted to all the same.
-const MIN_VERSION: (u32, u32, u32) = (2, 1, 228);
-
 /// The settings key that governs posts from other sessions.
 const INBOUND_SETTING: &str = "crossSessionInbound";
 
@@ -40,27 +36,15 @@ pub(in crate::harness) const MANAGED_SETTINGS: &[&str] = &[
     "/etc/claude-code/managed-settings.json",
 ];
 
-/// Why posts may not wake an agent: `version`, the installed release's
-/// `--version` answer, is too old, or one of the settings files that apply
+/// Why posts may not wake an agent: one of the settings files that apply
 /// to sessions in `worktrees` — `managed`, the user's config dir under
 /// `home`, each worktree's — refuses or holds them.
 pub(in crate::harness) fn problems(
     managed: &[std::path::PathBuf],
     home: &std::path::Path,
     worktrees: &[std::path::PathBuf],
-    version: Option<&str>,
 ) -> Vec<String> {
     let mut out = Vec::new();
-    if let Some(found) = version
-        && parse_version(found).is_some_and(|v| v < MIN_VERSION)
-    {
-        let (a, b, c) = MIN_VERSION;
-        out.push(format!(
-            "installed Claude Code is `{found}`; pm relies on {a}.{b}.{c} or later to take \
-             the prompt it posts to re-arm an unarmed agent, and an older release may leave \
-             the agent asleep"
-        ));
-    }
     let user = home.join(super::CONFIG_DIR).join(super::USER_SETTINGS_FILE);
     let project = worktrees.iter().flat_map(|dir| {
         ["settings.json", "settings.local.json"].map(|f| dir.join(super::CONFIG_DIR).join(f))
@@ -88,17 +72,6 @@ pub(in crate::harness) fn problems(
         ));
     }
     out
-}
-
-/// `(major, minor, patch)` from `claude --version` (`2.1.296 (Claude Code)`):
-/// its first word that is one.
-fn parse_version(output: &str) -> Option<(u32, u32, u32)> {
-    output.split_whitespace().find_map(|word| {
-        let mut nums = word.split('.');
-        let mut num = || nums.next()?.parse::<u32>().ok();
-        let version = (num()?, num()?, num()?);
-        nums.next().is_none().then_some(version)
-    })
 }
 
 /// The session's socket, from the environment its hooks run in.
@@ -208,7 +181,7 @@ mod tests {
     }
 
     #[test]
-    fn an_old_release_and_a_setting_that_refuses_or_holds_posts_are_problems() {
+    fn a_setting_that_refuses_or_holds_posts_is_a_problem() {
         let dir = tempfile::tempdir().unwrap();
         let home = dir.path().join("home");
         let worktree = dir.path().join("proj/main");
@@ -218,27 +191,21 @@ mod tests {
         };
         let worktrees = [worktree.clone()];
         let managed = [dir.path().join("managed-settings.json")];
-        assert!(problems(&managed, &home, &worktrees, Some("2.1.296 (Claude Code)")).is_empty());
-        assert!(problems(&managed, &home, &worktrees, Some("2.1.228 (Claude Code)")).is_empty());
-        assert_eq!(
-            problems(&managed, &home, &worktrees, Some("claude 0.156.0")).len(),
-            1
-        );
+        assert!(problems(&managed, &home, &worktrees).is_empty());
 
         settings(&home.join(".claude/settings.json"), "accept");
         settings(&worktree.join(".claude/settings.local.json"), "refuse");
-        let found = problems(&managed, &home, &worktrees, Some("2.1.227 (Claude Code)"));
-        assert_eq!(found.len(), 2, "{found:?}");
-        assert!(found[0].contains("`2.1.227 (Claude Code)`"), "{found:?}");
-        assert!(found[1].contains("settings.local.json") && found[1].contains("`refuse`"));
+        let found = problems(&managed, &home, &worktrees);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(found[0].contains("settings.local.json") && found[0].contains("`refuse`"));
 
         settings(&home.join(".claude/settings.json"), "hold");
-        let found = problems(&managed, &home, &worktrees, None);
+        let found = problems(&managed, &home, &worktrees);
         assert_eq!(found.len(), 2, "{found:?}");
         assert!(found[0].contains("`hold`"), "{found:?}");
 
         settings(&managed[0], "refuse");
-        let found = problems(&managed, &home, &worktrees, None);
+        let found = problems(&managed, &home, &worktrees);
         assert!(found[0].contains("managed-settings.json"), "{found:?}");
     }
 }

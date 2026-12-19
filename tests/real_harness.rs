@@ -414,11 +414,14 @@ fn claude_restart_resumes_the_recorded_session() {
 }
 
 /// Catches: an agent the user interrupted, or one whose waiter is gone,
-/// left asleep with a message waiting, or woken by keys typed into its
-/// window. A message sent after an Esc wakes it through the waiter its
-/// prompt started; with no waiter, `pm msg send` posts the continuation to
-/// Claude Code's messaging socket, which reaches a pane in copy mode. A
-/// few turns on the cheapest model.
+/// left asleep with a message waiting, woken by keys typed into its
+/// window, or woken mid-turn by the waiter of a turn before. A typed turn
+/// ends the idle waiter; Esc marks the agent interrupted, through Claude
+/// Code's `Interrupt` hook, which posts the continuation to its messaging
+/// socket for a message sent mid-turn, and a later send re-arms it the same
+/// way, as it does with no waiter at all, reaching a pane in copy mode. A
+/// message sent mid-turn of a turn that ends wakes it once, with no dropped
+/// duplicate. A few turns on the cheapest model.
 #[test]
 #[ignore]
 fn claude_an_interrupted_or_unarmed_agent_is_woken_without_typing() {
@@ -432,15 +435,19 @@ fn claude_an_interrupted_or_unarmed_agent_is_woken_without_typing() {
         .args(["agent", "spawn", "plain"])
         .assert()
         .success();
-    let idle = || {
-        wait_for("the agent idle", TURN, &s, || {
-            runtime::read_waiting(&proj, "main", "plain")
-                .is_some_and(|w| w.kind == WaitingKind::Idle)
+    let marked = |kind: WaitingKind| {
+        wait_for(&format!("the agent {kind:?}"), TURN, &s, || {
+            runtime::read_waiting(&proj, "main", "plain").is_some_and(|w| w.kind == kind)
         });
     };
+    let idle = || marked(WaitingKind::Idle);
     let transcript = || {
         runtime::read_session_path(&proj, "main", "plain", SessionPath::Transcript)
             .and_then(|t| std::fs::read_to_string(t).ok())
+            .unwrap_or_default()
+    };
+    let log = || {
+        std::fs::read_to_string(proj.join(".pm/runtime/main/plain/stop-hook.log"))
             .unwrap_or_default()
     };
     let session = s
@@ -458,23 +465,70 @@ fn claude_an_interrupted_or_unarmed_agent_is_woken_without_typing() {
         assert!(out.status.success(), "{out:?}");
         String::from_utf8_lossy(&out.stdout).into_owned()
     };
+    let replied = |before: usize, word: &str| {
+        wait_for(&format!("the reply {word}"), TURN, &s, || {
+            transcript()[before..]
+                .lines()
+                .any(|l| l.contains("\"type\":\"assistant\"") && l.contains(word))
+        });
+    };
     idle();
     assert!(runtime::read_inbound(&proj, "main", "plain").is_some());
 
-    send("first: write a 400-word story about a lighthouse.");
+    let before = transcript().len();
+    send("first: write a 300-word story about a fox.");
     wait_for("the woken turn", TURN, &s, || {
-        transcript().contains("Stop hook feedback")
+        transcript()[before..].contains("Stop hook feedback")
     });
+    send("second: once done, reply with the word kiwi and nothing else.");
+    replied(before, "kiwi");
+    idle();
+    assert!(!transcript().contains("dropped a wake"));
+
+    s.tmux_ok(&[
+        "send-keys",
+        "-t",
+        &window,
+        "-l",
+        "Write a 1200-word essay on lighthouses.",
+    ]);
+    s.tmux_ok(&["send-keys", "-t", &window, "Enter"]);
+    wait_for("the typed turn to end the idle waiter", TURN, &s, || {
+        log().contains("superseded: ends")
+    });
+    let before = transcript().len();
+    send("third: reply with the word mango and nothing else.");
     s.tmux_ok(&["send-keys", "-t", &window, "Escape"]);
     wait_for("the interrupt", TURN, &s, || {
-        transcript().contains("[Request interrupted by user")
+        transcript()[before..].contains("[Request interrupted by user")
     });
-    std::thread::sleep(Duration::from_secs(2));
+    replied(before, "mango");
+    idle();
+
+    let superseded = log().matches("superseded: ends").count();
+    s.tmux_ok(&[
+        "send-keys",
+        "-t",
+        &window,
+        "-l",
+        "Write a 1200-word essay on harbours.",
+    ]);
+    s.tmux_ok(&["send-keys", "-t", &window, "Enter"]);
+    wait_for(
+        "the second typed turn to end the idle waiter",
+        TURN,
+        &s,
+        || log().matches("superseded: ends").count() > superseded,
+    );
+    s.tmux_ok(&["send-keys", "-t", &window, "Escape"]);
+    marked(WaitingKind::Interrupted);
     let before = transcript().len();
-    send("second: reply with the word kiwi and nothing else.");
-    wait_for("a turn after the interrupt", TURN, &s, || {
-        transcript()[before..].contains("\"type\":\"assistant\"")
-    });
+    let status = send("fourth: reply with the word pear and nothing else.");
+    assert!(
+        status.contains("'plain' was unarmed (interrupted): re-armed, it reads this now"),
+        "{status}"
+    );
+    replied(before, "pear");
 
     idle();
     let waiter = std::fs::read_to_string(proj.join(".pm/runtime/main/plain/waiter")).unwrap();

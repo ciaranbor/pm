@@ -85,10 +85,7 @@ pub(super) fn findings(m: &Machine<'_>) -> Result<Vec<Finding>> {
     // harness (an opencode binary, provider keys) can each need their own.
     let mut lines: Vec<String> = Vec::new();
     for (harness, config) in m.harnesses {
-        let needs = harness
-            .min_version()
-            .map(|min| format!("; pm needs {min} or later"))
-            .unwrap_or_default();
+        let needs = format!("; pm needs {} or later", harness.min_version());
         let version = match harness.installed_version(config, m.probe) {
             Some(version) => format!("install {harness} (`{version}` here{needs})"),
             None => format!("install {harness} (agents use it, but it can't be run here{needs})"),

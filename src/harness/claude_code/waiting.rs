@@ -1,17 +1,22 @@
 //! What Claude Code's hooks say about an agent waiting on the user
-//! (verified on 2.1.287).
+//! (verified on 2.1.287, unless said).
 //!
 //! - `PermissionRequest` fires the moment any tool dialog opens,
 //!   `AskUserQuestion` and `ExitPlanMode` included, and never for an
 //!   auto-approved tool, including one the auto-mode classifier approves,
 //!   which fires no `Notification` either (verified on 2.1.288). It carries
 //!   no `tool_use_id`, so one marker stands for every open dialog.
-//! - `PostToolUse` fires when a dialog is approved or answered; rejecting
-//!   one ends the turn with no event at all, so the marker stays until the
-//!   user next types (UserPromptSubmit), but the transcript records the
-//!   rejection ([`super::transcript`]). Hooks fired inside a subagent
-//!   carry its `agent_id`: its `PostToolUse` resolves only a dialog of its
-//!   own, never the main thread's or another subagent's.
+//! - `PostToolUse` fires when a dialog is approved or answered. Hooks fired
+//!   inside a subagent carry its `agent_id`: its `PostToolUse` resolves
+//!   only a dialog of its own, never the main thread's or another
+//!   subagent's.
+//! - `Interrupt` (2.1.335 on) fires when Esc ends a turn (`reason: stop`)
+//!   and when rejecting a dialog does (`permission_denied`), both verified
+//!   on 2.1.353, and runs no Stop hook either way: the agent is marked
+//!   interrupted, which [`hooks_waiting`](crate::commands::hooks_waiting)
+//!   re-arms. It fires for no interrupt the turn carries on from, nor on
+//!   exit. `async` and `asyncRewake` are ignored on it, so it cannot wake
+//!   the agent itself.
 //! - `Notification` follows 6s after any dialog opens, tool or not (plan
 //!   approval, MCP elicitation), and `idle_prompt` once the agent has sat at
 //!   its prompt for 60s; it never replaces an idle marker. A host dialog
@@ -49,6 +54,7 @@ pub(in crate::harness) const EVENTS: &[&str] = &[
     "StopFailure",
     "Notification",
     "PermissionDenied",
+    "Interrupt",
 ];
 
 /// Notification types that stand for a dialog on screen.
@@ -73,6 +79,10 @@ pub(in crate::harness) fn event(payload: &Value) -> Option<WaitingEvent> {
         "StopFailure" => Some(WaitingEvent::Set(Waiting::now(
             WaitingKind::Error,
             text("error").map(|e| format!("API error: {e}")),
+        ))),
+        "Interrupt" => Some(WaitingEvent::Set(Waiting::now(
+            WaitingKind::Interrupted,
+            None,
         ))),
         "Notification" => {
             let kind = payload.get("notification_type")?.as_str()?;
@@ -239,6 +249,15 @@ mod tests {
                        "error_details": "429"})
             ),
             (WaitingKind::Error, Some("API error: rate_limit".into()))
+        );
+    }
+
+    #[test]
+    fn an_interrupt_unarms() {
+        assert_eq!(
+            set(json!({"hook_event_name": "Interrupt", "source": "user",
+                       "reason": "stop", "via": "terminal"})),
+            (WaitingKind::Interrupted, None)
         );
     }
 

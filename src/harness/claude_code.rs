@@ -301,9 +301,33 @@ pub(super) const PROMPT_MECHANISM: &str = "appending a prompt file (--append-sys
 pub(super) const EXPORT_TAG: &str = "claude";
 pub(super) const WAKE: Wake = Wake::Rewake;
 
+/// The oldest release pm runs agents on: the first with the `Interrupt`
+/// hook event ([`waiting`]). An older one opens a blocking warning about
+/// it in every session it starts, pm's own and the user's.
+pub(super) const MIN_VERSION: (u32, u32, u32) = (2, 1, 335);
+
+pub(super) fn min_version_string() -> String {
+    let (a, b, c) = MIN_VERSION;
+    format!("{a}.{b}.{c}")
+}
+
 pub(super) fn unusable_reason(probe: Probe) -> Option<String> {
-    let runs = probe::run(BINARY, BINARY, "--version", probe).is_ok_and(|exit| exit.success);
-    (!runs).then(|| "`claude` could not be run; install Claude Code".to_string())
+    version_problem(installed_version(probe).as_deref())
+}
+
+/// What is wrong with `found`, the installed version's raw string (`None`
+/// when claude can't be run).
+fn version_problem(found: Option<&str>) -> Option<String> {
+    let Some(found) = found else {
+        return Some("`claude` could not be run; install Claude Code".to_string());
+    };
+    match probe::parse_version(found) {
+        Some(version) if version >= MIN_VERSION => None,
+        _ => Some(format!(
+            "installed Claude Code is `{found}`; pm's hooks need {} or later (`claude update`)",
+            min_version_string()
+        )),
+    }
 }
 
 /// Whether `claude --help` text advertises `--append-system-prompt-file`,
@@ -357,6 +381,19 @@ mod tests {
         for reason in ["clear", "resume"] {
             assert!(!end(reason), "{reason}");
         }
+    }
+
+    #[test]
+    fn a_release_without_the_interrupt_hook_is_unusable() {
+        assert_eq!(version_problem(Some("2.1.335 (Claude Code)")), None);
+        assert_eq!(version_problem(Some("2.2.0 (Claude Code)")), None);
+        let old = version_problem(Some("2.1.334 (Claude Code)")).unwrap();
+        assert!(
+            old.contains("`2.1.334 (Claude Code)`") && old.contains("2.1.335"),
+            "{old}"
+        );
+        assert!(version_problem(Some("claude")).is_some());
+        assert!(version_problem(None).unwrap().contains("could not be run"));
     }
 
     #[test]

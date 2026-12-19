@@ -97,6 +97,35 @@ pub(super) fn upsert_hook(
     Ok(true)
 }
 
+/// Remove every inner hook in `hooks.<event>` matching `markers`, then any
+/// entry, and the event itself, left with none. Returns `true` when the
+/// value changed.
+pub(super) fn remove_hook(root: &mut Value, event: &str, markers: &[&str]) -> bool {
+    let Some(hooks) = root.get_mut("hooks").and_then(Value::as_object_mut) else {
+        return false;
+    };
+    let Some(array) = hooks.get_mut(event).and_then(Value::as_array_mut) else {
+        return false;
+    };
+    let mut changed = false;
+    array.retain_mut(|entry| {
+        let Some(inner) = entry.get_mut("hooks").and_then(Value::as_array_mut) else {
+            return true;
+        };
+        let before = inner.len();
+        inner.retain(|h| !command_matches(h, markers));
+        if inner.len() == before {
+            return true;
+        }
+        changed = true;
+        !inner.is_empty()
+    });
+    if changed && array.is_empty() {
+        hooks.remove(event);
+    }
+    changed
+}
+
 fn command_matches(hook: &Value, markers: &[&str]) -> bool {
     hook.get("command")
         .and_then(|v| v.as_str())

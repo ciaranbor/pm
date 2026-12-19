@@ -163,7 +163,7 @@ impl Harness {
         match self {
             // Lib tests must not depend on what the machine has installed.
             Harness::ClaudeCode if cfg!(test) => {
-                claude_code::inbound::problems(&[], home, worktrees, None)
+                claude_code::inbound::problems(&[], home, worktrees)
             }
             Harness::ClaudeCode => claude_code::inbound::problems(
                 &claude_code::inbound::MANAGED_SETTINGS
@@ -172,7 +172,6 @@ impl Harness {
                     .collect::<Vec<_>>(),
                 home,
                 worktrees,
-                claude_code::installed_version(probe).as_deref(),
             ),
             Harness::Antigravity if cfg!(test) => Vec::new(),
             Harness::Antigravity => antigravity::wake_problems(probe),

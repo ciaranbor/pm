@@ -137,3 +137,35 @@ fn install_keeps_a_foreign_hook_bundled_with_pms() {
         "my-notify"
     );
 }
+
+#[test]
+fn an_upgrade_removes_the_retired_turn_waiter_and_keeps_what_shares_its_entry() {
+    let (_dir, home) = setup();
+    let turn_waiter = json!({"type": "command", "asyncRewake": true,
+        "command": "[ -n \"$PM_AGENT_NAME\" ] || exit 0; exec pm harness hooks turn-waiter claude-code"});
+    let users = json!({"type": "command", "command": "echo user prompt"});
+    write_json(
+        &user_file(&home),
+        &json!({"hooks": {"UserPromptSubmit": [
+            {"hooks": [{"type": "command", "command": user_prompt_hook_command()}]},
+            {"hooks": [turn_waiter.clone()]},
+            {"hooks": [turn_waiter, users.clone()]}
+        ]}}),
+    );
+
+    install_in(&home, false).unwrap();
+
+    let parsed = read_json(&user_file(&home));
+    assert_eq!(
+        parsed["hooks"]["UserPromptSubmit"],
+        json!([
+            {"hooks": [{"type": "command", "command": user_prompt_hook_command()}]},
+            {"hooks": [users]}
+        ])
+    );
+    assert_eq!(
+        command_at(&parsed, "/hooks/Interrupt/0/hooks/0/command"),
+        waiting_hook_command(Harness::ClaudeCode)
+    );
+    assert!(install_in(&home, false).unwrap().is_empty());
+}

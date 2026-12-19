@@ -6,9 +6,9 @@ use std::path::Path;
 use serde_json::Value;
 
 use super::check::{install_location, stale_plugin_files};
-use super::entries::pm_entries;
+use super::entries::{RETIRED_ENTRIES, pm_entries};
 use super::settings::{
-    load_settings, pm_hook_positions, upsert_hook, user_hooks_root, write_settings,
+    load_settings, pm_hook_positions, remove_hook, upsert_hook, user_hooks_root, write_settings,
 };
 use crate::error::Result;
 use crate::fs_utils::write_atomic;
@@ -124,14 +124,17 @@ fn install_with(home: &Path, dry_run: bool, recheck: bool) -> Result<Installed> 
     Ok(Installed { lines, warnings })
 }
 
-/// Upsert every pm entry of `harness` into its user-level file. Returns
-/// whether the file changed (or would).
+/// Upsert every pm entry of `harness` into its user-level file, removing
+/// the retired ones. Returns whether the file changed (or would).
 fn install_global(harness: Harness, user_file: &Path, dry_run: bool) -> Result<bool> {
     let file = load_settings(user_file)?.unwrap_or_else(|| Value::Object(serde_json::Map::new()));
     let mut root = harness.hooks_view(file.clone());
     let mut changed = false;
     for (event, markers, entry) in pm_entries(harness) {
         changed |= upsert_hook(&mut root, event, markers, entry)?;
+    }
+    for (event, markers) in RETIRED_ENTRIES {
+        changed |= remove_hook(&mut root, event, markers);
     }
     if !changed {
         return Ok(false);
