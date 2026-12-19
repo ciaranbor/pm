@@ -43,6 +43,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import dev.pm.app.R
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 /** How loud a button is: filled for the one main action, outlined or text for the rest. */
@@ -178,20 +179,22 @@ class Feedback(val host: SnackbarHostState, private val scope: CoroutineScope) {
     /** How far above the bottom a page's own controls reach, for the snackbar to sit above. */
     var lift by mutableStateOf(0.dp)
 
-    /** Report `message`, with `action` offering a next step where there is one. */
-    fun done(message: String, action: String? = null, onAction: () -> Unit = {}) =
+    /**
+     * Report `message`, with `action` offering a next step where there is one. Each report runs as
+     * the returned job, until its snackbar goes; cancelling the job takes the snackbar down.
+     */
+    fun done(message: String, action: String? = null, onAction: () -> Unit = {}): Job =
         show(message, action, error = false, onAction)
 
-    fun failed(message: String, retry: (() -> Unit)? = null) =
+    fun failed(message: String, retry: (() -> Unit)? = null): Job =
         show(message, retry?.let { "Retry" }, error = true) { retry?.invoke() }
 
-    private fun show(message: String, action: String?, error: Boolean, onAction: () -> Unit) {
+    private fun show(message: String, action: String?, error: Boolean, onAction: () -> Unit) =
         scope.launch {
             host.currentSnackbarData?.dismiss()
             val result = host.showSnackbar(Report(message, action, error))
             if (result == SnackbarResult.ActionPerformed) onAction()
         }
-    }
 }
 
 // The app's snackbar, provided by App as MaterialTheme provides its tokens.

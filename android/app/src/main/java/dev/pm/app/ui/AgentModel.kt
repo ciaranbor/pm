@@ -2,6 +2,7 @@ package dev.pm.app.ui
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import dev.pm.app.api.OpenDialogs
 import dev.pm.app.api.PmClient
 import dev.pm.app.api.PmError
 import dev.pm.app.api.reason
@@ -80,6 +81,22 @@ data class DialogNotice(val id: String, val text: String)
 data class Answering(val id: String, val choice: String)
 
 /**
+ * Why an answer couldn't be seen to land; each failure is a new one, though its words repeat.
+ * `unsure` when the server couldn't be asked whether it landed.
+ */
+class AnswerFailure(val reason: String, val unsure: Boolean)
+
+/**
+ * An answer that didn't come back answered, and what it said, until its dialog closes. Unless the
+ * server's reply refused it, it `mayHaveLanded`: a reply slower than the timeout still applies.
+ */
+private data class Unconfirmed(
+    val answer: DialogAnswer,
+    val said: String,
+    val mayHaveLanded: Boolean,
+)
+
+/**
  * One agent's conversation, kept current while its view is open: the latest page, then a watched
  * event stream from where that page ended, reopened with backoff, and at once when `networkChanges`
  * emits.
@@ -101,15 +118,21 @@ class AgentModel(
     private val _answering = MutableStateFlow<Answering?>(null)
     val answering: StateFlow<Answering?> = _answering.asStateFlow()
 
-    /** What the user last answered, until the conversation moves on past it. */
+    /**
+     * What the user last answered, until the conversation moves on past it: an item not held
+     * before, not one sent again as it changes (a call whose answer let it run).
+     */
     private val _answered = MutableStateFlow<String?>(null)
     val answered: StateFlow<String?> = _answered.asStateFlow()
 
-    private val _answerFailed = Channel<String>(Channel.BUFFERED)
+    /**
+     * Why the last answer couldn't be seen to land, until it is seen to, its dialog closes, or
+     * another answer is sent; [retryAnswer] sends it again.
+     */
+    private val _answerFailure = MutableStateFlow<AnswerFailure?>(null)
+    val answerFailure: StateFlow<AnswerFailure?> = _answerFailure.asStateFlow()
 
-    /** Why an answer didn't reach the server, once each; [retryAnswer] sends it again. */
-    val answerFailed: Flow<String> = _answerFailed.receiveAsFlow()
-    private var lastAnswer: DialogAnswer? = null
+    private var unconfirmed: Unconfirmed? = null
 
     /**
      * Dialogs answered, here or elsewhere as a refusal said: a read racing the answer may still
@@ -256,7 +279,10 @@ class AgentModel(
                 }
             _chat.value = ChatState.Shown(next, live = true)
             if (!update.reset || shown.conversation.items.isEmpty()) arrived(items)
-            if (items.isNotEmpty() || update.reset) _answered.value = null
+            if (_answered.value != null) {
+                val held = shown.conversation.items.mapTo(HashSet()) { it.id }
+                if (items.any { it.id !in held }) _answered.value = null
+            }
         }
     }
 
@@ -342,12 +368,15 @@ class AgentModel(
     fun dialogNamed(id: String?) {
         named = id
         if (id == null) {
+            unconfirmed?.let(::closedOn)
             settleDialogs()
             _dialogs.value = emptyList()
             _notice.value = null
             return
         }
-        if (_dialogs.value.any { it.id == id } || id in _answeredIds.value) {
+        val held = _dialogs.value.any { it.id == id } || id in _answeredIds.value
+        // Another dialog named may mean the one an answer failed on closed: the read says.
+        if (held && unconfirmed == null) {
             settleDialogs()
             return
         }
@@ -369,6 +398,7 @@ class AgentModel(
                 val why =
                     try {
                         val open = client.openDialogs(project, scope, agent)
+                        unconfirmed?.let { if (closed(it.answer.id, open)) closedOn(it) }
                         _dialogs.value = open.dialogs.filter { it.id !in _answeredIds.value }
                         if (!open.whole && _dialogs.value.isNotEmpty()) break
                         "the server doesn't list it"
@@ -416,27 +446,31 @@ class AgentModel(
         post(sent, answeredText(dialog, sent))
     }
 
-    /** Send the answer that last failed to reach the server again, if its dialog is still up. */
+    /** Send the answer that last failed to land again, if its dialog is still up. */
     fun retryAnswer() {
-        val sent = lastAnswer ?: return
-        val dialog = _dialogs.value.find { it.id == sent.id } ?: return
-        post(sent, answeredText(dialog, sent))
+        val failed = unconfirmed ?: return
+        if (_dialogs.value.none { it.id == failed.answer.id }) return
+        post(failed.answer, failed.said)
     }
 
     private fun post(sent: DialogAnswer, said: String) {
         if (_answering.value != null) return
         _answering.value = Answering(sent.id, sent.choice)
         _notice.value = null
-        lastAnswer = null
+        _answerFailure.value = null
         viewModelScope.launch {
             try {
                 client.answerDialog(project, scope, agent, sent)
-                _answeredIds.value += sent.id
-                _dialogs.value = _dialogs.value.filter { it.id != sent.id }
-                _answered.value = said
+                landed(sent.id, said)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: PmError.Refused) {
+                val earlier = unconfirmed?.takeIf { it.answer.id == sent.id }
+                if (e.code == "answered" && earlier?.mayHaveLanded == true) {
+                    landed(sent.id, earlier.said)
+                    return@launch
+                }
+                if (earlier != null) unconfirmed = null
                 val text =
                     when (e.code) {
                         "answered" -> "Answered elsewhere"
@@ -451,12 +485,52 @@ class AgentModel(
                 }
                 fetchDialogs()
             } catch (e: Exception) {
-                lastAnswer = sent
-                _answerFailed.send(e.reason())
+                val mayHaveLanded =
+                    e !is PmError ||
+                        e is PmError.Unreachable ||
+                        (e is PmError.Status && e.code >= 500)
+                val earlier = unconfirmed?.takeIf { it.answer.id == sent.id && it.mayHaveLanded }
+                val attempt = earlier ?: Unconfirmed(sent, said, mayHaveLanded)
+                unconfirmed = attempt
+                if (named == null) return@launch closedOn(attempt)
+                val open =
+                    if (!mayHaveLanded) null
+                    else
+                        try {
+                            client.openDialogs(project, scope, agent)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            null
+                        }
+                if (unconfirmed !== attempt) return@launch
+                if (open != null && closed(sent.id, open)) return@launch closedOn(attempt)
+                _answerFailure.value =
+                    AnswerFailure(e.reason(), unsure = mayHaveLanded && open == null)
             } finally {
                 _answering.value = null
             }
         }
+    }
+
+    /**
+     * The dialog `id` is no longer up, by `open`: a server serving only its oldest served it when
+     * it was shown, so serving another says it closed too.
+     */
+    private fun closed(id: String, open: OpenDialogs): Boolean = open.dialogs.none { it.id == id }
+
+    private fun closedOn(failed: Unconfirmed) {
+        if (failed.mayHaveLanded) return landed(failed.answer.id, failed.said)
+        unconfirmed = null
+        _answerFailure.value = null
+    }
+
+    private fun landed(id: String, said: String) {
+        if (unconfirmed?.answer?.id == id) unconfirmed = null
+        _answerFailure.value = null
+        _answeredIds.value += id
+        _dialogs.value = _dialogs.value.filter { it.id != id }
+        _answered.value = said
     }
 
     private suspend fun recheckStarted() {

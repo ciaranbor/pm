@@ -8,6 +8,7 @@ import dev.pm.app.eventually
 import dev.pm.app.model.Item
 import dev.pm.app.model.Pairing
 import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
@@ -29,6 +30,7 @@ import mockwebserver3.Dispatcher
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
 import mockwebserver3.RecordedRequest
+import mockwebserver3.SocketEffect
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -332,26 +334,214 @@ class AgentModelTest {
         eventually { open == listOf("d2") }
     }
 
+    private val answered = MockResponse.Builder().body("""{"answered":true}""").build()
+
+    private fun refusedAnswered() =
+        MockResponse.Builder()
+            .code(409)
+            .body("""{"error":"the dialog is no longer up","refused":"answered"}""")
+            .build()
+
     @Test
-    fun an_answer_that_fails_on_the_way_says_why_and_is_sent_again_on_retry() = modelTest {
-        val failures = mutableListOf<String>()
-        backgroundScope.launch { model.answerFailed.collect { failures += it } }
+    fun an_answer_that_fails_while_its_dialog_stays_up_says_why_and_is_sent_again_on_retry() =
+        modelTest {
+            server.enqueue(dialogs(permission))
+            model.dialogNamed("d1")
+            eventually { open == listOf("d1") }
+
+            server.enqueue(
+                MockResponse.Builder().code(502).body("""{"error":"bad gateway"}""").build()
+            )
+            server.enqueue(dialogs(permission))
+            model.answer(model.dialogs.value[0], "allow")
+            eventually { model.answerFailure.value != null && model.answering.value == null }
+            assertEquals(false, model.answerFailure.value?.unsure)
+            assertEquals(listOf("d1"), open)
+
+            server.enqueue(answered)
+            model.retryAnswer()
+            eventually { open.isEmpty() }
+            server.takeRequest()
+            val bodies = List(3) { server.takeRequest() }.filter { it.method == "POST" }
+            assertEquals(bodies[0].body?.utf8(), bodies[1].body?.utf8())
+            assertEquals("You chose: Yes", model.answered.value)
+            assertNull(model.answerFailure.value)
+        }
+
+    @Test
+    fun an_answer_whose_reply_fails_but_whose_dialog_closed_is_answered() = modelTest {
         server.enqueue(dialogs(permission))
         model.dialogNamed("d1")
         eventually { open == listOf("d1") }
 
-        server.enqueue(MockResponse.Builder().code(502).body("""{"error":"bad gateway"}""").build())
+        server.enqueue(failure())
+        server.enqueue(dialogs())
         model.answer(model.dialogs.value[0], "allow")
-        eventually { failures.size == 1 && model.answering.value == null }
+        eventually { model.answering.value == null }
+        assertNull(model.answerFailure.value)
+        assertEquals(emptyList<String>(), open)
+        assertEquals("You chose: Yes", model.answered.value)
+    }
+
+    @Test
+    fun a_retry_refused_as_answered_after_a_failure_is_the_first_answer_landing() = modelTest {
+        server.enqueue(dialogs(permission))
+        model.dialogNamed("d1")
+        eventually { open == listOf("d1") }
+
+        server.enqueue(failure())
+        server.enqueue(dialogs(permission))
+        model.answer(model.dialogs.value[0], "deny", message = "no")
+        eventually { model.answerFailure.value != null && model.answering.value == null }
+
+        // Choosing again, unlike Retry, sends another choice: the first is what landed.
+        server.enqueue(refusedAnswered())
+        model.answer(model.dialogs.value[0], "allow")
+        eventually { open.isEmpty() && model.answering.value == null }
+        assertEquals("You chose: No \u2014 \u201cno\u201d", model.answered.value)
+        assertNull(model.notice.value)
+        assertNull(model.answerFailure.value)
+        assertEquals(4, server.requestCount)
+    }
+
+    @Test
+    fun an_unsure_answer_is_answered_once_its_dialog_closes() = modelTest {
+        server.enqueue(dialogs(permission))
+        model.dialogNamed("d1")
+        eventually { open == listOf("d1") }
+
+        server.enqueue(failure())
+        server.enqueue(failure())
+        model.answer(model.dialogs.value[0], "allow")
+        eventually { model.answerFailure.value != null && model.answering.value == null }
+        assertEquals(true, model.answerFailure.value?.unsure)
         assertEquals(listOf("d1"), open)
 
-        server.enqueue(MockResponse.Builder().body("""{"answered":true}""").build())
-        model.retryAnswer()
-        eventually { open.isEmpty() }
-        server.takeRequest()
-        val bodies = List(2) { server.takeRequest().body?.utf8() }
-        assertEquals(bodies[0], bodies[1])
+        model.dialogNamed(null)
+        assertNull(model.answerFailure.value)
         assertEquals("You chose: Yes", model.answered.value)
+        assertEquals(setOf("d1"), model.answeredIds.value)
+    }
+
+    @Test
+    fun an_answer_the_server_turned_down_is_not_taken_for_answered_when_its_dialog_closes() =
+        modelTest {
+            server.enqueue(dialogs(permission))
+            model.dialogNamed("d1")
+            eventually { open == listOf("d1") }
+
+            server.enqueue(
+                MockResponse.Builder().code(400).body("""{"error":"no such choice"}""").build()
+            )
+            model.answer(model.dialogs.value[0], "allow")
+            eventually { model.answerFailure.value != null && model.answering.value == null }
+            assertEquals(false, model.answerFailure.value?.unsure)
+            assertEquals("a refusal needs no read to confirm it", 2, server.requestCount)
+
+            model.dialogNamed(null)
+            assertNull(model.answerFailure.value)
+            assertNull(model.answered.value)
+        }
+
+    @Test
+    fun an_answer_stays_shown_while_items_held_are_sent_again_and_goes_with_a_new_one() =
+        modelTest {
+            server.enqueue(page(listOf("1"), before = null, after = "c1"))
+            val changed =
+                """{"project":"app","scope":"login","agent":"implementer",
+                "items":[{"id":"1","kind":"user","text":"running"}],"after":"c2"}"""
+            val next =
+                """{"project":"app","scope":"login","agent":"implementer",
+                "items":[{"id":"2","kind":"user","text":"done"}],"after":"c3"}"""
+            server.enqueue(
+                stream.response("snapshot" to SNAPSHOT, later = listOf("transcript" to changed))
+            )
+            model.start()
+            eventually { shown?.live == true }
+
+            server.enqueue(dialogs(permission))
+            model.dialogNamed("d1")
+            eventually { open == listOf("d1") }
+            server.enqueue(answered)
+            model.answer(model.dialogs.value[0], "allow")
+            eventually { model.answered.value != null }
+
+            stream.sendLater()
+            eventually { (shown?.conversation?.items?.single() as? Item.User)?.text == "running" }
+            assertEquals("You chose: Yes", model.answered.value)
+
+            server.enqueue(stream.response("snapshot" to SNAPSHOT, "transcript" to next))
+            network.tryEmit(Unit)
+            eventually { ids == listOf("1", "2") }
+            assertNull(model.answered.value)
+        }
+
+    @Test
+    fun an_answer_whose_connection_drops_before_the_reply_is_answered_once_its_dialog_closed() =
+        modelTest {
+            server.enqueue(dialogs(permission))
+            model.dialogNamed("d1")
+            eventually { open == listOf("d1") }
+
+            server.enqueue(
+                answered.newBuilder().onResponseStart(SocketEffect.CloseSocket()).build()
+            )
+            server.enqueue(dialogs())
+            model.answer(model.dialogs.value[0], "allow")
+            eventually { model.answering.value == null }
+            assertNull(model.answerFailure.value)
+            assertEquals("You chose: Yes", model.answered.value)
+        }
+
+    @Test
+    fun a_dialog_closing_while_a_failed_answer_is_checked_leaves_no_failure() = modelTest {
+        server.enqueue(dialogs(permission))
+        model.dialogNamed("d1")
+        eventually { open == listOf("d1") }
+
+        server.enqueue(failure())
+        server.enqueue(
+            dialogs(permission).newBuilder().headersDelay(500, TimeUnit.MILLISECONDS).build()
+        )
+        model.answer(model.dialogs.value[0], "allow")
+        eventually { server.requestCount == 3 }
+        model.dialogNamed(null)
+        eventually { model.answering.value == null }
+        assertNull(model.answerFailure.value)
+        assertEquals("You chose: Yes", model.answered.value)
+    }
+
+    @Test
+    fun a_server_serving_only_its_oldest_moving_on_to_another_closed_the_one_answered() =
+        modelTest {
+            preList(MockResponse.Builder().body(permission).build())
+            model.dialogNamed("d1")
+            eventually { open == listOf("d1") }
+
+            server.enqueue(failure())
+            preList(MockResponse.Builder().body(plan).build())
+            model.answer(model.dialogs.value[0], "allow")
+            eventually { model.answering.value == null && server.requestCount == 5 }
+            assertNull(model.answerFailure.value)
+            assertEquals("You chose: Yes", model.answered.value)
+        }
+
+    @Test
+    fun naming_another_held_dialog_reads_whether_a_failed_answer_landed() = modelTest {
+        server.enqueue(dialogs(permission, plan))
+        model.dialogNamed("d2")
+        eventually { open == listOf("d1", "d2") }
+
+        server.enqueue(failure())
+        server.enqueue(dialogs(permission, plan))
+        model.answer(model.dialogs.value[1], "keep-planning")
+        eventually { model.answerFailure.value != null && model.answering.value == null }
+
+        server.enqueue(dialogs(permission))
+        model.dialogNamed("d1")
+        eventually { open == listOf("d1") }
+        assertNull(model.answerFailure.value)
+        assertEquals("You chose: No", model.answered.value)
     }
 
     @Test
