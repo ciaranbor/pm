@@ -68,32 +68,37 @@ fn line(body: Body) -> Option<String> {
     })
 }
 
-/// Markdown `text` as one line of plain words: each line without its
-/// quote, heading or list marker, bold and code ticks dropped, the lines
-/// joined by a space.
+/// Markdown `text` as one line of plain words: its text and code spans
+/// without their markup (a link keeps only its text), the blocks joined by
+/// a space.
 fn plain_line(text: &str) -> String {
-    let words: Vec<&str> = text
-        .lines()
-        .map(|line| {
-            let line = line.trim_start().trim_start_matches('>').trim_start();
-            let hashes = line.trim_start_matches('#');
-            let line = match hashes.strip_prefix(' ') {
-                Some(heading) if hashes.len() < line.len() => heading,
-                _ => line,
-            };
-            let numbered = line.trim_start_matches(|c: char| c.is_ascii_digit());
-            line.strip_prefix("- ")
-                .or_else(|| line.strip_prefix("* "))
-                .or_else(|| {
-                    (numbered.len() < line.len())
-                        .then(|| numbered.strip_prefix(". "))
-                        .flatten()
-                })
-                .unwrap_or(line)
-        })
-        .flat_map(str::split_whitespace)
-        .collect();
-    words.join(" ").replace("**", "").replace('`', "")
+    use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
+    let mut out = String::new();
+    let options = Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH;
+    for event in Parser::new_ext(text, options) {
+        match event {
+            Event::Text(s) | Event::Code(s) | Event::Html(s) | Event::InlineHtml(s) => {
+                out.push_str(&s)
+            }
+            Event::Start(
+                Tag::Emphasis
+                | Tag::Strong
+                | Tag::Strikethrough
+                | Tag::Link { .. }
+                | Tag::Image { .. },
+            )
+            | Event::End(
+                TagEnd::Emphasis
+                | TagEnd::Strong
+                | TagEnd::Strikethrough
+                | TagEnd::Link
+                | TagEnd::Image,
+            ) => {}
+            Event::SoftBreak | Event::HardBreak | Event::Start(_) | Event::End(_) => out.push(' '),
+            _ => {}
+        }
+    }
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 #[cfg(test)]
@@ -237,6 +242,18 @@ mod tests {
         assert_eq!(
             plain_line("#{session} #42 opens\n1. #7 first\n2024 was a year"),
             "#{session} #42 opens #7 first 2024 was a year"
+        );
+        assert_eq!(
+            plain_line(
+                "A *quick* __fix__ to **log**in, see [the docs](https://x.y/z).\n- a\n  - b"
+            ),
+            "A quick fix to login, see the docs. a b"
+        );
+        assert_eq!(
+            plain_line(
+                "~~old~~ new ![a chart](c.png) of Vec<String> <b>here</b>\n\n| k | v |\n|---|---|\n| a | 1 |"
+            ),
+            "old new a chart of Vec<String> <b>here</b> k v a 1"
         );
     }
 }
