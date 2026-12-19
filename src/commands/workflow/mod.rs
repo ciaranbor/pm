@@ -2,7 +2,9 @@
 //!
 //! - `show` prints the scope's active `workflow.md` plus the appended
 //!   `## Status and summary` guidance (so agents see it through the command
-//!   they actually run), and in a shipping feature the `shipping` section.
+//!   they actually run), which names the summary owner from the workflow's
+//!   `summary_owner`, the one record of it, and in a shipping feature the
+//!   `shipping` section.
 //!   Used by the bundled
 //!   `pm-workflow` skill so agents can discover their scope's routing
 //!   at the start of every turn.
@@ -23,7 +25,7 @@ mod shipping;
 /// reaches the agents through the channel they actually use. Lives here
 /// (not in each `workflow.md`) to keep a single source of truth rather than
 /// duplicating the rule across every bundled workflow.
-const SUMMARY_GUIDANCE: &str = "\
+const STATUS_GUIDANCE: &str = "\
 ## Status and summary
 
 Put every decision about this feature to the user in your own session,
@@ -31,15 +33,22 @@ never through `main`. While you wait, run
 `pm feat status blocked -m \"<what you need>\"`. Their reply sets it back to
 wip on its own; if it is still blocked once they have answered
 (`pm feat status` shows it), run `pm feat status wip`.
+";
 
-If the active workflow names you the summary owner, write the summary at the
+/// What the summary owner does, following its name, before
+/// [`SUMMARY_CONTENT`].
+const SUMMARY_WRITING: &str = "\
+writes the summary at the
 path `pm feat summary path` prints, editing it like any other file. It is
 kept in pm state, never in the worktree, for `main`, which never saw the
 feature, to triage after the branch is gone. If git history, the code, or
 the merge already records something, leave it out; if it would be lost with
 the branch, write it down. Not a running log: write it when you know what
 the work leaves behind, and add to it if more emerges.
+";
 
+/// What a summary holds: the owner writes to it, `main` reviews against it.
+const SUMMARY_CONTENT: &str = "\
 Open the summary with one or two plain sentences on a single unwrapped line,
 before any heading, saying what the feature is and what it changed or found.
 Write them for someone who doesn't know this project: describe things in
@@ -55,7 +64,10 @@ the name *is* the change. Then cover, in order of value:
 Leave out review rounds and approvals, status lines, test counts or tool
 output, file-by-file change lists, smoke-test walkthroughs, and narration of
 how the work went (the baseline's `## Comments and docs` rule).
+";
 
+/// When the summary owner marks the feature ready, after [`SUMMARY_CONTENT`].
+const SUMMARY_READY: &str = "\
 `pm feat status ready` means the work is done and reviewed and no decision
 waits on the user. The summary owner runs it; pm tells `main` once no agent
 of the team is busy, and `main` may message you about gaps: reply to it. Put
@@ -65,6 +77,22 @@ anything worth keeping. Run it again after every substantive summary change
 decides whether `main` needs telling. Before more work, run
 `pm feat status wip`. Message `main` only to answer its messages.
 ";
+
+/// [`STATUS_GUIDANCE`], then the summary guidance for the workflow's
+/// summary `owner`. A feature workflow naming none has no summary; `main`'s
+/// (`in_main`) has none either but reviews summaries, so gets their content.
+fn summary_guidance(owner: Option<&str>, in_main: bool) -> String {
+    match owner {
+        Some(owner) => format!(
+            "{STATUS_GUIDANCE}\nThe summary owner, `{owner}`, \
+             {SUMMARY_WRITING}\n{SUMMARY_CONTENT}\n{SUMMARY_READY}"
+        ),
+        None if in_main => format!("{STATUS_GUIDANCE}\n{SUMMARY_CONTENT}"),
+        None => format!(
+            "{STATUS_GUIDANCE}\nThis workflow names no summary owner, so no one writes a summary.\n"
+        ),
+    }
+}
 
 /// Resolve the active workflow for the current scope and return its
 /// `workflow.md` content. Returns `Ok(None)` for a feature created without
@@ -88,6 +116,7 @@ pub fn show(project_root: &Path, scope: &str) -> Result<Option<String>> {
             );
         }
     };
+    let def = WorkflowDef::load(project_root, &workflow_name)?;
     let mut body = std::fs::read_to_string(&md_path)?;
     // Append the status and summary guidance so it reaches whoever runs the
     // command. A single blank line separates it from the workflow's
@@ -96,7 +125,10 @@ pub fn show(project_root: &Path, scope: &str) -> Result<Option<String>> {
         body.push('\n');
     }
     body.push('\n');
-    body.push_str(SUMMARY_GUIDANCE);
+    body.push_str(&summary_guidance(
+        def.summary_owner.as_deref(),
+        scope == scope::MAIN,
+    ));
     if scope != scope::MAIN
         && crate::commands::ship_gate::applies(project_root, Some(&workflow_name))
     {

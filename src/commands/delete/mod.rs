@@ -49,7 +49,7 @@ fn check_all_features_safety(
             main_branch,
         )?;
 
-        let merged_head = merged_pr_head(&main_repo, &state.pr);
+        let merged_head = merged_pr_head(&main_repo, &state.pr, state.base_branch(main_branch));
         let pr_merged = merged_head.is_some();
 
         if report.has_uncommitted_changes {

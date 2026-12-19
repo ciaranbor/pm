@@ -92,6 +92,8 @@ pub struct PrMergeState {
     pub base_ref: String,
     /// The checks and commit statuses that failed, by name.
     pub failing_checks: Vec<String>,
+    /// The checks and commit statuses still running or waiting, by name.
+    pub pending_checks: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -123,12 +125,16 @@ pub fn pr_merge_state(repo_dir: &Path, pr: &str) -> Result<PrMergeState> {
     )?;
     let parsed: PrJson = serde_json::from_str(&output)
         .map_err(|e| PmError::Gh(format!("parse PR merge state: {e}")))?;
-    let failing_checks = parsed
-        .status_check_rollup
-        .iter()
-        .filter(|check| checks::outcome(check) == Outcome::Fail)
-        .map(checks::name)
-        .collect();
+    let named = |outcome: Outcome| {
+        parsed
+            .status_check_rollup
+            .iter()
+            .filter(|check| checks::outcome(check) == outcome)
+            .map(checks::name)
+            .collect()
+    };
+    let failing_checks = named(Outcome::Fail);
+    let pending_checks = named(Outcome::Pending);
     Ok(PrMergeState {
         state: parsed.state.to_uppercase(),
         is_draft: parsed.is_draft,
@@ -136,6 +142,7 @@ pub fn pr_merge_state(repo_dir: &Path, pr: &str) -> Result<PrMergeState> {
         head_oid: parsed.head_ref_oid,
         base_ref: parsed.base_ref_name,
         failing_checks,
+        pending_checks,
     })
 }
 
@@ -157,7 +164,7 @@ mod tests {
     use crate::gh::fake;
 
     #[test]
-    fn failing_checks_name_failed_runs_and_statuses_but_not_pending_or_passing_ones() {
+    fn checks_are_split_into_failing_and_pending_by_name() {
         let _gh = fake::install(|_| {
             Ok(r#"{"state":"OPEN","isDraft":false,"mergeable":"MERGEABLE",
                 "headRefOid":"abc","baseRefName":"main","statusCheckRollup":[
@@ -170,6 +177,7 @@ mod tests {
         });
         let pr = pr_merge_state(Path::new("."), "7").unwrap();
         assert_eq!(pr.failing_checks, ["test", "ci/legacy"]);
+        assert_eq!(pr.pending_checks, ["slow"]);
     }
 
     #[test]

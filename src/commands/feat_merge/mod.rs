@@ -212,8 +212,10 @@ fn pull_base(repo: &Path, tlog: &mut Option<TimingLog>) {
 /// own refusals, a branch with no PR must contain its base: a merge of one
 /// behind it would bring in base commits the feature was never checked
 /// against. One recorded merged is exempt, as `pm feat merge` merges it
-/// again whatever its base gained since. A PR's state is read from the PR
-/// poller's record, never from GitHub (the `github` module).
+/// again whatever its base gained since, and so is one its base's upstream
+/// contains, fetched before the branch is called behind. A PR's state is
+/// read from the PR poller's record, never from GitHub (the `github`
+/// module).
 pub fn blocker(project_root: &Path, projects_dir: &Path, name: &str) -> Result<Option<String>> {
     let plan = Plan::load(project_root, projects_dir, name)?;
     let checkout = match plan.check(false)? {
@@ -230,9 +232,17 @@ pub fn blocker(project_root: &Path, projects_dir: &Path, name: &str) -> Result<O
     if plan.state.status == FeatureStatus::Merged {
         return Ok(None);
     }
-    let on_top = git::branch_merged_into(repo, base, branch)?
-        || git::branch_merged_into(repo, branch, base)?;
-    Ok((!on_top).then(|| format!("Behind {base}: rebase first")))
+    if git::branch_merged_into(repo, base, branch)? || git::branch_merged_into(repo, branch, base)?
+    {
+        return Ok(None);
+    }
+    if let Some(upstream) = git::tracking_branch(repo, base)?
+        && git::fetch(repo).is_ok()
+        && git::branch_merged_into(repo, branch, &upstream)?
+    {
+        return Ok(None);
+    }
+    Ok(Some(format!("Behind {base}: rebase first")))
 }
 
 #[cfg(test)]

@@ -331,3 +331,53 @@ fn a_poll_that_cannot_ask_github_records_why_and_backs_off() {
     assert!(!due(&root, Timestamp::now() + INTERVAL));
     assert!(due(&root, Timestamp::now() + ERROR_BACKOFF));
 }
+
+#[test]
+fn a_ready_feature_is_announced_again_once_failing_checks_all_pass() {
+    let server = TestServer::new();
+    let dir = tempdir().unwrap();
+    let root = ship_project(dir.path(), &server, false, Some("implementer"));
+    std::fs::write(
+        crate::commands::feat_summary::path(&root, "login").unwrap(),
+        "notes",
+    )
+    .unwrap();
+    edit_feature(&root, |f| {
+        f.team.progress = crate::state::feature::Progress::Ready
+    });
+    assert_eq!(
+        ready_notice::mark_ready(&root, "login", Some("implementer"), server.name()).unwrap(),
+        ready_notice::Notice::Sent
+    );
+    let (_gh, reply) = github(&open("aaa", "MERGEABLE", &["test"]), "");
+    let main_inbox = || {
+        let dir = paths::messages_dir(&root);
+        let main = crate::state::scope::orchestrator(&root);
+        (1..)
+            .map_while(|n| {
+                messages::read_at(&dir, crate::state::scope::MAIN, &main, SENDER, n).unwrap()
+            })
+            .map(|m| m.body)
+            .collect::<Vec<_>>()
+    };
+    let pending = r#"[{"number":7,"headRefOid":"bbb","isDraft":false,"reviewDecision":"","mergeable":"MERGEABLE",
+        "statusCheckRollup":[{"name":"test","status":"IN_PROGRESS","conclusion":""}]}]"#;
+
+    run(&root, server.name()).unwrap();
+    *reply.borrow_mut() = pending.to_string();
+    run(&root, server.name()).unwrap();
+    assert!(main_inbox().is_empty());
+
+    let no_checks_yet = r#"[{"number":7,"headRefOid":"bbb","isDraft":false,"reviewDecision":"","mergeable":"MERGEABLE",
+        "statusCheckRollup":[]}]"#;
+    *reply.borrow_mut() = no_checks_yet.to_string();
+    run(&root, server.name()).unwrap();
+    assert!(main_inbox().is_empty());
+
+    *reply.borrow_mut() = open("bbb", "MERGEABLE", &[]);
+    run(&root, server.name()).unwrap();
+    run(&root, server.name()).unwrap();
+    let told = main_inbox();
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert!(told[0].contains("pass again after failing"), "{}", told[0]);
+}

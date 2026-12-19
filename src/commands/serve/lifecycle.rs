@@ -249,7 +249,7 @@ mod tests {
             &paths::messages_dir(&f.project),
             "main",
             "main",
-            "login@login",
+            crate::commands::feat_delete::END_SENDER,
             1,
         )
         .unwrap()

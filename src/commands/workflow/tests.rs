@@ -74,6 +74,27 @@ fn show_returns_md_content_when_feature_has_workflow() {
 }
 
 #[test]
+fn show_names_the_summary_owner_from_the_workflow_config() {
+    let (_dir, root) = setup_project_root();
+    write_workflow(
+        &root,
+        "owned",
+        "description = \"d\"\nagents = [\"implementer\"]\nsummary_owner = \"implementer\"\n",
+        "# owned\n",
+    );
+    write_workflow(&root, "unowned", "description = \"d\"\n", "# unowned\n");
+    let features = paths::features_dir(&root);
+    write_feature_state(&features, "a", Some("owned"));
+    write_feature_state(&features, "b", Some("unowned"));
+
+    let owned = show(&root, "a").unwrap().unwrap();
+    assert!(owned.contains("The summary owner, `implementer`, writes the summary"));
+    let unowned = show(&root, "b").unwrap().unwrap();
+    assert!(unowned.contains("names no summary owner"), "{unowned}");
+    assert!(!unowned.contains("`pm feat summary path`"), "{unowned}");
+}
+
+#[test]
 fn show_appends_summary_guidance_once() {
     let (_dir, root) = setup_project_root();
     // workflow.md with no trailing newline — guidance must still be
@@ -110,7 +131,10 @@ fn show_appends_shipping_guidance_only_in_a_shipping_project() {
 
     config.save(&pm_dir).unwrap();
     let plain = show(&root, "feat").unwrap().unwrap();
-    assert_eq!(plain, format!("# demo\n\n{SUMMARY_GUIDANCE}"));
+    assert_eq!(
+        plain,
+        format!("# demo\n\n{}", summary_guidance(None, false))
+    );
 
     config.github.ship = Some(true);
     config.save(&pm_dir).unwrap();
@@ -158,7 +182,10 @@ fn show_leaves_shipping_out_of_a_review_of_someone_elses_pr() {
     config.save(&paths::pm_dir(&root)).unwrap();
 
     let body = show(&root, "feat").unwrap().unwrap();
-    assert_eq!(body, format!("# review\n\n{SUMMARY_GUIDANCE}"));
+    assert_eq!(
+        body,
+        format!("# review\n\n{}", summary_guidance(None, false))
+    );
 }
 
 #[test]
@@ -181,6 +208,8 @@ fn show_in_main_scope_renders_the_orchestrator_workflow() {
 
     let body = show(&root, scope::MAIN).unwrap().unwrap();
     assert!(body.starts_with("# mine\n\n## Status and summary\n"));
+    assert!(body.contains("Open the summary with"), "{body}");
+    assert!(!body.contains("names no summary owner"), "{body}");
 }
 
 #[test]

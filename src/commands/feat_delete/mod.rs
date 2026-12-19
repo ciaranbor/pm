@@ -8,7 +8,7 @@ mod timing;
 
 pub use base::{MissingBase, base_scope};
 pub(crate) use cleanup::cleanup_feature_with_timing;
-pub use cleanup::{CleanupParams, Ended, Ending, cleanup_feature};
+pub use cleanup::{CleanupParams, END_SENDER, Ended, Ending, cleanup_feature};
 pub use safety::{SafetyReport, check_safety, merged_pr_head, unshipped};
 pub use timing::TimingLog;
 
@@ -64,7 +64,7 @@ pub fn feat_delete(
 
     // A PR merged on GitHub stands in for git's merged and pushed checks
     // (git can't see a squash merge), but only for the commits it has.
-    let merged_head = merged_pr_head(base_repo, &state.pr);
+    let merged_head = merged_pr_head(base_repo, &state.pr, base);
     let pr_merged = merged_head.is_some();
     if !force
         && let Some(head) = &merged_head

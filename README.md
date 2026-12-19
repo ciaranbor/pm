@@ -171,7 +171,7 @@ first of these that applies, most urgent first:
 |---|---|
 | `asking` | an agent's harness shows a dialog: a question, a permission prompt, a plan to approve, or a startup prompt (folder or hook trust, login) still up a minute after spawn; it stops that agent now, so it outranks even `blocked`, which may be old |
 | `blocked` | status `blocked`: an agent asked you a question |
-| `cleanup` | its PR merged, or it went stale: delete it |
+| `cleanup` | it merged, or it went stale: delete it |
 | `ready` | status `ready`, or PR approved, and no agent busy: merge it |
 | `dead` | an agent's window is gone from an open session, or its harness exited |
 | `unarmed` | an agent sits at its prompt where no message wakes it ([why](#agents-are-message-processors)) |
@@ -388,9 +388,10 @@ next.
 `pm feat pr create` / `edit` / `ready` and `pm feat sync` cover features
 that go through a GitHub PR. Such a feature's `pm feat merge` merges the PR
 on GitHub, then pulls the base and removes the PR's branch from the remote.
-It refuses a draft, closed or conflicting PR, one with failing checks or
-targeting another base, and one whose head isn't the local branch (push
-first). A PR already merged on GitHub, squashed or not, is only cleaned up,
+It refuses a draft, closed or conflicting PR, one with failing or still
+running checks or targeting another base, and one whose head isn't the
+local branch (push first). A PR already merged on GitHub into the
+feature's base, squashed or not, is only cleaned up,
 so a merge that stopped partway can just be run again. Cleanup deletes the
 local branch, so `pm feat merge`, `pm feat delete` and `pm delete` refuse
 while it has commits the merged PR lacks, and name them; this holds even for
@@ -426,7 +427,8 @@ PR as `pm feat sync` would, and shows a PR whose checks fail or that
 conflicts with its base as `ci-failing` or `conflicts`, never `ready`. It
 messages the feature's summary owner once per failure — again after a new
 push fails — and once per conflict, but not while the feature's session is
-closed; it never messages `main`. The summary owner is the workflow's
+closed. It messages `main` only to announce a `ready` feature again once
+its failing checks all pass. The summary owner is the workflow's
 `summary_owner` ([Workflows and agents](#workflows-and-agents)); `pm doctor`
 names a feature whose workflow has none, and a poll that could not reach
 GitHub.

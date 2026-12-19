@@ -150,7 +150,12 @@ fn delete_with_unmerged_commits_is_blocked() {
 fn merged_pr(
     server: &TestServer,
     dir: &Path,
-) -> (PathBuf, PathBuf, crate::gh::fake::Fake, Rc<RefCell<String>>) {
+) -> (
+    PathBuf,
+    PathBuf,
+    crate::gh::fake::Fake,
+    Rc<RefCell<crate::testing::MergedPr>>,
+) {
     let (project, projects_dir, _) = server.setup_project_with_feature_no_tmux(dir, "login");
     TestServer::add_feature_commit(&project, "login");
     let (gh, head) = TestServer::link_merged_pr(&project, "login", "7");
@@ -174,6 +179,31 @@ fn a_branch_wholly_in_its_merged_pr_is_deleted_though_git_sees_it_unmerged() {
     .unwrap();
 
     assert!(!FeatureState::exists(
+        &paths::features_dir(&project),
+        "login"
+    ));
+}
+
+#[test]
+fn a_pr_merged_into_another_base_does_not_stand_in_for_merged() {
+    let dir = tempdir().unwrap();
+    let server = TestServer::new();
+    let (project, projects_dir, _gh, pr) = merged_pr(&server, dir.path());
+    pr.borrow_mut().base = "develop".to_string();
+
+    let err = feat_delete(
+        &project,
+        &projects_dir,
+        "login",
+        false,
+        std::time::Duration::ZERO,
+        server.name(),
+    )
+    .unwrap_err()
+    .to_string();
+
+    assert!(err.contains("not merged into its base"), "{err}");
+    assert!(FeatureState::exists(
         &paths::features_dir(&project),
         "login"
     ));
@@ -226,7 +256,7 @@ fn a_merged_pr_head_this_clone_lacks_blocks_the_delete_until_fetched() {
     )
     .unwrap();
     TestServer::commit_file(&elsewhere, "update.txt", "update branch");
-    *head.borrow_mut() = git::branch_commit(&elsewhere, "login").unwrap().unwrap();
+    head.borrow_mut().head = git::branch_commit(&elsewhere, "login").unwrap().unwrap();
 
     let err = feat_delete(
         &project,

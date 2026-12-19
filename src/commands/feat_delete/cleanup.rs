@@ -87,6 +87,9 @@ pub enum Ending {
     DeletedEmpty,
 }
 
+/// Who the end notice is from: pm, as `main` never replies to it.
+pub const END_SENDER: &str = "no-reply-end";
+
 /// `main`'s notice that `name` ended, its triage trigger.
 fn ending_body(name: &str, ending: Ending, summary: Option<&Path>) -> String {
     let what = match ending {
@@ -218,9 +221,9 @@ pub(crate) fn cleanup_feature_with_timing(
                 &pm_dir.join("messages"),
                 scope::MAIN,
                 &scope::orchestrator(project_root),
-                params.name,
+                END_SENDER,
                 &ending_body(params.name, ending, summary.as_deref()),
-                Some(params.name),
+                None,
             )?;
         }
         Ok(())

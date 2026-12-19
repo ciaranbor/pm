@@ -61,6 +61,7 @@ pub use fake_harness::{
 pub use fake_opencode_server::{FakeOpenCodeServer, OpenCodeRequest};
 pub use fake_socket::FakeSocket;
 pub use home::test_home;
+pub(crate) use projects::MergedPr;
 pub use projects::bare_project;
 pub use tmux_server::{OwnServer, TestServer, server_socket_exists};
 

@@ -19,7 +19,8 @@ struct Pr {
     mergeable: &'static str,
     head: String,
     base: &'static str,
-    failing_check: Option<&'static str>,
+    /// Its one check run, as `(name, status, conclusion)`.
+    check: Option<(&'static str, &'static str, &'static str)>,
     /// What `gh pr merge` does: land the PR (squashed into the remote's
     /// main), queue it without landing, or land it and still fail.
     on_merge: OnMerge,
@@ -70,7 +71,7 @@ fn hub(server: &TestServer, allowed: &'static [&'static str]) -> (Hub, fake::Fak
         mergeable: "MERGEABLE",
         head: git::branch_commit(&main, "login").unwrap().unwrap(),
         base: "main",
-        failing_check: None,
+        check: None,
         on_merge: OnMerge::Land,
     }));
     let scratch = dir.path().join("scratch");
@@ -87,9 +88,10 @@ fn hub(server: &TestServer, allowed: &'static [&'static str]) -> (Hub, fake::Fak
                     "mergeable": pr.mergeable,
                     "headRefOid": pr.head,
                     "baseRefName": pr.base,
-                    "statusCheckRollup": pr.failing_check.map(|name| vec![serde_json::json!(
-                        {"__typename": "CheckRun", "name": name, "conclusion": "FAILURE"}
-                    )]).unwrap_or_default(),
+                    "statusCheckRollup": pr.check.map(|(name, status, conclusion)| vec![
+                        serde_json::json!({"__typename": "CheckRun", "name": name,
+                            "status": status, "conclusion": conclusion})
+                    ]).unwrap_or_default(),
                 })
                 .to_string()),
                 ["repo", "view", ..] => Ok(serde_json::json!({
@@ -222,14 +224,18 @@ fn a_pr_github_would_not_or_should_not_merge_is_refused_with_its_reason_and_noth
         .unwrap_err()
         .to_string()
     };
-    let cases: [(Break, &str); 6] = [
+    let cases: [(Break, &str); 7] = [
         (|pr| pr.state = "CLOSED", "is closed"),
         (|pr| pr.draft = true, "draft"),
         (|pr| pr.base = "develop", "targets 'develop'"),
         (|pr| pr.mergeable = "CONFLICTING", "conflicts with 'main'"),
         (
-            |pr| pr.failing_check = Some("test"),
+            |pr| pr.check = Some(("test", "COMPLETED", "FAILURE")),
             "checks are failing: test",
+        ),
+        (
+            |pr| pr.check = Some(("slow", "IN_PROGRESS", "")),
+            "checks are still running: slow",
         ),
         (|pr| pr.head = "0".repeat(40), "push the branch"),
     ];

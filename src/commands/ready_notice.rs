@@ -15,7 +15,10 @@
 //! feature is announced again only once `main` has sent its team a message
 //! since the last notice and the summary differs from the one that notice
 //! announced. After the feature has left ready for more work, a changed
-//! summary is announced whether or not `main` answered. The merge or delete
+//! summary is announced whether or not `main` answered. A ready feature
+//! whose PR's checks fail and then pass again is announced once more
+//! ([`reannounce`], from the PR poller), whatever its summary: the notice
+//! `main` had came before the failure. The merge or delete
 //! notice ([`super::feat_delete`]) is separate and always sent.
 //!
 //! The record of what was last sent is the scope's own runtime state
@@ -43,6 +46,17 @@ struct Due {
     /// The agent that marked the feature ready, which `main` can reply to;
     /// `None` when no agent did.
     agent: Option<String>,
+    /// Who sends it when no agent does, and why it is sent again; `None`
+    /// for a feature marked ready.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    again: Option<Again>,
+}
+
+/// A notice [`reannounce`] made due.
+#[derive(Serialize, Deserialize)]
+struct Again {
+    sender: String,
+    why: String,
 }
 
 /// The last notice sent.
@@ -108,12 +122,55 @@ pub fn mark_ready(
 
 /// Make a notice for `name` due, from `agent`, for [`deliver`] to send.
 pub fn make_due(project_root: &Path, name: &str, agent: Option<&str>) -> Result<()> {
-    let due = Due {
-        agent: agent.map(str::to_string),
-    };
+    write_due(
+        project_root,
+        name,
+        &Due {
+            agent: agent.map(str::to_string),
+            again: None,
+        },
+    )
+}
+
+/// Announce `name` to `main` again, as `sender` and saying `why`, if it is
+/// still ready: now if its team is idle, else once it is. A notice its
+/// marking made due is sent instead, as it is. Returns whether it is ready,
+/// so a notice is sent or due. What was last sent is left as it was:
+/// nothing in this notice asks `main` for a review or an answer.
+pub fn reannounce(
+    project_root: &Path,
+    name: &str,
+    sender: &str,
+    why: &str,
+    tmux_server: Option<&str>,
+) -> Result<bool> {
+    if TeamStatus::load(project_root, name)?.progress != Progress::Ready {
+        return Ok(false);
+    }
+    let due_path = runtime::scope_file(project_root, name, DUE)?;
+    let marked = read::<Due>(&due_path).is_some_and(|due| due.again.is_none());
+    if !marked {
+        let again = Again {
+            sender: sender.to_string(),
+            why: why.to_string(),
+        };
+        write_due(
+            project_root,
+            name,
+            &Due {
+                agent: None,
+                again: Some(again),
+            },
+        )?;
+    }
+    deliver(project_root, name, tmux_server)?;
+    Ok(true)
+}
+
+fn write_due(project_root: &Path, name: &str, due: &Due) -> Result<()> {
     crate::fs_utils::write_atomic(
         &runtime::scope_file(project_root, name, DUE)?,
-        &serde_json::to_vec(&due)?,
+        &serde_json::to_vec(due)?,
     )
 }
 
@@ -152,12 +209,18 @@ pub fn deliver(project_root: &Path, name: &str, tmux_server: Option<&str>) -> Re
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
         other => other?,
     }
-    let due = read::<Due>(&claimed).unwrap_or(Due { agent: None });
-    if let Err(e) = send(project_root, name, due.agent.as_deref()) {
+    let due = read::<Due>(&claimed).unwrap_or(Due {
+        agent: None,
+        again: None,
+    });
+    if let Err(e) = send(project_root, name, &due) {
         std::fs::rename(&claimed, &due_path)?;
         return Err(e);
     }
     std::fs::remove_file(&claimed)?;
+    if due.again.is_some() {
+        return Ok(true);
+    }
     let record = Sent {
         at: Timestamp::now(),
         summary: summary_hash(project_root, name),
@@ -170,27 +233,35 @@ pub fn deliver(project_root: &Path, name: &str, tmux_server: Option<&str>) -> Re
     Ok(true)
 }
 
-fn send(project_root: &Path, name: &str, agent: Option<&str>) -> Result<()> {
-    let sender = agent.map_or_else(messages::default_user_name, str::to_string);
+fn send(project_root: &Path, name: &str, due: &Due) -> Result<()> {
+    let sender = match (&due.agent, &due.again) {
+        (Some(agent), _) => agent.clone(),
+        (None, Some(again)) => again.sender.clone(),
+        (None, None) => messages::default_user_name(),
+    };
     messages::send_with_scope(
         &paths::messages_dir(project_root),
         scope::MAIN,
         &scope::orchestrator(project_root),
         &sender,
-        &body(project_root, name, agent.is_some()),
-        Some(name),
+        &body(project_root, name, due),
+        due.again.is_none().then_some(name),
     )?;
     Ok(())
 }
 
-/// The notice for `name`; `repliable` when an agent marked it ready.
-fn body(project_root: &Path, name: &str, repliable: bool) -> String {
+/// The notice `due` for `name`, repliable when an agent marked it ready.
+fn body(project_root: &Path, name: &str, due: &Due) -> String {
     let mut body = format!(
         "Feature '{name}' is ready: its work is done and waits on the user to merge or delete it. \
          Review its summary at {} for gaps; triage happens at merge or delete.",
         paths::summary_path(project_root, name).display()
     );
-    if repliable {
+    if let Some(again) = &due.again {
+        body.push(' ');
+        body.push_str(&again.why);
+    }
+    if due.agent.is_some() {
         body.push_str(" The team is still running; reply here with any follow-up questions.");
     }
     body
@@ -322,5 +393,75 @@ mod tests {
 
         assert_eq!(ready(&project, NO_SERVER), Notice::Sent);
         assert_eq!(notices(&project), 2);
+    }
+
+    fn reannounce_now(project: &Path, server: Option<&str>) -> bool {
+        reannounce(
+            project,
+            "login",
+            "no-reply-pr",
+            "Checks pass again.",
+            server,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn a_reannounce_tells_only_a_ready_feature_and_leaves_what_was_last_sent() {
+        let dir = tempdir().unwrap();
+        let (project, _, _) =
+            TestServer::new().setup_project_with_feature_no_tmux(dir.path(), "login");
+        write_summary(&project, "notes");
+        assert!(!reannounce_now(&project, NO_SERVER));
+        assert_eq!(notices(&project), 0);
+
+        assert_eq!(ready(&project, NO_SERVER), Notice::Sent);
+        messages::send_with_scope(
+            &paths::messages_dir(&project),
+            "login",
+            "implementer",
+            "main",
+            "what about X?",
+            Some(scope::MAIN),
+        )
+        .unwrap();
+        write_summary(&project, "notes, revised");
+        assert!(reannounce_now(&project, NO_SERVER));
+        assert_eq!(notices(&project), 2);
+        let again = messages::read_at(
+            &paths::messages_dir(&project),
+            scope::MAIN,
+            "main",
+            "no-reply-pr",
+            1,
+        )
+        .unwrap()
+        .unwrap();
+        assert!(again.body.ends_with("Checks pass again."), "{}", again.body);
+        assert_eq!(again.meta.sender_scope, None);
+
+        assert_eq!(ready(&project, NO_SERVER), Notice::Sent);
+    }
+
+    #[test]
+    fn a_reannounce_leaves_a_notice_the_marking_made_due() {
+        let server = TestServer::new();
+        let dir = tempdir().unwrap();
+        let (project, _, project_name) = server.setup_project_with_feature(dir.path(), "login");
+        let session = crate::tmux::session_name(&project_name, "login");
+        let reviewer = server.spawn_fake_agent(&project, &session, "login", "reviewer");
+        write_summary(&project, "notes");
+
+        assert_eq!(ready(&project, server.name()), Notice::Due);
+        assert!(reannounce_now(&project, server.name()));
+        server.tmux_stdout(&["kill-window", "-t", &reviewer]);
+        assert!(deliver(&project, "login", server.name()).unwrap());
+
+        assert_eq!(notices(&project), 1);
+        let dir = paths::messages_dir(&project);
+        let told = messages::read_at(&dir, scope::MAIN, "main", "implementer@login", 1)
+            .unwrap()
+            .unwrap();
+        assert!(told.body.contains("reply here"), "{}", told.body);
     }
 }

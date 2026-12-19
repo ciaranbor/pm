@@ -116,15 +116,15 @@ Design decisions you can't recover by reading the tree. Preserve them.
 - `main` is a dispatcher, not a relay: it starts features, then steps back.
 - Feature agents report to the user in their own session, not to `main`.
 - The summary (`.pm/summaries/`, edited in place) is the feature→project
-  channel, kept until `main` deletes it. `ready` asks `main` to review it
-  for gaps, never again for the same summary, nor within one ready period
-  before `main` has answered (`ready_notice`); the always-sent merge/delete
-  notice, naming which, is the sole triage trigger. `blocked` never messages `main`; nothing pm sends resets it.
+  channel, kept until `main` deletes it. `ready` asks `main` to review it for
+  gaps, never again for the same summary nor within one ready period before
+  `main` answered, unless its PR's checks recover (`ready_notice`); the always-sent
+  `no-reply-*` merge/delete notice, naming which, is the sole triage trigger. `blocked` never messages `main`; nothing pm sends resets it.
 - Team status and the PR-derived `status` are separate: sync can't clobber it.
   `main` has a team status too, `wip` or `blocked`, never `ready`, kept
   outside `features/` so main never lists as a feature.
-- Each feature workflow names the single summary owner; content guidance is
-  single-sourced in `pm workflow show`, never in defs, workflows, or skills.
+- A workflow's config, never its prose, names the single summary owner; `pm
+  workflow show` names it and alone holds the content guidance (not defs or skills).
 - The `feat new` brief is non-repliable: the agent has no `main` reply target.
 - A non-main scope's agents never edit `main/`: enforced per harness, at
   launch or by hook (`protected_dirs`), never by prose in a definition.

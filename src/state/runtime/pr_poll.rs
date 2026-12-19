@@ -59,6 +59,9 @@ pub struct PrWatch {
     /// Whether the conflict standing now was told.
     #[serde(default)]
     pub conflict_told: bool,
+    /// Checks have failed on the PR since its checks last all passed.
+    #[serde(default)]
+    pub ci_red: bool,
 }
 
 impl PrWatch {
