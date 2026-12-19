@@ -1616,7 +1616,7 @@ fn changes_made_from_an_agents_pane_reach_tmux_without_a_poll() {
         "send-keys",
         "-t",
         &window,
-        "PM_AGENT_NAME=reviewer pm harness hooks stop </dev/null >/dev/null 2>&1",
+        "PM_AGENT_NAME=reviewer pm harness hooks stop claude-code </dev/null >/dev/null 2>&1",
         "Enter",
     ]);
     until("the Stop hook's idle write", &|| state() == "idle");
@@ -1914,6 +1914,7 @@ fn the_install_script_installs_reinstalls_and_refuses_a_bad_checksum() {
             env!("CARGO_PKG_VERSION")
         )))
         .stdout(predicate::str::contains("run-shell 'pm tmux init'"))
+        .stdout(predicate::str::contains("Then run `pm onboard`"))
         .stderr(predicate::str::contains("is not on your PATH"));
     assert_eq!(std::fs::read(&installed).unwrap(), binary);
 
