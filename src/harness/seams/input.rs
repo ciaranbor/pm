@@ -4,7 +4,7 @@
 use std::path::Path;
 
 use crate::harness::{Harness, antigravity, claude_code, codex, opencode};
-use crate::state::runtime::{Answer, Dialog, DialogRecord};
+use crate::state::runtime::{Answer, Dialog, DialogRecord, WaitingKind};
 
 impl Harness {
     /// Whether the input line on this harness's `screen`, captured with its
@@ -54,6 +54,16 @@ impl Harness {
             Harness::Codex => codex::input::INTERRUPT_KEYS,
             Harness::OpenCode => opencode::input::INTERRUPT_KEYS,
             Harness::Antigravity => antigravity::input::INTERRUPT_KEYS,
+        }
+    }
+
+    /// The key that closes an open dialog of `kind` that takes an
+    /// interrupt's keys without ending the turn, so an interrupt must close
+    /// it first; `None` when an interrupt's keys reach the turn through it.
+    pub fn interrupt_held_by(self, kind: WaitingKind) -> Option<&'static str> {
+        match self {
+            Harness::ClaudeCode => claude_code::input::interrupt_held_by(kind),
+            Harness::Codex | Harness::OpenCode | Harness::Antigravity => None,
         }
     }
 
