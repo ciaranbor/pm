@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use super::fake_harness::window_path;
 use super::pty_budget::enforce_soft_cap;
-use super::reaper::reap_dead_test_servers;
+use super::reaper::{SANDBOX_TMUX_BASE, reap_dead_sandbox_servers, reap_dead_test_servers};
 use super::system_ptys::enforce_system_pty_cap;
 
 static TMUX_SERVER_COUNTER: AtomicU32 = AtomicU32::new(0);
@@ -25,9 +25,14 @@ pub(super) fn tmux_socket_dir() -> std::path::PathBuf {
         .ok()
         .filter(|d| !d.is_empty())
         .unwrap_or_else(|| "/tmp".to_string());
+    socket_dir_in(std::path::Path::new(&base))
+}
+
+/// The socket dir tmux uses under `TMUX_TMPDIR` `base`.
+pub(super) fn socket_dir_in(base: &std::path::Path) -> std::path::PathBuf {
     // Safety: getuid is always safe to call.
     let uid = unsafe { libc::getuid() };
-    std::path::PathBuf::from(base).join(format!("tmux-{uid}"))
+    base.join(format!("tmux-{uid}"))
 }
 
 /// atexit handler: kill the shared test server owned by this process, so
@@ -180,6 +185,7 @@ fn shared_server_name() -> &'static str {
     SHARED_SERVER_NAME.get_or_init(|| {
         super::guardian::guard_run();
         reap_dead_test_servers(&tmux_socket_dir());
+        reap_dead_sandbox_servers(std::path::Path::new(SANDBOX_TMUX_BASE));
 
         let pid = std::process::id();
         let name = format!("pm-test-{pid}");

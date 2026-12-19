@@ -2,8 +2,10 @@
 //! aborts a test run before leaked sessions exhaust the system's ptys.
 //! Shared with the sandbox tests (`tests/sandbox`), so it holds no tests.
 
-/// Shell command that kills every test server and unlinks its socket.
-pub const KILL_ALL_TEST_SERVERS: &str = r#"for s in /tmp/tmux-$(id -u)/pm-test-*; do tmux -L $(basename "$s") kill-server; rm -f "$s"; done"#;
+/// Shell command that kills every test server and sandbox server (each in
+/// its own `TMUX_TMPDIR`, `scripts/sandbox`) and unlinks its socket.
+/// `sh -c` so it runs as pasted into zsh, which aborts on an empty glob.
+pub const KILL_ALL_TEST_SERVERS: &str = r#"sh -c 'for s in /tmp/tmux-$(id -u)/pm-test-* /tmp/pm-test-tmux-*/tmux-$(id -u)/pm-test-*; do [ -e "$s" ] || continue; tmux -S "$s" kill-server; rm -f "$s"; case $s in /tmp/pm-test-tmux-*) rmdir "${s%/*}" "${s%/*/*}" 2>/dev/null;; esac; done; true'"#;
 
 /// The system's pty limit and how many ptys are allocated now, or `None`
 /// where either cannot be read.

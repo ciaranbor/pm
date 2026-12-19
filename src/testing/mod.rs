@@ -19,14 +19,14 @@
 //!   gone, by pid or by a pid reused since. A socket is unlinked only once no
 //!   server listens on it: a server whose socket is deleted keeps running,
 //!   unreachable. A `scripts/sandbox` named after a dead pid loses its
-//!   server here, but processes it started outside tmux are
-//!   `scripts/sandbox prune`'s.
+//!   server here (found in its own `TMUX_TMPDIR`), but processes it
+//!   started outside tmux are `scripts/sandbox prune`'s.
 //!
 //! Every session consumes a pty, so [`TestServer::new`] aborts the run once
 //! the system-wide count reaches a budget below the system's limit, and
 //! `.cargo/config.toml` caps runs at 4 threads. A budget failure means leaked
 //! sessions. To recover from a runaway run, kill its server with
-//! `tmux -L pm-test-<pid> kill-server`, or every test server with
+//! `tmux -L pm-test-<pid> kill-server`, or every test and sandbox server with
 //! [`KILL_ALL_TEST_SERVERS`](system_ptys::KILL_ALL_TEST_SERVERS).
 use std::sync::RwLock;
 

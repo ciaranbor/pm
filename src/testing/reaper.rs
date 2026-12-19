@@ -1,7 +1,12 @@
 //! Killing the test servers of test binaries that died without cleaning up.
 
 use super::owner::spawner_is_gone;
-use super::tmux_server::kill_server_at;
+use super::tmux_server::{kill_server_at, socket_dir_in};
+use crate::process::pid_alive;
+
+/// Where `scripts/sandbox` puts each sandbox's own `TMUX_TMPDIR`,
+/// `pm-test-tmux-<name>`.
+pub(super) const SANDBOX_TMUX_BASE: &str = "/tmp";
 
 /// The pid of the tmux server on `socket`.
 fn server_pid(socket: &std::path::Path) -> Option<u32> {
@@ -17,13 +22,15 @@ fn server_pid(socket: &std::path::Path) -> Option<u32> {
 
 /// Kill the server on every `pm-test-<pid>[-<suffix>]` socket in `dir`
 /// whose test binary is gone, and unlink the socket once nothing listens
-/// on it. Ignores the current process's own sockets and other names.
-pub(super) fn reap_dead_test_servers(dir: &std::path::Path) {
+/// on it, and whether it unlinked any. Ignores the current process's own
+/// sockets and other names.
+pub(super) fn reap_dead_test_servers(dir: &std::path::Path) -> bool {
     let entries = match std::fs::read_dir(dir) {
         Ok(e) => e,
-        Err(_) => return,
+        Err(_) => return false,
     };
     let self_pid = std::process::id();
+    let mut reaped = false;
     for entry in entries.flatten() {
         let fname = match entry.file_name().into_string() {
             Ok(s) => s,
@@ -44,7 +51,42 @@ pub(super) fn reap_dead_test_servers(dir: &std::path::Path) {
         }
         let socket = entry.path();
         if spawner_is_gone(pid, || server_pid(&socket)) && kill_server_at(&socket) {
-            let _ = std::fs::remove_file(socket);
+            reaped |= std::fs::remove_file(socket).is_ok();
+        }
+    }
+    reaped
+}
+
+/// [`reap_dead_test_servers`] in the `TMUX_TMPDIR` of every sandbox in
+/// `base` named after a pid, `pm-test-tmux-<pid>[-<suffix>]`, removing
+/// the dir once it is empty and its run gone. A sandbox under another
+/// name is `scripts/sandbox prune`'s.
+pub(super) fn reap_dead_sandbox_servers(base: &std::path::Path) {
+    let Ok(entries) = std::fs::read_dir(base) else {
+        return;
+    };
+    let self_pid = std::process::id();
+    for entry in entries.flatten() {
+        let fname = entry.file_name();
+        let Some(sandbox) = fname.to_str().and_then(|n| n.strip_prefix("pm-test-tmux-")) else {
+            continue;
+        };
+        let Some(pid) = sandbox
+            .split('-')
+            .next()
+            .and_then(|p| p.parse::<u32>().ok())
+        else {
+            continue;
+        };
+        if pid == self_pid {
+            continue;
+        }
+        let sockets = socket_dir_in(&entry.path());
+        // A live pid's sandbox may be mid-`up`, its dir made but not yet
+        // its socket, so an empty dir goes only once its run is known gone.
+        if reap_dead_test_servers(&sockets) || !pid_alive(pid) {
+            let _ = std::fs::remove_dir(&sockets);
+            let _ = std::fs::remove_dir(entry.path());
         }
     }
 }
@@ -115,7 +157,7 @@ pub(super) mod test_support {
 mod tests {
     use super::test_support::{PrivateServer, private_socket_dir};
     use super::*;
-    use crate::process::pid_alive;
+    use crate::testing::tmux_server::socket_dir_in;
     use std::process::Command;
 
     fn dead_pid() -> u32 {
@@ -189,6 +231,43 @@ mod tests {
         reap_dead_test_servers(dir.path());
 
         assert!(live.running(), "reaper killed a live-pid server");
+    }
+
+    /// A sandbox's server in its own `TMUX_TMPDIR` under `base`, as
+    /// `scripts/sandbox up` lays it out.
+    fn sandbox_server(base: &std::path::Path, name: &str) -> PrivateServer {
+        let sockets = socket_dir_in(&base.join(format!("pm-test-tmux-{name}")));
+        std::fs::create_dir_all(&sockets).unwrap();
+        PrivateServer::start(&sockets, &format!("pm-test-{name}"))
+    }
+
+    #[test]
+    fn reaper_kills_a_dead_runs_sandbox_server_and_removes_its_dir() {
+        let base = private_socket_dir();
+        let pid = dead_pid();
+        let leaked = sandbox_server(base.path(), &format!("{pid}-tmux-guard"));
+
+        reap_dead_sandbox_servers(base.path());
+
+        assert!(
+            !leaked.running(),
+            "reaper left the sandbox's server running"
+        );
+        let dir = base.path().join(format!("pm-test-tmux-{pid}-tmux-guard"));
+        assert!(!dir.exists(), "reaper left the sandbox's tmux dir");
+    }
+
+    #[test]
+    fn reaper_preserves_a_live_runs_sandbox_and_a_named_one() {
+        let base = private_socket_dir();
+        let guard = ChildGuard::sleep();
+        let live = sandbox_server(base.path(), &guard.0.id().to_string());
+        let named = sandbox_server(base.path(), "default");
+
+        reap_dead_sandbox_servers(base.path());
+
+        assert!(live.running(), "reaper killed a live run's sandbox server");
+        assert!(named.running(), "reaper killed a named sandbox's server");
     }
 
     #[test]
