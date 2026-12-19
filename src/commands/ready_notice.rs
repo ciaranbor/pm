@@ -37,6 +37,10 @@ use crate::state::paths;
 use crate::state::runtime;
 use crate::state::scope::{self, TeamStatus};
 
+/// The sender of a notice for a feature marked ready by no agent, as from
+/// a shell: there is no one for `main` to reply to.
+pub const SENDER: &str = "no-reply-ready";
+
 const DUE: &str = ".ready-notice-due";
 const SENT: &str = ".ready-notice-sent";
 
@@ -237,7 +241,7 @@ fn send(project_root: &Path, name: &str, due: &Due) -> Result<()> {
     let sender = match (&due.agent, &due.again) {
         (Some(agent), _) => agent.clone(),
         (None, Some(again)) => again.sender.clone(),
-        (None, None) => messages::default_user_name(),
+        (None, None) => SENDER.to_string(),
     };
     messages::send_with_scope(
         &paths::messages_dir(project_root),
@@ -245,7 +249,7 @@ fn send(project_root: &Path, name: &str, due: &Due) -> Result<()> {
         &scope::orchestrator(project_root),
         &sender,
         &body(project_root, name, due),
-        due.again.is_none().then_some(name),
+        due.agent.is_some().then_some(name),
     )?;
     Ok(())
 }
@@ -393,6 +397,29 @@ mod tests {
 
         assert_eq!(ready(&project, NO_SERVER), Notice::Sent);
         assert_eq!(notices(&project), 2);
+    }
+
+    #[test]
+    fn a_feature_marked_ready_by_no_agent_is_announced_by_pm_with_no_reply_invited() {
+        let dir = tempdir().unwrap();
+        let (project, _, _) =
+            TestServer::new().setup_project_with_feature_no_tmux(dir.path(), "login");
+        write_summary(&project, "notes");
+
+        let notice = feat_status(&project, "login", Progress::Ready, None, None, NO_SERVER);
+
+        assert_eq!(notice.unwrap(), Some(Notice::Sent));
+        let sent = messages::read_at(
+            &paths::messages_dir(&project),
+            scope::MAIN,
+            "main",
+            SENDER,
+            1,
+        )
+        .unwrap()
+        .unwrap();
+        assert!(!sent.body.contains("reply here"), "{}", sent.body);
+        assert_eq!(sent.meta.sender_scope, None);
     }
 
     fn reannounce_now(project: &Path, server: Option<&str>) -> bool {

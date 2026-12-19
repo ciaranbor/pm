@@ -6,8 +6,9 @@
 //! it, and pm signals only that group, never processes found by name.
 //! Being out of the terminal's foreground group, it would not see a
 //! Ctrl-C that kills pm, so pm's SIGINT, SIGTERM and SIGHUP kill every
-//! running call's group before taking their default action; a server pm
-//! keeps up across calls is guarded the same way. A call's output is read
+//! running call's group before taking their default action (`signals.rs`
+//! has how a blocking hook catches them instead); a server pm keeps up
+//! across calls is guarded the same way. A call's output is read
 //! on threads never joined past the limit, since such a process can hold
 //! the pipes open after the call itself has exited.
 
@@ -15,10 +16,14 @@ use std::io::Read;
 use std::os::unix::process::CommandExt;
 use std::process::{Child, Command, ExitStatus, Output, Stdio};
 use std::sync::atomic::{AtomicI32, Ordering};
-use std::sync::{Once, mpsc};
+use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use crate::error::{PmError, Result};
+
+pub(crate) mod signals;
+
+pub(crate) use signals::{catch_signals, ignore_hangup};
 
 const POLL: Duration = Duration::from_millis(20);
 
@@ -104,7 +109,7 @@ pub(crate) struct Guarded {
 
 impl Guarded {
     pub(crate) fn spawn(command: &mut Command) -> std::io::Result<Self> {
-        install_signal_handlers();
+        signals::guard();
         let child = command.process_group(0).spawn()?;
         let _running = Running::register(child.id() as libc::pid_t);
         Ok(Self { child, _running })
@@ -142,37 +147,8 @@ impl Drop for Running {
     }
 }
 
-const FATAL_SIGNALS: [libc::c_int; 3] = [libc::SIGINT, libc::SIGTERM, libc::SIGHUP];
-
-fn install_signal_handlers() {
-    static INSTALLED: Once = Once::new();
-    INSTALLED.call_once(|| {
-        for signal in FATAL_SIGNALS {
-            install_signal_handler(signal);
-        }
-    });
-}
-
-/// Catch `signal` with [`on_fatal_signal`], unless pm was started ignoring
-/// it (`nohup`'s SIGHUP): it would not have ended pm, so it must not now.
-fn install_signal_handler(signal: libc::c_int) {
-    // SAFETY: a zeroed sigaction is a valid out-parameter for reading the
-    // current disposition; the handler makes only async-signal-safe calls.
-    unsafe {
-        let mut current: libc::sigaction = std::mem::zeroed();
-        if libc::sigaction(signal, std::ptr::null(), &mut current) == 0
-            && current.sa_sigaction == libc::SIG_IGN
-        {
-            return;
-        }
-        libc::signal(
-            signal,
-            on_fatal_signal as extern "C" fn(libc::c_int) as libc::sighandler_t,
-        );
-    }
-}
-
-extern "C" fn on_fatal_signal(signal: libc::c_int) {
+/// SIGKILL every running call's group: async-signal-safe.
+fn kill_running() {
     for slot in &RUNNING {
         let group = slot.load(Ordering::SeqCst);
         if group != 0 {
@@ -181,12 +157,6 @@ extern "C" fn on_fatal_signal(signal: libc::c_int) {
                 libc::kill(-group, libc::SIGKILL);
             }
         }
-    }
-    // SAFETY: signal(2) and raise(3) are async-signal-safe; the default
-    // action then ends pm as the signal would have.
-    unsafe {
-        libc::signal(signal, libc::SIG_DFL);
-        libc::raise(signal);
     }
 }
 
@@ -213,34 +183,6 @@ fn read_to_end(pipe: Option<impl Read + Send + 'static>) -> mpsc::Receiver<Vec<u
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// Dispositions are process-wide, so this runs in a forked child that
-    /// makes only async-signal-safe calls.
-    #[test]
-    fn a_signal_pm_was_started_ignoring_stays_ignored() {
-        // SAFETY: the child calls only signal(2) and _exit(2).
-        let pid = unsafe { libc::fork() };
-        if pid == 0 {
-            let ok = unsafe {
-                libc::signal(libc::SIGHUP, libc::SIG_IGN);
-                install_signal_handler(libc::SIGHUP);
-                let ignored = libc::signal(libc::SIGHUP, libc::SIG_DFL) == libc::SIG_IGN;
-                install_signal_handler(libc::SIGHUP);
-                let caught = libc::signal(libc::SIGHUP, libc::SIG_DFL)
-                    == on_fatal_signal as extern "C" fn(libc::c_int) as libc::sighandler_t;
-                ignored && caught
-            };
-            unsafe { libc::_exit(i32::from(!ok)) };
-        }
-        assert!(pid > 0, "fork failed");
-        let mut status = 0;
-        // SAFETY: waiting on the child just forked.
-        assert_eq!(unsafe { libc::waitpid(pid, &mut status, 0) }, pid);
-        assert!(
-            libc::WIFEXITED(status) && libc::WEXITSTATUS(status) == 0,
-            "status {status}"
-        );
-    }
 
     fn sh(script: &str) -> Command {
         let mut command = Command::new("sh");

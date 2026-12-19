@@ -11,14 +11,18 @@ instruction, then step back. Don't expect or solicit progress reports;
 feature only on these notices about its summary
 (`../.pm/summaries/<feature>.md`):
 
-- **"Feature 'X' is ready"**: the team is still running. Review the
-  summary against the guidance below and reply to the sender about any
-  gaps. A decision left open is the user's to make in the feature's
-  session: tell the sender so, and don't raise it with the user here.
-  Don't triage yet. A repeated ready means the summary changed, or the
-  PR's checks pass again after failing, which needs no new review. If the
-  feature has already ended (its end notice is queued too, or it is not in
-  `pm feat list`), go straight to triage.
+- **"Feature 'X' is ready"**: review the summary against the guidance
+  below; don't triage yet. Who sent it says who hears about gaps:
+  - an agent of the team, which is still running: reply to it. A
+    decision left open is the user's to make in the feature's session:
+    tell the sender so, and don't raise it with the user here.
+  - pm, with no one to reply to, as the feature was marked ready outside
+    any agent: raise the gaps with the user here.
+  - pm, because the PR's checks pass again after failing: no new review.
+
+  A repeated ready means the summary changed. If the feature has already
+  ended (its end notice is queued too, or it is not in `pm feat list`),
+  go straight to triage.
 - **"Feature 'X' was merged" / "was deleted …"**, from pm, with no one to
   reply to: triage the summary immediately, whether or not it was ready,
   then propose the next queued item in the information store to the user.

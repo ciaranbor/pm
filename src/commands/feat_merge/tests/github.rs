@@ -406,6 +406,35 @@ fn a_feature_recorded_merged_at_its_pr_s_head_is_cleaned_up() {
 }
 
 #[test]
+fn a_feature_recorded_merged_is_kept_unless_its_pr_merged_into_its_base() {
+    let cases: [(Break, &str); 2] = [
+        (|pr| pr.state = "CLOSED", "PR #7 is closed on GitHub"),
+        (|pr| pr.base = "release", "merged into 'release'"),
+    ];
+    for (change, refusal) in cases {
+        let server = TestServer::new();
+        let (hub, _gh) = hub(&server, &["squash"]);
+        merged_and_synced(&hub);
+        change(&mut hub.pr.borrow_mut());
+
+        let err = feat_merge(
+            &hub.project,
+            &hub.registry,
+            "login",
+            false,
+            std::time::Duration::ZERO,
+            server.name(),
+        )
+        .unwrap_err()
+        .to_string();
+
+        assert!(err.contains(refusal), "{err}");
+        assert!(hub.project.join("login").exists());
+        assert!(git::branch_exists(&hub.main, "login").unwrap());
+    }
+}
+
+#[test]
 fn a_remote_branch_github_already_deleted_is_no_warning() {
     let server = TestServer::new();
     let (hub, _gh) = hub(&server, &["squash"]);

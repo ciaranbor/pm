@@ -117,15 +117,12 @@ pub(super) fn supervise<S>(
 
 static SIGNAL: AtomicI32 = AtomicI32::new(0);
 
-extern "C" fn on_signal(signal: libc::c_int) {
+extern "C" fn on_signal(signal: libc::c_int, _: *mut libc::siginfo_t, _: *mut libc::c_void) {
     SIGNAL.store(signal, Ordering::SeqCst);
 }
 
 /// Record SIGHUP, SIGTERM and SIGINT for [`supervise`] instead of dying of
 /// them.
 pub(super) fn catch_signals() {
-    for signal in [libc::SIGHUP, libc::SIGTERM, libc::SIGINT] {
-        // SAFETY: the handler only stores to an atomic.
-        unsafe { libc::signal(signal, on_signal as *const () as libc::sighandler_t) };
-    }
+    crate::bounded::catch_signals(Some(on_signal));
 }
