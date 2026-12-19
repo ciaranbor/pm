@@ -118,6 +118,24 @@ mod tests {
     }
 
     #[test]
+    fn an_agent_whose_ask_ends_within_the_grace_cancels_only_its_own() {
+        let grace = Duration::from_secs(10);
+        let start = Instant::now();
+        let mut queue = Queue::new(grace);
+        queue.take(vec![asking("qa"), asking("reviewer")], Vec::new(), start);
+        let qa_done = Ended {
+            agent: Some("qa".into()),
+            ..ended(AttentionKind::Asking)
+        };
+        let later = start + Duration::from_secs(5);
+        assert!(queue.take(Vec::new(), vec![qa_done], later).is_empty());
+        assert_eq!(
+            queue.due(start + grace),
+            [Outgoing::Begun(asking("reviewer"))]
+        );
+    }
+
+    #[test]
     fn a_need_outlasting_the_grace_is_pushed_then_its_end() {
         let grace = Duration::from_secs(10);
         let start = Instant::now();

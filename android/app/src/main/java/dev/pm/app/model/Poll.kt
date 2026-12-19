@@ -3,11 +3,11 @@ package dev.pm.app.model
 /**
  * What a poll of the snapshot alerts, for a phone no push reaches: the alerts `pm serve` would have
  * pushed since the last poll, by the server's rule (`attention/transition.rs`). A scope alerts as
- * its attention, the top-ranked kind it needs, enters asking, blocked or ready (a `main` only
- * asking or blocked), once per episode of that kind: while the kind's condition holds
- * ([PushedTransition.holds]) it does not alert again, even after something outranking it passes. A
- * kind outranked as it begins alerts later, once it is the scope's attention. A busy agent holds a
- * ready feature's attention back, and so its alert. An agent alerts as it dies.
+ * its attention, the top-ranked kind it needs, enters blocked or ready (a `main` only blocked),
+ * once per episode of that kind: while the kind's condition holds ([PushedTransition.holds]) it
+ * does not alert again, even after something outranking it passes. A kind outranked as it begins
+ * alerts later, once it is the scope's attention. A busy agent holds a ready feature's attention
+ * back, and so its alert. Each agent alerts as it starts asking, and as it dies.
  *
  * Coarser than the server, which sees every change: a poll sees only what holds as it reads, so an
  * episode that begins and ends between two polls goes unseen.
@@ -40,8 +40,14 @@ object Poll {
                 }
             }
             val kind = attention.kindOf
-            if (kind in alerting) {
-                // Asking is one episode per scope, as the server judges it, whichever agent asks.
+            if (kind == AttentionKind.Asking) {
+                // Kept by an app that judged asking per scope: its agents asking now alerted.
+                val unnamed = kept.remove(PushedTransition(project, scope, kind.wire))
+                for (agent in agents.filter { it.stateOf == AgentState.Asking }) {
+                    val episode = PushedTransition(project, scope, kind.wire, agent.name)
+                    if (kept.add(episode) && !unnamed) made += episode
+                }
+            } else if (kind in alerting) {
                 val episode = PushedTransition(project, scope, kind.wire)
                 if (kept.add(episode)) made += episode.copy(agent = attention.agent)
             }

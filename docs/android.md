@@ -42,7 +42,7 @@ closed, and while open, on each push and each poll.
 
 Polling alerts what a push would: a scope's top-ranked need as it begins,
 so a ready feature whose agent asks alerts the question first and ready
-once it is answered.
+once it is answered, and each agent's question on its own.
 
 ## Projects
 
