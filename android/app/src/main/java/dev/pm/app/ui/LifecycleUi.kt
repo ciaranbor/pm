@@ -254,27 +254,44 @@ private fun Confirmation(
                         "Stop",
                     )
             is Action.DeleteAgent ->
-                Triple(
-                    "Delete ${action.agent}?",
-                    "Deletes ${action.agent}: its registry entry, queued messages and window. " +
-                        "Its conversation stays in its harness but pm can't resume it. If it " +
-                        "is working, pm waits up to a minute for its turn to end first.",
-                    "Delete",
-                )
+                if (action.force)
+                    Triple(
+                        "Delete ${action.agent} anyway?",
+                        "${action.agent} is still working, asking, or waiting on background " +
+                            "work. Deleting interrupts it.",
+                        "Delete anyway",
+                    )
+                else
+                    Triple(
+                        "Delete ${action.agent}?",
+                        "Deletes ${action.agent}: its registry entry, queued messages and window. " +
+                            "Its conversation stays in its harness but pm can't resume it. If it " +
+                            "is working, pm waits up to a minute for its turn to end first.",
+                        "Delete",
+                    )
             is Action.CloseProject ->
-                Triple(
-                    "Close ${action.project}?",
-                    "Stops every session of ${action.project} and the agents in them. " +
-                        "Open brings them back, each agent resuming its conversation." +
-                        when (action.working) {
-                            0 -> ""
-                            1 -> "\n\n1 agent is working, asking, or waiting on background work."
-                            else ->
-                                "\n\n${action.working} agents are working, asking, or waiting " +
-                                    "on background work."
-                        },
-                    "Close",
-                )
+                if (action.busy != null)
+                    Triple(
+                        "Close ${action.project} anyway?",
+                        "${action.busy.replaceFirstChar { it.uppercase() }}.\n\nClosing " +
+                            "anyway interrupts them.",
+                        "Close anyway",
+                    )
+                else
+                    Triple(
+                        "Close ${action.project}?",
+                        "Stops every session of ${action.project} and the agents in them. " +
+                            "Open brings them back, each agent resuming its conversation." +
+                            when (action.working) {
+                                0 -> ""
+                                1 ->
+                                    "\n\n1 agent is working, asking, or waiting on background work."
+                                else ->
+                                    "\n\n${action.working} agents are working, asking, or waiting " +
+                                        "on background work."
+                            },
+                        "Close",
+                    )
             is Action.DeleteProject ->
                 Triple(
                     "Delete ${action.project}?",

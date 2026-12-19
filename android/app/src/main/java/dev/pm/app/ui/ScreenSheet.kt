@@ -66,7 +66,9 @@ internal fun ScreenSheet(
     agent: String,
     dismiss: () -> Unit,
     model: ScreenModel =
-        viewModel(key = "screen/$agent") { ScreenModel(client, project, scope, agent) },
+        viewModel(key = "screen/$project/$scope/$agent") {
+            ScreenModel(client, project, scope, agent)
+        },
 ) {
     LifecycleStartEffect(model) {
         model.start()

@@ -131,18 +131,37 @@ fun ActivityLabel(activity: Activity?, stale: Boolean, modifier: Modifier = Modi
     }
 }
 
+/** A count of unread messages: an envelope and the number. */
+@Composable
+fun Unread(n: Int, modifier: Modifier = Modifier) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Spacing.xxs),
+        modifier = modifier,
+    ) {
+        Icon(
+            painterResource(R.drawable.ic_mail),
+            null,
+            tint = Tone.Caution.color(),
+            modifier = Modifier.size(14.dp),
+        )
+        Text("$n", style = MaterialTheme.typography.labelMedium, color = Tone.Caution.color())
+    }
+}
+
 /**
- * An agent's state as a pill, for a screen given to that agent. While `stale` it is drawn neutral
- * and read as what it was.
+ * An agent's state as a pill, for a screen given to that agent, with its `unread` messages. While
+ * `stale` it is drawn neutral and read as what it was.
  */
 @Composable
-fun StatePill(state: AgentState, stale: Boolean, modifier: Modifier = Modifier) {
+fun StatePill(state: AgentState, stale: Boolean, modifier: Modifier = Modifier, unread: Int = 0) {
     val mark = Marks.agent(state).let { if (stale) it.copy(tone = Tone.Neutral) else it }
     val label = if (stale) "was ${state.label}" else state.label
+    val said = if (unread > 0) "Agent $label, $unread unread" else "Agent $label"
     Surface(
         shape = CircleShape,
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        modifier = modifier.clearAndSetSemantics { contentDescription = "Agent $label" },
+        modifier = modifier.clearAndSetSemantics { contentDescription = said },
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -157,6 +176,7 @@ fun StatePill(state: AgentState, stale: Boolean, modifier: Modifier = Modifier) 
                 fontWeight = if (mark.strong && !stale) FontWeight.Bold else FontWeight.Normal,
                 maxLines = 1,
             )
+            if (unread > 0) Unread(unread)
         }
     }
 }

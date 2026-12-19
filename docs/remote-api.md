@@ -111,7 +111,7 @@ The API is under `/v1`; every path needs a paired device's token:
 | `agents/{project}/{scope}/{agent}/delete` | `POST {"force"?}`: `pm agent delete`; `{"deleted": <what it did>}` |
 | `agents/{project}/{scope}/{agent}/fork` | `POST {"name"}`: `pm agent fork <agent> <name>`; `{"forked": <what it did>}` |
 | `projects/{project}/open` | `POST`: `pm open`; `{"opened": true, "sessions", "agents", "warnings"}`, the sessions it made and the agents that came up |
-| `projects/{project}/close` | `POST`: `pm close`; `{"closed": true, "sessions"}`, the sessions it ended |
+| `projects/{project}/close` | `POST {"force"?}`: `pm close`; `{"closed": true, "sessions"}`, the sessions it ended |
 | `projects/{project}/delete` | `POST`: `pm delete`; `{"deleted": true, "warnings"}` |
 
 A client learns what the server serves from the request itself, never
@@ -147,11 +147,12 @@ the mode: reading a Claude Code agent's takes a capture of its screen.
 Each action runs pm's own handler to the end however long it takes (the
 post-merge hook runs in the base session's `hook` window, not in the
 request), never with `--force` except where a body's `"force"` asks for it
-(an agent's restart, stop and delete). A refusal changed nothing, but for
+(an agent's restart, stop and delete, a project's close). A refusal changed nothing, but for
 a close, which has closed the sessions whose agents settled, and comes
 back as `409` with `{"error", "refused"}`, `error` worded as the CLI
 prints it, but for a way out only a terminal offers (`--force`, a rebase),
-which it names as such: `unsafe` (agents still busy after the wait for them, uncommitted changes, unmerged or unpushed
+which it names as such: `unsafe` (a close's agents still busy after the wait for them, named
+with their scopes: `"force": true` interrupts them; uncommitted changes, unmerged or unpushed
 commits, a missing base), `conflict` (git could not merge; the merge was
 aborted), `mid-turn` (an agent of a stop, restart or delete still busy or in
 background work after up to 60s of waiting, or asking; one at a startup

@@ -63,8 +63,19 @@ pub(super) fn feature(
     finish(config, action.to_string(), done, refusal)
 }
 
-/// `POST projects/{project}/{open|close}` for the project at `root`.
-pub(super) fn project(config: &Config, root: &Path, action: &str) -> Result<Written> {
+/// `POST projects/{project}/{open|close}` for the project at `root`; a
+/// close takes `{"force"}`, optional. A close that leaves busy agents'
+/// sessions open is refused with `unsafe`, naming them, since the device
+/// can retry with `force`.
+pub(super) fn project(config: &Config, root: &Path, action: &str, body: &str) -> Result<Written> {
+    let force = if action == "close" {
+        match force_body(body) {
+            Ok(force) => force,
+            Err(bad) => return Ok(bad),
+        }
+    } else {
+        false
+    };
     let server = config.tmux_server.as_deref();
     let done = match action {
         "open" => open::open(root, &config.projects_dir, server).map(|mut opened| {
@@ -78,16 +89,16 @@ pub(super) fn project(config: &Config, root: &Path, action: &str) -> Result<Writ
                 "warnings": warnings,
             })
         }),
-        "close" => close::close(root, false, config.stop_timeout, server).and_then(|closed| {
+        "close" => close::close(root, force, config.stop_timeout, server).and_then(|closed| {
             // A server run by hand in one of the project's sessions outlives it.
             if let Some(own) = &closed.own {
                 own.kill(server)?;
             }
-            if !closed.left.is_empty() {
+            if !closed.busy.is_empty() {
                 return Err(PmError::SafetyCheck(format!(
-                    "closed {} session(s), but agents are still busy: {}",
+                    "closed {} session(s), but left open those of agents still busy: {}",
                     closed.killed,
-                    closed.left.join("; ")
+                    closed.busy.join("; ")
                 )));
             }
             Ok(serde_json::json!({ "closed": true, "sessions": closed.killed }))
@@ -99,7 +110,12 @@ pub(super) fn project(config: &Config, root: &Path, action: &str) -> Result<Writ
             });
         }
     };
-    finish(config, action.to_string(), done, refusal)
+    let detail = if force {
+        format!("{action} --force")
+    } else {
+        action.to_string()
+    };
+    finish(config, detail, done, refusal)
 }
 
 /// `POST projects/{project}/delete`, which also unregisters a project that
@@ -129,11 +145,23 @@ pub(super) fn delete_project(config: &Config, name: &str) -> Result<Written> {
     finish(config, "delete".into(), done, refusal)
 }
 
-/// A restart's body; an empty one is `{}`.
+/// The body of an action a device may force; an empty one is `{}`.
 #[derive(serde::Deserialize)]
-struct RestartBody {
+#[serde(deny_unknown_fields)]
+struct ForceBody {
     #[serde(default)]
     force: bool,
+}
+
+/// Whether `body` asks to force the action; else the `400` it earns.
+pub(super) fn force_body(body: &str) -> std::result::Result<bool, Written> {
+    let body = if body.trim().is_empty() { "{}" } else { body };
+    serde_json::from_str(body)
+        .map(|ForceBody { force }| force)
+        .map_err(|_| Written {
+            reply: error(400, "the body is {\"force\": true|false} or empty"),
+            detail: String::new(),
+        })
 }
 
 /// `POST agents/{project}/{scope}/{agent}/restart`, `{"force"}` optional:
@@ -141,12 +169,9 @@ struct RestartBody {
 /// the wait for it ends ([`clean_stop`]) is refused with `mid-turn` unless
 /// `force`, and then told to resume.
 pub(super) fn restart(config: &Config, agent: &Agent, body: &str) -> Result<Written> {
-    let body = if body.trim().is_empty() { "{}" } else { body };
-    let Ok(RestartBody { force }) = serde_json::from_str(body) else {
-        return Ok(Written {
-            reply: error(400, "the body is {\"force\": true|false} or empty"),
-            detail: String::new(),
-        });
+    let force = match force_body(body) {
+        Ok(force) => force,
+        Err(bad) => return Ok(bad),
     };
     let server = config.tmux_server.as_deref();
     let names = [agent.name.clone()];
@@ -393,8 +418,12 @@ mod tests {
             body(&reply)["error"]
                 .as_str()
                 .unwrap()
-                .contains("agent 'implementer': it is mid-turn"),
+                .contains("implementer in login: it is mid-turn"),
             "{reply}"
+        );
+        assert!(
+            !body(&reply)["error"].as_str().unwrap().contains("pm close"),
+            "the device's way out is its own: {reply}"
         );
         assert!(tmux::has_session(f.server.name(), &session).unwrap());
 
@@ -408,6 +437,27 @@ mod tests {
                 .unwrap()
                 .is_none()
         );
+    }
+
+    #[test]
+    fn a_forced_close_interrupts_a_busy_agent() {
+        let f = fixture();
+        let phone = pair(&f.config, "phone");
+        let session = tmux::session_name(&f.project_name, "login");
+        f.server
+            .spawn_fake_agent(&f.project, &session, "login", "implementer");
+        let close = format!("/v1/projects/{}/close", f.project_name);
+
+        let (status, reply) = call(&f.config, "POST", &close, &phone, r#"{"forse": true}"#);
+        assert_eq!(
+            status, 400,
+            "a mistyped force isn't taken for none: {reply}"
+        );
+        assert!(tmux::has_session(f.server.name(), &session).unwrap());
+
+        let (status, reply) = call(&f.config, "POST", &close, &phone, r#"{"force": true}"#);
+        assert_eq!(status, 200, "{reply}");
+        assert!(!tmux::has_session(f.server.name(), &session).unwrap());
     }
 
     #[test]

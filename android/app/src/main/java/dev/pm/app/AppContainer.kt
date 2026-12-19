@@ -2,6 +2,7 @@ package dev.pm.app
 
 import android.content.Context
 import dev.pm.app.data.Repository
+import dev.pm.app.data.StaleConnections
 import dev.pm.app.data.Store
 import dev.pm.app.data.defaultNetworkChanges
 import dev.pm.app.model.PushedTransition
@@ -16,6 +17,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.shareIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -25,8 +27,13 @@ import okhttp3.OkHttpClient
 class AppContainer(context: Context) {
     private val app = context.applicationContext
 
+    private val base = OkHttpClient()
+
+    /** Idle connections that may have died: [MainActivity] marks them so on each start. */
+    val staleConnections = StaleConnections(base.connectionPool)
+
     /** Every request shares its connection pool and threads. */
-    val http = OkHttpClient()
+    val http = base.newBuilder().addInterceptor(staleConnections.interceptor).build()
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
@@ -34,6 +41,7 @@ class AppContainer(context: Context) {
     val networkChanges: Flow<Unit> =
         context.applicationContext
             .defaultNetworkChanges()
+            .onEach { staleConnections.suspect() }
             .shareIn(scope, SharingStarted.WhileSubscribed())
 
     val store = Store(context.applicationContext)

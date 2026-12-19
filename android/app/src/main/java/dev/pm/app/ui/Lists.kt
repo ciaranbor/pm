@@ -14,14 +14,12 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -29,7 +27,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import dev.pm.app.R
 import dev.pm.app.model.Activity
 import dev.pm.app.model.AgentSnapshot
 import dev.pm.app.model.AgentState
@@ -289,7 +286,7 @@ private fun ScopeRow(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
                     )
-                    if (unread > 0) Unread(unread)
+                    if (unread > 0) Unread(unread, Modifier.padding(start = Spacing.s))
                 }
             }
             if (pr != null) {
@@ -302,24 +299,6 @@ private fun ScopeRow(
                 )
             }
         }
-    }
-}
-
-/** A count of unread messages: an envelope and the number. */
-@Composable
-private fun Unread(n: Int) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(Spacing.xxs),
-        modifier = Modifier.padding(start = Spacing.s),
-    ) {
-        Icon(
-            painterResource(R.drawable.ic_mail),
-            null,
-            tint = Tone.Caution.color(),
-            modifier = Modifier.size(14.dp),
-        )
-        Text("$n", style = MaterialTheme.typography.labelMedium, color = Tone.Caution.color())
     }
 }
 

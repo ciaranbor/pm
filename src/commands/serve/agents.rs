@@ -116,21 +116,13 @@ pub(super) fn spawn(
     finish(config, detail, done, |e| refusal(scope, e))
 }
 
-/// A stop's or delete's body; an empty one is `{}`.
-#[derive(serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-struct EndBody {
-    #[serde(default)]
-    force: bool,
-}
-
 /// `POST agents/{project}/{scope}/{agent}/{stop|delete}`, `{"force"}`
 /// optional: an agent still mid-turn once the wait for it ends
 /// ([`clean_stop`]) is refused with `mid-turn` unless `force`.
 pub(super) fn end(config: &Config, agent: &Agent, action: &str, body: &str) -> Result<Written> {
-    let body = if body.trim().is_empty() { "{}" } else { body };
-    let Ok(EndBody { force }) = serde_json::from_str(body) else {
-        return Ok(bad("the body is {\"force\": true|false} or empty"));
+    let force = match super::lifecycle::force_body(body) {
+        Ok(force) => force,
+        Err(bad) => return Ok(bad),
     };
     let server = config.tmux_server.as_deref();
     let (root, scope) = (&agent.root, agent.scope.as_str());

@@ -152,7 +152,12 @@ fun Workspace(
         if (modes != null && mode != null) {
             ModeChip(mode, switching, open = modes::refresh, switch = modes::switch)
         }
-        agents.find { it.name == selected }?.let { StatePill(it.stateOf, stale) }
+        agents
+            .find { it.name == selected }
+            ?.let {
+                // With tabs, the agent's own tab shows its unread messages.
+                StatePill(it.stateOf, stale, unread = if (tabs.size > 1) 0 else it.unread)
+            }
         if (feature != null) {
             IconButton(onClick = openFeature) {
                 Icon(painterResource(R.drawable.ic_info), "Feature info")
