@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::commands::repo_exclude;
+use crate::commands::{agent_spawn, repo_exclude};
 use crate::error::Result;
 use crate::harness::{self, Harness, ProjectionScope};
 use crate::state::paths;
@@ -23,7 +23,7 @@ pub(super) fn project_dir(project_root: &Path, kind: BundledKind) -> PathBuf {
 }
 
 /// The harnesses whose projections this project maintains: the default plus
-/// any named in `[agents.harness]`. A missing project config contributes
+/// any named in `[agents.harness]` for an agent of this project. A missing project config contributes
 /// nothing (the default still applies); a malformed one is an error, so the
 /// install paths never quietly fall back to Claude Code alone.
 pub fn harnesses_in_use(project_root: &Path) -> Result<Vec<Harness>> {
@@ -35,6 +35,7 @@ pub fn harnesses_in_use(project_root: &Path) -> Result<Vec<Harness>> {
     Ok(harness::harnesses_in_use(
         &project,
         &GlobalConfig::load_or_default().agents,
+        |key| agent_spawn::row_reaches(key, project_root),
     ))
 }
 
@@ -193,6 +194,30 @@ mod tests {
 
         std::fs::write(&config, "[agents.harness]\n[agents.harness]\n").unwrap();
         assert!(harnesses_in_use(&project).is_err());
+    }
+
+    #[test]
+    fn a_global_harness_row_counts_only_in_a_project_its_definition_resolves_in() {
+        let here = tempfile::tempdir().unwrap();
+        let elsewhere = tempfile::tempdir().unwrap();
+        let store = paths::main_worktree(elsewhere.path()).join(".agents/agents");
+        fs::create_dir_all(&store).unwrap();
+        fs::write(store.join("scout-only-elsewhere.md"), "# stub").unwrap();
+        let mut global = crate::state::project::AgentsConfig::default();
+        global
+            .harness
+            .insert("scout-only-elsewhere".into(), "opencode".into());
+        let in_use = |root: &Path| {
+            harness::harnesses_in_use(&Default::default(), &global, |key| {
+                agent_spawn::row_reaches(key, root)
+            })
+        };
+
+        assert_eq!(in_use(here.path()), vec![Harness::ClaudeCode]);
+        assert_eq!(
+            in_use(elsewhere.path()),
+            vec![Harness::ClaudeCode, Harness::OpenCode]
+        );
     }
 
     #[test]

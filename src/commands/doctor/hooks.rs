@@ -6,7 +6,7 @@ use std::path::Path;
 use super::config::{agents_configs, worktree_harnesses};
 use super::{Fix, FixAction, Issue, IssueKind};
 use crate::commands::harness_check::{self, Problem, ProblemKind};
-use crate::commands::skills;
+use crate::commands::{agent_spawn, skills};
 use crate::error::Result;
 use crate::harness::Probe;
 use crate::state::paths;
@@ -44,7 +44,9 @@ fn hook_issues_in(
         {
             // The default harness is in use whether or not an agent is on it.
             if kind == ProblemKind::Unusable
-                && !harness_check::has_agents(harness, &project, &global)
+                && !harness_check::has_agents(harness, &project, &global, |key| {
+                    agent_spawn::row_reaches(key, project_root)
+                })
             {
                 continue;
             }

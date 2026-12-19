@@ -104,6 +104,12 @@ pub(crate) fn unmatched_row_key(
     })
 }
 
+/// Whether a global `[agents.*]` row keyed `key` reaches an agent of
+/// `project_root`: a definition of that name resolves there.
+pub(crate) fn row_reaches(key: &str, project_root: &Path) -> bool {
+    unmatched_row_key(key, &[project_root.to_path_buf()], None).is_none()
+}
+
 /// The roots of the registered projects on this machine: the projects a
 /// global `[agents.*]` row reaches.
 pub(crate) fn present_project_roots(projects_dir: &Path) -> Vec<PathBuf> {

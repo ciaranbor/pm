@@ -100,11 +100,17 @@ pub(crate) const CALL_LIMIT: std::time::Duration = std::time::Duration::from_sec
 /// Every harness the project's agents run on: the default plus whatever
 /// `[agents.harness]` resolves to for any configured agent, with the same
 /// project-over-global, `""`-masks precedence as a spawn, so pm stops
-/// installing for a masked harness. Unparseable values are skipped here —
-/// they error at spawn, where it matters.
-pub fn harnesses_in_use(project: &AgentsConfig, global: &AgentsConfig) -> Vec<Harness> {
+/// installing for a masked harness. A global key counts only where
+/// `reaches` says its rows reach this project's agents. Unparseable values
+/// are skipped here — they error at spawn, where it matters.
+pub fn harnesses_in_use(
+    project: &AgentsConfig,
+    global: &AgentsConfig,
+    reaches: impl Fn(&str) -> bool,
+) -> Vec<Harness> {
     let mut out = vec![Harness::default()];
-    for key in project.harness.keys().chain(global.harness.keys()) {
+    let global_keys = global.harness.keys().filter(|key| reaches(key));
+    for key in project.harness.keys().chain(global_keys) {
         if let Some(value) = layered(&project.harness, &global.harness, key)
             && let Ok(h) = value.parse::<Harness>()
             && !out.contains(&h)
@@ -196,12 +202,12 @@ mod tests {
             .insert("implementer".into(), "claude-code".into());
         project.harness.insert("x".into(), "aider".into());
         assert_eq!(
-            harnesses_in_use(&project, &AgentsConfig::default()),
+            harnesses_in_use(&project, &AgentsConfig::default(), |_| true),
             vec![Harness::ClaudeCode]
         );
         project.harness.insert("main".into(), "codex".into());
         assert_eq!(
-            harnesses_in_use(&project, &AgentsConfig::default()),
+            harnesses_in_use(&project, &AgentsConfig::default(), |_| true),
             vec![Harness::ClaudeCode, Harness::Codex]
         );
     }
@@ -211,14 +217,14 @@ mod tests {
         let mut global = AgentsConfig::default();
         global.harness.insert("*".into(), "codex".into());
         assert_eq!(
-            harnesses_in_use(&AgentsConfig::default(), &global),
+            harnesses_in_use(&AgentsConfig::default(), &global, |_| true),
             vec![Harness::ClaudeCode, Harness::Codex]
         );
         // A project wildcard masks the global one for every agent.
         let mut project = AgentsConfig::default();
         project.harness.insert("*".into(), String::new());
         assert_eq!(
-            harnesses_in_use(&project, &global),
+            harnesses_in_use(&project, &global, |_| true),
             vec![Harness::ClaudeCode]
         );
     }
@@ -228,7 +234,7 @@ mod tests {
         let mut global = AgentsConfig::default();
         global.harness.insert("main".into(), "codex".into());
         assert_eq!(
-            harnesses_in_use(&AgentsConfig::default(), &global),
+            harnesses_in_use(&AgentsConfig::default(), &global, |_| true),
             vec![Harness::ClaudeCode, Harness::Codex]
         );
 
@@ -236,19 +242,19 @@ mod tests {
         let mut project = AgentsConfig::default();
         project.harness.insert("main".into(), String::new());
         assert_eq!(
-            harnesses_in_use(&project, &global),
+            harnesses_in_use(&project, &global, |_| true),
             vec![Harness::ClaudeCode]
         );
         // …or overrides it outright.
         project.harness.insert("main".into(), "claude-code".into());
         assert_eq!(
-            harnesses_in_use(&project, &global),
+            harnesses_in_use(&project, &global, |_| true),
             vec![Harness::ClaudeCode]
         );
         // A global row for another agent still counts.
         global.harness.insert("reviewer".into(), "codex".into());
         assert_eq!(
-            harnesses_in_use(&project, &global),
+            harnesses_in_use(&project, &global, |_| true),
             vec![Harness::ClaudeCode, Harness::Codex]
         );
     }
