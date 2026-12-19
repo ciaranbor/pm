@@ -2,7 +2,13 @@
 //! interrupt ([`Harness::interrupt_keys`](crate::harness::Harness::interrupt_keys)),
 //! read off its screen, the next skipped once the agent reads as stopped.
 //! An agent already at its prompt is sent nothing: there a further Escape
-//! opens a harness's own menu (see each harness's interrupt keys).
+//! opens a harness's own menu (see each harness's interrupt keys). So is
+//! one at a dialog between turns, a subagent's: there is no turn to end.
+//!
+//! A dialog that takes the keys without ending the turn
+//! ([`Harness::interrupt_held_by`](crate::harness::Harness::interrupt_held_by))
+//! is closed first, each in turn, once its harness records it closed, so
+//! interrupting a turn cancels any such request open over it.
 //!
 //! Stopped latches at the first sighting within [`CONFIRM_WITHIN`] of the
 //! agent idle, dead, or at its prompt: a waiter with an unread message
@@ -13,7 +19,7 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use crate::error::Result;
-use crate::state::runtime::{Waiting, WaitingClass};
+use crate::state::runtime::{self, Waiting, WaitingClass};
 use crate::tmux;
 
 use super::{Liveness, Refusal, find, target};
@@ -64,6 +70,40 @@ pub(super) fn interrupt_within(
             Err(_) => true,
         })
     };
+    let held = || {
+        runtime::read_dialogs(project_root, scope, agent)
+            .into_iter()
+            .filter_map(|record| {
+                let key = target.harness.interrupt_held_by(record.dialog.kind)?;
+                Some((record.dialog.id, key))
+            })
+            .collect::<Vec<_>>()
+    };
+    let deadline = Instant::now() + within;
+    let mut cancelled = false;
+    while let Some((id, key)) = held().into_iter().next() {
+        if Instant::now() >= deadline {
+            return Ok(Ok(false));
+        }
+        tmux::send_key(tmux_server, &target.pane, key)?;
+        cancelled = true;
+        loop {
+            if stopped_now()? {
+                return Ok(Ok(true));
+            }
+            if !held().iter().any(|(open, _)| *open == id) {
+                break;
+            }
+            if Instant::now() >= deadline {
+                return Ok(Ok(false));
+            }
+            std::thread::sleep(POLL);
+        }
+        std::thread::sleep(gap);
+    }
+    if cancelled && stopped_now()? {
+        return Ok(Ok(true));
+    }
     let screen = tmux::capture_screen(tmux_server, &target.pane)?;
     for (i, key) in target.harness.interrupt_keys(&screen).iter().enumerate() {
         if i > 0 {
@@ -74,7 +114,6 @@ pub(super) fn interrupt_within(
         }
         tmux::send_key(tmux_server, &target.pane, key)?;
     }
-    let deadline = Instant::now() + within;
     loop {
         if stopped_now()? {
             return Ok(Ok(true));
@@ -90,6 +129,8 @@ pub(super) fn interrupt_within(
 fn stopped(liveness: Liveness, at: Option<&Waiting>) -> bool {
     match liveness {
         Liveness::Idle | Liveness::Dead => true,
-        Liveness::Busy => at.is_some_and(|w| w.kind.class() != WaitingClass::Asking),
+        Liveness::Busy => {
+            at.is_some_and(|w| w.between_turns || w.kind.class() != WaitingClass::Asking)
+        }
     }
 }

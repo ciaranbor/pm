@@ -21,6 +21,11 @@
 //! `main` had came before the failure. The merge or delete
 //! notice ([`super::feat_delete`]) is separate and always sent.
 //!
+//! A feature marked ready by no agent, as from a shell, is announced as its
+//! workflow's summary owner when that agent is active on its team, so `main`'s
+//! reply reaches the team; as [`SENDER`], which has no one to reply to,
+//! otherwise.
+//!
 //! The record of what was last sent is the scope's own runtime state
 //! ([`runtime::scope_file`]), so it goes with the feature.
 
@@ -32,13 +37,16 @@ use serde::{Deserialize, Serialize};
 use super::attention::{self, AgentState};
 use crate::error::Result;
 use crate::messages;
-use crate::state::feature::Progress;
+use crate::state::agent::AgentRegistry;
+use crate::state::feature::{FeatureState, Progress};
 use crate::state::paths;
 use crate::state::runtime;
 use crate::state::scope::{self, TeamStatus};
+use crate::state::workflow::WorkflowDef;
 
 /// The sender of a notice for a feature marked ready by no agent, as from
-/// a shell: there is no one for `main` to reply to.
+/// a shell, whose team has no active summary owner: there is no one for `main` to
+/// reply to.
 pub const SENDER: &str = "no-reply-ready";
 
 const DUE: &str = ".ready-notice-due";
@@ -238,7 +246,12 @@ pub fn deliver(project_root: &Path, name: &str, tmux_server: Option<&str>) -> Re
 }
 
 fn send(project_root: &Path, name: &str, due: &Due) -> Result<Delivered> {
-    let sender = match (&due.agent, &due.again) {
+    let replier = match (&due.agent, &due.again) {
+        (Some(agent), _) => Some(agent.clone()),
+        (None, Some(_)) => None,
+        (None, None) => summary_owner_on_team(project_root, name),
+    };
+    let sender = match (&replier, &due.again) {
         (Some(agent), _) => agent.clone(),
         (None, Some(again)) => again.sender.clone(),
         (None, None) => SENDER.to_string(),
@@ -246,7 +259,7 @@ fn send(project_root: &Path, name: &str, due: &Due) -> Result<Delivered> {
     let meta = messages::MessageMeta {
         sender,
         timestamp: Timestamp::now(),
-        sender_scope: due.agent.is_some().then(|| name.to_string()),
+        sender_scope: replier.is_some().then(|| name.to_string()),
         sender_project: None,
         from_outside: false,
         from_shell: false,
@@ -257,7 +270,7 @@ fn send(project_root: &Path, name: &str, due: &Due) -> Result<Delivered> {
         scope::MAIN,
         &recipient,
         &meta,
-        &body(project_root, name, due),
+        &body(project_root, name, due, replier.is_some()),
     )?;
     Ok(Delivered {
         recipient,
@@ -266,8 +279,23 @@ fn send(project_root: &Path, name: &str, due: &Due) -> Result<Delivered> {
     })
 }
 
-/// The notice `due` for `name`, repliable when an agent marked it ready.
-fn body(project_root: &Path, name: &str, due: &Due) -> String {
+/// `name`'s workflow's summary owner, if it is active on the team.
+fn summary_owner_on_team(project_root: &Path, name: &str) -> Option<String> {
+    let feature = FeatureState::load(&paths::features_dir(project_root), name).ok()?;
+    let owner = WorkflowDef::load(project_root, feature.workflow.as_deref()?)
+        .ok()?
+        .summary_owner?;
+    AgentRegistry::load(&paths::agents_dir(project_root), name)
+        .ok()?
+        .agents
+        .get(&owner)
+        .is_some_and(|entry| entry.active)
+        .then_some(owner)
+}
+
+/// The notice `due` for `name`, `repliable` when it is sent as an agent of
+/// the team.
+fn body(project_root: &Path, name: &str, due: &Due, repliable: bool) -> String {
     let mut body = format!(
         "Feature '{name}' is ready: its work is done and waits on the user to merge or delete it. \
          Its summary is at {}; review it as `pm workflow show` says. Triage happens at merge or delete.",
@@ -277,7 +305,10 @@ fn body(project_root: &Path, name: &str, due: &Due) -> String {
         body.push(' ');
         body.push_str(&again.why);
     }
-    if due.agent.is_some() {
+    if repliable {
+        if due.agent.is_none() {
+            body.push_str(" It was marked ready from a shell, not by this agent.");
+        }
         body.push_str(" The team is still running; reply here if the summary needs it.");
     }
     body
@@ -480,6 +511,90 @@ mod tests {
         .unwrap();
         assert!(!sent.body.contains("reply here"), "{}", sent.body);
         assert_eq!(sent.meta.sender_scope, None);
+    }
+
+    /// Give `login` a workflow whose summary owner, `implementer`, is on
+    /// its team, `active` or not.
+    fn owned_by_implementer(project: &Path, active: bool) {
+        let workflow = paths::workflows_dir(project).join("team");
+        std::fs::create_dir_all(&workflow).unwrap();
+        std::fs::write(
+            workflow.join("config.toml"),
+            "description = \"x\"\nagents = [\"implementer\"]\nsummary_owner = \"implementer\"\n",
+        )
+        .unwrap();
+        std::fs::write(workflow.join("workflow.md"), "x").unwrap();
+        let features_dir = paths::features_dir(project);
+        let mut feature = FeatureState::load(&features_dir, "login").unwrap();
+        feature.workflow = Some("team".into());
+        feature.save(&features_dir, "login").unwrap();
+        let agents_dir = paths::agents_dir(project);
+        let mut registry = AgentRegistry::load(&agents_dir, "login").unwrap();
+        registry.register(
+            "implementer",
+            crate::state::agent::AgentEntry {
+                active,
+                ..crate::testing::agent_entry("implementer")
+            },
+        );
+        registry.save(&agents_dir, "login").unwrap();
+    }
+
+    #[test]
+    fn a_shell_marked_feature_whose_summary_owner_is_stopped_is_announced_by_pm() {
+        let dir = tempdir().unwrap();
+        let (project, _, _) =
+            TestServer::new().setup_project_with_feature_no_tmux(dir.path(), "login");
+        write_summary(&project, "notes");
+        owned_by_implementer(&project, false);
+
+        let notice = feat_status(&project, "login", Progress::Ready, None, None, NO_SERVER);
+
+        assert_eq!(notice.unwrap(), Some(Notice::Sent));
+        let sent = messages::read_at(
+            &paths::messages_dir(&project),
+            scope::MAIN,
+            "main",
+            SENDER,
+            1,
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(sent.meta.sender_scope, None);
+    }
+
+    #[test]
+    fn a_feature_marked_ready_from_a_shell_is_announced_as_its_summary_owner_for_main_to_reply_to()
+    {
+        let dir = tempdir().unwrap();
+        let (project, _, _) =
+            TestServer::new().setup_project_with_feature_no_tmux(dir.path(), "login");
+        write_summary(&project, "notes");
+        owned_by_implementer(&project, true);
+
+        let notice = feat_status(&project, "login", Progress::Ready, None, None, NO_SERVER);
+
+        assert_eq!(notice.unwrap(), Some(Notice::Sent));
+        let read =
+            crate::commands::agent_read::agent_read(&project, scope::MAIN, "main", None, None)
+                .unwrap();
+        assert!(
+            read[0].starts_with("--- from implementer@login "),
+            "{read:?}"
+        );
+        assert!(read.iter().any(|l| l.contains("pm msg reply")), "{read:?}");
+        crate::commands::msg_reply::msg_reply(
+            &paths::global_projects_dir().unwrap(),
+            &project,
+            scope::MAIN,
+            "main",
+            None,
+            "the summary misses X",
+            NO_SERVER,
+        )
+        .unwrap();
+        let mdir = paths::messages_dir(&project);
+        assert_eq!(messages::unread_count(&mdir, "login", "implementer"), 1);
     }
 
     fn reannounce_now(project: &Path, server: Option<&str>) -> bool {

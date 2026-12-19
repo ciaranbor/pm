@@ -10,7 +10,9 @@ pub mod transition;
 mod view;
 
 pub use latest::WIDTH as LATEST_WIDTH;
-pub use read::{all, project, scope_agents, scope_agents_in, scope_latest};
+#[cfg(test)]
+pub use read::scope_latest;
+pub use read::{all, project, scope_agents, scope_agents_in};
 pub use view::{
     Activity, AgentSnapshot, AgentState, Attention, AttentionKind, Ci, FeatureSnapshot, PrChecks,
     ProjectSnapshot, QUIET_SECS, ScopeSnapshot, Snapshot, VERSION, WORKING_SECS, WaitingSnapshot,

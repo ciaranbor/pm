@@ -710,6 +710,112 @@ mod tests {
         assert!(std::fs::read(&agent.received).unwrap().is_empty());
     }
 
+    impl Recording {
+        /// Open an MCP server's request over the agent, its marker
+        /// between turns or not; returns its id.
+        fn open_request(&self, between_turns: bool) -> String {
+            let dialog = runtime::Dialog::new(WaitingKind::Elicitation);
+            let id = dialog.id.clone();
+            let record = runtime::DialogRecord {
+                dialog,
+                pid: None,
+                terminal: true,
+                reply_context: serde_json::Value::Null,
+            };
+            runtime::write_dialog(&self.project, "login", "implementer", &record).unwrap();
+            let waiting = Waiting {
+                between_turns,
+                ..Waiting::now(WaitingKind::Elicitation, None)
+            };
+            runtime::write_waiting(&self.project, "login", "implementer", &waiting).unwrap();
+            id
+        }
+    }
+
+    #[test]
+    fn a_request_open_over_a_turn_is_cancelled_and_then_the_turn_interrupted() {
+        let agent = Recording::new(Harness::ClaudeCode);
+        let id = agent.open_request(false);
+        let stopped = std::thread::scope(|s| {
+            s.spawn(|| {
+                agent.received(1);
+                std::thread::sleep(Duration::from_millis(300));
+                // Escape reached only the request: the turn ran on.
+                assert_eq!(std::fs::read(&agent.received).unwrap(), b"\x1b");
+                runtime::close_dialog(&agent.project, "login", "implementer", &id, false).unwrap();
+                runtime::clear_waiting(&agent.project, "login", "implementer").unwrap();
+                agent.received(2);
+                agent.mark(WaitingKind::Interrupted);
+            });
+            agent.interrupt(Duration::from_secs(5))
+        });
+
+        assert_eq!(stopped, Ok(true));
+        assert_eq!(agent.received(2), b"\x1b\x1b");
+    }
+
+    #[test]
+    fn a_turn_that_ends_with_its_cancelled_request_is_sent_nothing_more() {
+        let agent = Recording::new(Harness::ClaudeCode);
+        let id = agent.open_request(false);
+        let stopped = std::thread::scope(|s| {
+            s.spawn(|| {
+                agent.received(1);
+                runtime::close_dialog(&agent.project, "login", "implementer", &id, false).unwrap();
+                agent.mark(WaitingKind::Interrupted);
+            });
+            agent.interrupt(Duration::from_secs(5))
+        });
+
+        assert_eq!(stopped, Ok(true));
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(std::fs::read(&agent.received).unwrap(), b"\x1b");
+    }
+
+    #[test]
+    fn requests_that_close_together_take_one_cancel_before_the_interrupt() {
+        let agent = Recording::new(Harness::ClaudeCode);
+        let first = agent.open_request(false);
+        let second = agent.open_request(false);
+        let stopped = std::thread::scope(|s| {
+            s.spawn(|| {
+                agent.received(1);
+                for id in [&first, &second] {
+                    runtime::close_dialog(&agent.project, "login", "implementer", id, false)
+                        .unwrap();
+                }
+                runtime::clear_waiting(&agent.project, "login", "implementer").unwrap();
+                agent.received(2);
+                agent.mark(WaitingKind::Interrupted);
+            });
+            agent.interrupt(Duration::from_secs(5))
+        });
+
+        assert_eq!(stopped, Ok(true));
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(std::fs::read(&agent.received).unwrap(), b"\x1b\x1b");
+    }
+
+    #[test]
+    fn a_request_that_stays_open_is_reported_not_stopped_with_the_turn_left_alone() {
+        let agent = Recording::new(Harness::ClaudeCode);
+        agent.open_request(false);
+
+        assert_eq!(agent.interrupt(Duration::from_millis(500)), Ok(false));
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(std::fs::read(&agent.received).unwrap(), b"\x1b");
+    }
+
+    #[test]
+    fn a_request_open_between_turns_is_left_open_with_nothing_to_stop() {
+        let agent = Recording::new(Harness::ClaudeCode);
+        agent.open_request(true);
+
+        assert_eq!(agent.interrupt(Duration::from_secs(5)), Ok(true));
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(std::fs::read(&agent.received).unwrap().is_empty());
+    }
+
     #[test]
     fn an_agent_asking_is_interrupted() {
         let agent = Recording::new(Harness::ClaudeCode);

@@ -206,7 +206,7 @@ fn format_message(m: &Message, current_scope: Option<&str>) -> Vec<String> {
     );
     let mut lines = vec![header, m.body.clone()];
 
-    if is_cross_scope || is_cross_project {
+    if note.is_empty() && (is_cross_scope || is_cross_project) {
         lines.push(String::new());
         lines.push("Reply: pm msg reply <<'EOF' ... EOF".to_string());
     }
@@ -760,6 +760,33 @@ mod tests {
                 .iter()
                 .any(|l| l.contains("pm msg reply") && l.contains("<<'EOF'"))
         );
+    }
+
+    #[test]
+    fn a_cross_scope_message_no_one_answers_has_no_reply_hint() {
+        let dir = tempdir().unwrap();
+        let root = bare_project(dir.path());
+        let mdir = paths::messages_dir(&root);
+        let meta = |sender: &str, from_shell: bool, from_outside: bool| messages::MessageMeta {
+            sender: sender.to_string(),
+            timestamp: jiff::Timestamp::now(),
+            sender_scope: Some("main".into()),
+            sender_project: None,
+            from_outside,
+            from_shell,
+        };
+        for meta in [
+            meta("no-reply-pr", false, false),
+            meta("alice", true, false),
+            meta("bob", false, true),
+        ] {
+            messages::send_meta(&mdir, "login", "implementer", &meta, "hi").unwrap();
+            let lines = agent_read(&root, "login", "implementer", None, None).unwrap();
+            assert!(
+                !lines.iter().any(|l| l.contains("pm msg reply")),
+                "{lines:?}"
+            );
+        }
     }
 
     #[test]

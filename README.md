@@ -684,7 +684,8 @@ for `main` (`pm workflow show` says what belongs in it), kept at
 prints it), never on the branch.
 `pm feat status ready` requires it (and in a project with `[github] ship`, a
 green PR) and asks `main` to review it, once none of
-the team's agents is busy. Marking it ready again tells `main` only of a
+the team's agents is busy. Marked from a shell, the notice comes from the
+summary owner when it is on the team, so `main` can reply to it. Marking it ready again tells `main` only of a
 changed summary, and only once `main` has read the last notice. Merging or
 deleting the feature always tells `main` which happened, and the summary
 stays until `main` has triaged and deleted it; until then `pm feat new` and

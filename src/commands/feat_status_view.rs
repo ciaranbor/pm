@@ -24,18 +24,32 @@ use super::attention::{
 /// Summary lines shown in a single feature's view.
 const SUMMARY_HEAD_LINES: usize = 10;
 
-/// One scope: its progress, reason, last activity and, for a feature, its
-/// summary head, styled like [`rows`].
-pub fn feature(project_root: &Path, name: &str) -> Result<Vec<Line>> {
+/// One scope: what it needs (as its row in [`rows`] says), reason, last
+/// activity and, for a feature, its summary head, styled like [`rows`].
+pub fn feature(project_root: &Path, name: &str, tmux_server: Option<&str>) -> Result<Vec<Line>> {
     let team = TeamStatus::load(project_root, name)?;
     let recorded = match name {
         scope::MAIN => None,
         _ => Some(FeatureState::load(&paths::features_dir(project_root), name)?.last_active),
     };
+    let snapshot = attention::project(project_root, tmux_server)?;
+    let (kind, agents) = match name {
+        scope::MAIN => snapshot
+            .projects
+            .iter()
+            .find_map(|p| p.main.as_ref())
+            .map(|main| (main.attention.kind, &main.agents[..])),
+        _ => snapshot
+            .features
+            .iter()
+            .find(|f| f.name == name)
+            .map(|f| (f.attention.kind, &f.agents[..])),
+    }
+    .unwrap_or((AttentionKind::None, &[]));
     let mut head = vec![
         Role::Name.span(name),
         Span::plain("  "),
-        progress_span(team.progress),
+        label(kind, team.progress),
     ];
     if let Some(active) = runtime::scope_last_activity(project_root, name).or(recorded) {
         head.push(Span::plain("  "));
@@ -53,14 +67,10 @@ pub fn feature(project_root: &Path, name: &str) -> Result<Vec<Line>> {
             Role::Bad.span(reason),
         ]));
     }
-    let latest = attention::scope_latest(project_root, name)?;
-    if !latest.is_empty() {
+    let mut latest = latest_lines(agents, "  ").peekable();
+    if latest.peek().is_some() {
         lines.push(Line::from(Role::Header.span("latest:")));
-        lines.extend(
-            latest.iter().map(|(agent, latest)| {
-                Line::from(Role::Dim.span(latest_line("  ", agent, latest)))
-            }),
-        );
+        lines.extend(latest.map(|line| Line::from(Role::Dim.span(line))));
     }
     if name == scope::MAIN {
         return Ok(lines);
@@ -171,16 +181,11 @@ pub fn rows(
     };
     let detail = |attention: &Attention| vec![Span::plain(detail(attention))];
     let features = features.iter().map(|f| {
-        let label = match f.attention.kind {
-            AttentionKind::None if f.progress == Progress::Ready => progress_span(Progress::Wip),
-            AttentionKind::None => progress_span(f.progress),
-            kind => kind_span(kind),
-        };
         (
             f.attention.kind,
             vec![
                 name(&f.project, &f.name),
-                vec![label],
+                vec![label(f.attention.kind, f.progress)],
                 agents(f.session_exists, &f.agents),
                 quiet(f.working, f.background_since, f.last_activity),
                 detail(&f.attention),
@@ -219,6 +224,16 @@ pub fn rows(
                 .chain(latest_lines(agents, "    ").map(|line| Line::from(Role::Dim.span(line))))
         })
         .collect()
+}
+
+/// What a scope needs: its attention, else its progress — wip while a
+/// ready scope is not yet judged ready (see [`attention::attention`]).
+fn label(kind: AttentionKind, progress: Progress) -> Span {
+    match kind {
+        AttentionKind::None if progress == Progress::Ready => progress_span(Progress::Wip),
+        AttentionKind::None => progress_span(progress),
+        kind => kind_span(kind),
+    }
 }
 
 fn kind_span(kind: AttentionKind) -> Span {
@@ -405,11 +420,14 @@ mod tests {
             crate::testing::NO_SERVER,
         )
         .unwrap();
-        assert_eq!(plain(feature(&project, "login").unwrap())[2], "no summary");
+        assert_eq!(
+            plain(feature(&project, "login", crate::testing::NO_SERVER).unwrap())[2],
+            "no summary"
+        );
 
         let body: String = (1..=12).map(|i| format!("line {i}\n")).collect();
         write_summary(&project, "login", &body);
-        let lines = plain(feature(&project, "login").unwrap());
+        let lines = plain(feature(&project, "login", crate::testing::NO_SERVER).unwrap());
 
         assert!(
             lines[0].starts_with("login  blocked  (last active "),
@@ -420,6 +438,26 @@ mod tests {
         assert_eq!(lines[12], "  line 10");
         assert!(lines[13].starts_with("  … 2 more lines"), "{lines:?}");
         assert_eq!(lines.len(), 14);
+    }
+
+    #[test]
+    fn feature_view_says_asking_as_the_list_does() {
+        let dir = tempdir().unwrap();
+        let server = TestServer::new();
+        let (project, _, project_name) = server.setup_project_with_feature(dir.path(), "login");
+        let session = crate::tmux::session_name(&project_name, "login");
+        server.spawn_fake_agent(&project, &session, "login", "implementer");
+        let waiting =
+            runtime::Waiting::now(runtime::WaitingKind::Question, Some("Which DB?".into()));
+        runtime::write_waiting(&project, "login", "implementer", &waiting).unwrap();
+
+        let list = super::project(&project, None, false, server.name())
+            .unwrap()
+            .plain_lines();
+        let view = plain(feature(&project, "login", server.name()).unwrap());
+
+        assert!(list[0].starts_with("login  asking"), "{list:?}");
+        assert!(view[0].starts_with("login  asking"), "{view:?}");
     }
 
     #[test]
@@ -437,7 +475,10 @@ mod tests {
         )
         .unwrap();
         write_summary(&project, "login", "# Login\n\nAdds **OAuth**\n");
-        let text: Text = feature(&project, "login").unwrap().into_iter().collect();
+        let text: Text = feature(&project, "login", crate::testing::NO_SERVER)
+            .unwrap()
+            .into_iter()
+            .collect();
 
         let styled = term::Output::Styled {
             color: true,
@@ -483,7 +524,7 @@ mod tests {
         )
         .unwrap();
 
-        let lines = plain(feature(&project, "login").unwrap());
+        let lines = plain(feature(&project, "login", crate::testing::NO_SERVER).unwrap());
         assert_eq!(
             lines[1..4],
             ["latest:", "  worker: Login works", "no summary"]
@@ -674,7 +715,7 @@ mod tests {
             Timestamp::now() - jiff::SignedDuration::from_hours(3),
         );
 
-        let lines = plain(feature(&project, "login").unwrap());
+        let lines = plain(feature(&project, "login", crate::testing::NO_SERVER).unwrap());
 
         assert_eq!(lines[0], "login  wip  (last active 3h ago)");
     }
@@ -684,7 +725,10 @@ mod tests {
         let dir = tempdir().unwrap();
         let server = TestServer::new();
         let (project, _, _) = server.setup_project_with_feature_no_tmux(dir.path(), "login");
-        assert_eq!(plain(feature(&project, "main").unwrap()), ["main  wip"]);
+        assert_eq!(
+            plain(feature(&project, "main", crate::testing::NO_SERVER).unwrap()),
+            ["main  wip"]
+        );
 
         feat_status(
             &project,
@@ -697,7 +741,7 @@ mod tests {
         .unwrap();
 
         assert_eq!(
-            plain(feature(&project, "main").unwrap()),
+            plain(feature(&project, "main", crate::testing::NO_SERVER).unwrap()),
             ["main  blocked", "blocked on: next item? (main)"]
         );
         assert_eq!(

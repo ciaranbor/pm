@@ -24,6 +24,7 @@
 use std::path::Path;
 
 use crate::harness::screen::visible_text;
+use crate::state::runtime::WaitingKind;
 
 const PROMPT: char = '❯';
 const RULE: char = '─';
@@ -70,6 +71,15 @@ pub(in crate::harness) fn interrupt_keys(screen: &str) -> &'static [&'static str
     } else {
         &["Escape"]
     }
+}
+
+/// An MCP server's request ([`super::elicitation`]) has the keyboard over a
+/// running turn: Escape cancels the request and the turn runs on, and
+/// Ctrl-C does nothing; once it closes, an interrupt's keys reach the turn
+/// (verified on 2.1.353). No key reaches a subagent's request to end the
+/// subagent instead.
+pub(in crate::harness) fn interrupt_held_by(kind: WaitingKind) -> Option<&'static str> {
+    (kind == WaitingKind::Elicitation).then_some("Escape")
 }
 
 fn is_empty_in(screen: &str, vim: bool) -> Option<bool> {

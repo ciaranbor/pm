@@ -102,11 +102,10 @@ fn row_issues(
             fix: Fix::None,
         });
     }
-    let here = [reach.project_root.to_path_buf()];
     definitions.retain(|definition| {
         project.harness.contains_key(definition)
             || reach.launched.contains(definition)
-            || agent_spawn::unmatched_row_key(definition, &here, None).is_none()
+            || agent_spawn::row_reaches(definition, reach.project_root)
     });
 
     let mut rows: Vec<(Harness, String)> = Vec::new();

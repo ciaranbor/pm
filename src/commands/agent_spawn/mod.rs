@@ -21,7 +21,8 @@ pub use session::{
 };
 pub use spawn_all::{SpawnAllResult, agent_spawn_all};
 pub(crate) use validate::{
-    UnmatchedRowKey, present_project_roots, unmatched_row_key, validate_definition_resolves,
+    UnmatchedRowKey, present_project_roots, row_reaches, unmatched_row_key,
+    validate_definition_resolves,
 };
 
 use std::path::Path;

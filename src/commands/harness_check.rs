@@ -231,12 +231,18 @@ pub fn row_issues(settings: &AgentSettings) -> Vec<String> {
 }
 
 /// Whether any agent launches on `harness`: a configured row names it, or
-/// an agent without a row lands on it.
-pub fn has_agents(harness: Harness, project: &AgentsConfig, global: &AgentsConfig) -> bool {
+/// an agent without a row lands on it. A global row counts only where
+/// `reaches` says it reaches this project's agents.
+pub fn has_agents(
+    harness: Harness,
+    project: &AgentsConfig,
+    global: &AgentsConfig,
+    reaches: impl Fn(&str) -> bool,
+) -> bool {
     project
         .harness
         .keys()
-        .chain(global.harness.keys())
+        .chain(global.harness.keys().filter(|key| reaches(key)))
         .map(String::as_str)
         .chain([WILDCARD_AGENT])
         .any(|key| agent_spawn::configured_harness(key, project, global).ok() == Some(harness))
@@ -764,24 +770,30 @@ mod tests {
     #[test]
     fn a_harness_has_agents_when_a_row_or_agents_without_one_land_on_it() {
         let none = AgentsConfig::default();
-        assert!(has_agents(Harness::ClaudeCode, &none, &none));
-        assert!(!has_agents(Harness::Codex, &none, &none));
+        assert!(has_agents(Harness::ClaudeCode, &none, &none, |_| true));
+        assert!(!has_agents(Harness::Codex, &none, &none, |_| true));
 
         let mut global = AgentsConfig::default();
         global.harness.insert("*".into(), "codex".into());
-        assert!(!has_agents(Harness::ClaudeCode, &none, &global));
-        assert!(has_agents(Harness::Codex, &none, &global));
+        assert!(!has_agents(Harness::ClaudeCode, &none, &global, |_| true));
+        assert!(has_agents(Harness::Codex, &none, &global, |_| true));
 
         let mut project = AgentsConfig::default();
         project
             .harness
             .insert("reviewer".into(), "claude-code".into());
-        assert!(has_agents(Harness::ClaudeCode, &project, &global));
+        assert!(has_agents(Harness::ClaudeCode, &project, &global, |_| true));
         // Masking the wildcard puts agents without a row back on the default.
         let mut project = AgentsConfig::default();
         project.harness.insert("*".into(), String::new());
-        assert!(has_agents(Harness::ClaudeCode, &project, &global));
-        assert!(!has_agents(Harness::Codex, &project, &global));
+        assert!(has_agents(Harness::ClaudeCode, &project, &global, |_| true));
+        assert!(!has_agents(Harness::Codex, &project, &global, |_| true));
+
+        // A global row reaching no agent of this project puts none on its harness.
+        let mut global = AgentsConfig::default();
+        global.harness.insert("scout".into(), "opencode".into());
+        assert!(has_agents(Harness::OpenCode, &none, &global, |_| true));
+        assert!(!has_agents(Harness::OpenCode, &none, &global, |key| key != "scout"));
     }
 
     #[test]
