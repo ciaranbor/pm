@@ -52,10 +52,10 @@ with `pm serve`, which sends each `transition` event to it as an encrypted
 Web Push (RFC 8030/8291, signed with the VAPID key). A push carries only
 `{project, scope, kind, agent}`; the app fetches the rest over the tailnet
 when opened. When that need is over — the feature is no longer blocked or
-ready, the scope's agents stop asking, the agent runs again, or the feature
+ready, the agent stops asking, the agent runs again, or the feature
 is gone — an end push `{project, scope, ended, agent}` follows, `ended`
-naming the kind (`agent` only for `dead`), so the app withdraws the alert
-while closed. An end has no `kind`, so an app that predates it drops it.
+naming the kind (`agent` only for `asking` and `dead`), so the app withdraws
+the alert while closed. Each agent's ask alerts, and ends, on its own. An end has no `kind`, so an app that predates it drops it.
 A transition is pushed 10 s after it happens, and neither it nor its end
 is pushed if the need is over by then. A transition goes at high urgency,
 an end at normal, which a dozing phone may receive late. A push service
@@ -84,7 +84,7 @@ The API is under `/v1`; every path needs a paired device's token:
 | Path | Returns |
 |---|---|
 | `snapshot` | `pm feat status --all --json` ([Attention snapshot](#attention-snapshot)) |
-| `events` | server-sent events: `snapshot` (the snapshot, at connect and on each change), `transition` (`{project, scope, kind, detail, agent}` as a feature or `main` becomes blocked or asking, or a feature ready — alerted as tmux alerts — or an agent dies); with `?watch={project}/{scope}/{agent}[&after={cursor}]`, also `transcript` (below); a comment line every 25 s of silence; `revoked` (`{}`) as the device is unpaired, after which the stream ends |
+| `events` | server-sent events: `snapshot` (the snapshot, at connect and on each change), `transition` (`{project, scope, kind, detail, agent}` as a feature or `main` becomes blocked, or one of its agents starts asking, or a feature ready — alerted as tmux alerts — or an agent dies); with `?watch={project}/{scope}/{agent}[&after={cursor}]`, also `transcript` (below); a comment line every 25 s of silence; `revoked` (`{}`) as the device is unpaired, after which the stream ends |
 | `features/{project}/{feature}` | the fields of `pm feat info`, with `lifecycle` as last synced (no GitHub query), and the feature's brief; JSON |
 | `features/{project}/{feature}/summary` | the feature's summary, Markdown |
 | `projects/{project}/notes` | `GET`: the project's [notes](../README.md#project-notes), Markdown (empty when there are none), with their version as the `ETag`; `PUT` the new Markdown with `If-Match: <that ETag>` (up to 256 KB; longer notes, which only `pm notes` can write, get `413`): `{"version"}`, the new `ETag`, or `409` with `{"error", "refused": "changed", "text", "version"}` (the notes as they are now) when they changed since; `428` without `If-Match` |
@@ -221,10 +221,13 @@ the turn ends, and so does pm: the agent reads `asking` until then.
 
 A Claude Code permission prompt's "No" (`deny`) stops the agent's turn, as
 the CLI's does; with a `message` it instead tells the agent why and lets
-it carry on, as the CLI's "No" with feedback does. Its "Yes, and switch to
-…" (`mode`) is offered when Claude Code suggests a mode for the prompt (a
-file edit suggests accept edits); the CLI's "switch to auto mode" on a
-shell command is not, since nothing says whether auto mode is available.
+it carry on, as the CLI's "No" with feedback does. Its "Yes, and …"
+(`suggested`) applies every rule, directory and mode switch Claude Code
+suggests for the prompt at once, as the CLI's row does; it is offered when
+there are any. The CLI's "switch to auto mode" on a shell command is not
+offered. A plan's "use auto mode" is offered only where auto mode is on
+for the session's model and no settings file turns it off; otherwise
+"auto-accept edits" takes its place, as in the CLI.
 
 Any other dialog — codex's approvals and Plan-mode questions, an opencode
 question, a startup dialog (trust, login), an MCP server's request, an
@@ -312,8 +315,8 @@ An agent is `idle` (waiting for a message), `busy` (mid-turn), `asking`,
 `unarmed`, `background` (its turn ended for background work that will wake
 it), `dead`, `stopped` (`pm agent stop`), or `closed` (its feature's
 session is closed; `pm open` respawns it). A dialog you reject that pm's
-dialog hook doesn't hold (an MCP server's request, say) can read `asking`
-until you next type, since Claude Code reports no rejection. A
+dialog hook doesn't hold can read `asking` until you next type, since
+Claude Code reports no rejection. A
 scope is working while a busy agent showed activity in the last 20
 minutes. Background work is not working: a scope with a `background` agent
 shows how long its oldest has waited (`background 1d`), since only the
@@ -401,7 +404,8 @@ config's `home` names;
 names the failing checks; `conflicts` and `draft` are GitHub's; `window` is the
 agent's tmux target, `null` while it has none. `waiting` is what an
 `asking`, `unarmed` or `background` agent is at (`kind` one of `question`,
-`permission`, `plan`, `dialog`, `startup`, `interrupted`, `hook-ended`,
+`permission`, `plan`, `dialog`, `elicitation` (an MCP server's request,
+which only the terminal answers), `startup`, `interrupted`, `hook-ended`,
 `error`, `prompt`, `tripped`, `background`), else `null`; its `since` is
 when that began, `null` for `tripped`. `dialog` is the id of a dialog that
 can be answered remotely, present only then. `latest` is the agent's

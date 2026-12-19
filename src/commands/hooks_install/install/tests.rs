@@ -60,6 +60,8 @@ fn install_creates_user_file_on_fresh_machine() {
     assert_eq!(
         events(&parsed),
         [
+            "Elicitation",
+            "ElicitationResult",
             "Interrupt",
             "Notification",
             "PermissionDenied",

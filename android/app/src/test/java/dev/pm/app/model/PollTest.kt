@@ -155,4 +155,40 @@ class PollTest {
         val (calm, _) = Poll.judge(null, quiet)
         assertEquals(listOf(push("dead", agent = "qa")), Poll.judge(calm, dead).second)
     }
+
+    @Test
+    fun each_agent_alerts_as_it_starts_asking() {
+        fun login(implementer: String, reviewer: String) =
+            quiet.withFeature("login") {
+                it.copy(
+                        agents =
+                            listOf(
+                                AgentSnapshot("implementer", implementer),
+                                AgentSnapshot("reviewer", reviewer),
+                            )
+                    )
+                    .showing(
+                        if ("asking" in listOf(implementer, reviewer)) "asking" else "none",
+                        "implementer",
+                    )
+            }
+        val (calm, _) = Poll.judge(null, quiet)
+
+        val (one, made) = Poll.judge(calm, login("asking", "idle"))
+        assertEquals(listOf(push("asking", agent = "implementer")), made)
+        val (both, next) = Poll.judge(one, login("asking", "asking"))
+        assertEquals(listOf(push("asking", agent = "reviewer")), next)
+        val (rest, none) = Poll.judge(both, login("busy", "asking"))
+        assertTrue(none.isEmpty())
+        assertEquals(
+            listOf(push("asking", agent = "implementer")),
+            Poll.judge(rest, login("asking", "asking")).second,
+        )
+
+        val unnamed = calm + push("asking")
+        assertTrue(
+            "kept per scope before",
+            Poll.judge(unnamed, login("asking", "asking")).second.isEmpty(),
+        )
+    }
 }

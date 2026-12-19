@@ -32,6 +32,13 @@
 //! instead ([`Harness::typed_dialog`]) and answered by typing the harness's
 //! own reply as a prompt. It closes as its harness drops it: on any prompt
 //! taken ([`close_typed`]), and as the turn ends ([`close_with_turn`]).
+//!
+//! A dialog only the terminal answers — Claude Code's MCP elicitation —
+//! is recorded by the waiting hook too ([`Harness::terminal_dialog`]) so the
+//! agent reads asking while it is up ([`on_screen`]), but it is never
+//! served ([`open_dialogs`]). It names no thread, so neither a prompt nor a
+//! turn's end closes it: only the event reporting its result does
+//! ([`resolve`]), or the session starting ([`close_terminal`]).
 
 use std::io::Read;
 use std::path::Path;
@@ -113,6 +120,7 @@ fn open(harness: Harness) -> Result<Option<Opened>> {
     let record = DialogRecord {
         dialog,
         pid: Some(std::process::id()),
+        terminal: false,
         reply_context,
     };
     runtime::write_dialog(&project_root, &scope, &agent, &record)?;
@@ -149,31 +157,52 @@ fn wait(
 /// Whether `waiting` says the turn `record`'s dialog held up has ended.
 fn turn_ended(waiting: Option<&Waiting>, record: &DialogRecord) -> bool {
     record.dialog.subagent.is_none()
+        && !record.terminal
         && waiting.is_some_and(|w| {
             w.kind.class() == WaitingClass::Unarmed && w.since > record.dialog.since
         })
 }
 
 /// Close each of the agent's dialogs that `payload`, from `pm harness
-/// hooks waiting`, says was answered at the terminal.
+/// hooks waiting`, says was answered at the terminal; of those only the
+/// terminal answers, just the oldest it matches, as their results may not
+/// tell them apart. Returns the terminal-only one it closed.
 pub fn resolve(
     project_root: &Path,
     scope: &str,
     agent: &str,
     harness: Harness,
     payload: &serde_json::Value,
-) -> Result<()> {
+) -> Result<Option<DialogRecord>> {
+    let mut closed = None;
     for record in runtime::read_dialogs(project_root, scope, agent) {
-        if harness.dialog_resolved(&record, payload) {
-            runtime::close_dialog(project_root, scope, agent, &record.dialog.id, false)?;
+        if (closed.is_some() && record.terminal) || !harness.dialog_resolved(&record, payload) {
+            continue;
+        }
+        runtime::close_dialog(project_root, scope, agent, &record.dialog.id, false)?;
+        if record.terminal {
+            closed = Some(record);
         }
     }
-    Ok(())
+    Ok(closed)
 }
 
 /// The agent's dialogs that can be answered now, oldest first: recorded,
 /// their hooks alive, and not ended with the turn.
 pub fn open_dialogs(
+    project_root: &Path,
+    scope: &str,
+    agent: &str,
+    harness: Harness,
+) -> Vec<DialogRecord> {
+    let mut open = on_screen(project_root, scope, agent, harness);
+    open.retain(|r| !r.terminal);
+    open
+}
+
+/// The agent's dialogs on screen now, oldest first: those that can be
+/// answered ([`open_dialogs`]) and those only the terminal answers.
+pub fn on_screen(
     project_root: &Path,
     scope: &str,
     agent: &str,
@@ -188,6 +217,17 @@ pub fn open_dialogs(
         .into_iter()
         .filter(|r| held(r) && !turn_ended(waiting.as_ref(), r))
         .collect()
+}
+
+/// Close the agent's dialogs only the terminal answers, which a session
+/// starting leaves none of.
+pub fn close_terminal(project_root: &Path, scope: &str, agent: &str) -> Result<()> {
+    for record in runtime::read_dialogs(project_root, scope, agent) {
+        if record.terminal {
+            runtime::close_dialog(project_root, scope, agent, &record.dialog.id, false)?;
+        }
+    }
+    Ok(())
 }
 
 /// Whether `record`'s dialog is still held: by its hook, alive, or, for a
@@ -206,7 +246,7 @@ pub fn close_typed(
     prompt: &str,
 ) -> Result<()> {
     for record in runtime::read_dialogs(project_root, scope, agent) {
-        if record.pid.is_none() {
+        if record.pid.is_none() && !record.terminal {
             let taken = harness.typed_reply_answers(&record, prompt);
             runtime::close_dialog(project_root, scope, agent, &record.dialog.id, taken)?;
         }
@@ -217,10 +257,11 @@ pub fn close_typed(
 /// Close the dialogs the agent's turn, now ended, leaves behind: those
 /// answered by typing, which its harness drops, and its own (not a
 /// subagent's): the turn could not have ended with one still pending, so
-/// it was answered somehow.
+/// it was answered somehow. Those only the terminal answers carry no
+/// thread, so they stay.
 pub fn close_with_turn(project_root: &Path, scope: &str, agent: &str) -> Result<()> {
     for record in runtime::read_dialogs(project_root, scope, agent) {
-        if record.pid.is_none() || record.dialog.subagent.is_none() {
+        if !record.terminal && (record.pid.is_none() || record.dialog.subagent.is_none()) {
             runtime::close_dialog(project_root, scope, agent, &record.dialog.id, false)?;
         }
     }
@@ -238,7 +279,12 @@ pub fn current_for(
     runtime::read_dialogs(project_root, scope, agent)
         .into_iter()
         .rev()
-        .find(|r| waiting.kind == r.dialog.kind && waiting.subagent == r.dialog.subagent && held(r))
+        .find(|r| {
+            waiting.kind == r.dialog.kind
+                && waiting.subagent == r.dialog.subagent
+                && !r.terminal
+                && held(r)
+        })
 }
 
 /// What became of an answer.
@@ -287,6 +333,11 @@ pub fn answer(
     if !held(&record) {
         return Ok(Answered::Gone);
     }
+    if record.terminal {
+        return Ok(Answered::Invalid(
+            "only the terminal answers this dialog".into(),
+        ));
+    }
     if let Some(why) = record.dialog.invalid(answer) {
         return Ok(Answered::Invalid(why));
     }
@@ -323,13 +374,15 @@ pub fn answer(
             if runtime::take_answer(project_root, scope, agent, id)?.is_some() {
                 return Ok(Answered::Gone);
             }
-            let held = runtime::read_dialog(project_root, scope, agent, id).is_some();
-            return Ok(
-                match held || runtime::dialog_answer_taken(project_root, scope, agent, id) {
-                    true => Answered::Taken,
-                    false => Answered::Elsewhere,
-                },
-            );
+            continue;
+        }
+        // Its hook took the answer and died before closing the record, so
+        // whether the harness got the decision is unknown.
+        if !pending && !hook_alive && runtime::read_dialog(project_root, scope, agent, id).is_some()
+        {
+            runtime::close_dialog(project_root, scope, agent, id, false)?;
+            hooks_waiting::dialog_closed(project_root, scope, agent, harness, &record.dialog)?;
+            return Ok(Answered::Gone);
         }
         if !pending && held && Instant::now() >= deadline {
             return Ok(Answered::Taken);
@@ -374,6 +427,7 @@ mod tests {
         let record = DialogRecord {
             dialog,
             pid: Some(std::process::id()),
+            terminal: false,
             reply_context,
         };
         runtime::write_dialog(root, "login", AGENT, &record).unwrap();
@@ -577,6 +631,55 @@ mod tests {
     }
 
     #[test]
+    fn an_answer_taken_by_a_hook_that_dies_before_closing_its_dialog_is_reported_gone() {
+        let dir = tempdir().unwrap();
+        let root = dir.path().to_path_buf();
+        let mut hook = std::process::Command::new("sleep")
+            .arg("30")
+            .spawn()
+            .unwrap();
+        let mut record = question(&root);
+        record.pid = Some(hook.id());
+        runtime::write_dialog(&root, "login", AGENT, &record).unwrap();
+        runtime::write_waiting(&root, "login", AGENT, &record.dialog.waiting()).unwrap();
+        let id = record.dialog.id.clone();
+        let dies = {
+            let (root, id) = (root.clone(), id.clone());
+            std::thread::spawn(move || {
+                while !runtime::answer_pending(&root, "login", AGENT, &id) {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                runtime::take_answer(&root, "login", AGENT, &id).unwrap();
+                hook.kill().unwrap();
+                hook.wait().unwrap();
+            })
+        };
+        let started = Instant::now();
+        let answered = answer(
+            &root,
+            "login",
+            AGENT,
+            Harness::ClaudeCode,
+            &decline(&id),
+            Duration::from_secs(20),
+            None,
+        )
+        .unwrap();
+        dies.join().unwrap();
+        assert_eq!(answered, Answered::Gone);
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "not the deadline"
+        );
+        assert!(runtime::dialog_closed(&root, "login", AGENT, &id));
+        assert_eq!(
+            runtime::read_waiting(&root, "login", AGENT),
+            None,
+            "its marker goes with it"
+        );
+    }
+
+    #[test]
     fn an_answer_is_refused_for_a_dialog_unknown_closed_or_gone_or_one_it_does_not_fit() {
         let dir = tempdir().unwrap();
         let root = dir.path();
@@ -624,6 +727,31 @@ mod tests {
 
         runtime::close_dialog(root, "login", AGENT, &record.dialog.id, false).unwrap();
         assert_eq!(send(&reply("decline")), Answered::Elsewhere, "closed");
+
+        let payload = json!({"hook_event_name": "Elicitation", "mcp_server_name": "elicit",
+                             "message": "Pick a colour"});
+        let (dialog, reply_context) = Harness::ClaudeCode.terminal_dialog(&payload).unwrap();
+        let terminal = DialogRecord {
+            dialog,
+            pid: None,
+            terminal: true,
+            reply_context,
+        };
+        runtime::write_dialog(root, "login", AGENT, &terminal).unwrap();
+        let answer = Answer {
+            choice: "decline".into(),
+            ..decline(&terminal.dialog.id)
+        };
+        assert!(
+            matches!(send(&answer), Answered::Invalid(_)),
+            "only the terminal"
+        );
+        assert!(!runtime::answer_pending(
+            root,
+            "login",
+            AGENT,
+            &terminal.dialog.id
+        ));
     }
 
     /// The async question codex 0.160 asked live, recorded as the waiting
@@ -636,6 +764,7 @@ mod tests {
         let record = DialogRecord {
             dialog,
             pid: None,
+            terminal: false,
             reply_context,
         };
         runtime::write_dialog(root, "login", agent, &record).unwrap();

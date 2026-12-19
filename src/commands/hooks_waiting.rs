@@ -139,7 +139,9 @@ fn rearm_after_interrupt(
 }
 
 /// Apply what `payload` says to the agent's dialogs and marker, recording a
-/// dialog it opens that no hook holds ([`Harness::typed_dialog`]). A marker
+/// dialog it opens that no hook holds ([`Harness::typed_dialog`],
+/// [`Harness::terminal_dialog`]), and re-marking the agent once one only the
+/// terminal answers closes. A marker
 /// cleared while dialogs are still open is set to stand for the oldest, the
 /// one a terminal queueing several shows. Between turns, a marker a
 /// subagent's event or a notification sets stays between turns (the main
@@ -153,15 +155,24 @@ fn settle(
     harness: Harness,
     payload: &serde_json::Value,
 ) -> Result<Option<AgentState>> {
-    hooks_dialog::resolve(project_root, scope, agent, harness, payload)?;
+    if let Some(closed) = hooks_dialog::resolve(project_root, scope, agent, harness, payload)? {
+        return dialog_closed(project_root, scope, agent, harness, &closed.dialog);
+    }
     let between =
         runtime::read_waiting(project_root, scope, agent).is_some_and(|w| w.between_turns);
-    let mut event = match harness.typed_dialog(payload) {
-        Some((dialog, reply_context)) => {
+    let unheld = match harness.typed_dialog(payload) {
+        Some(typed) => Some((typed, false)),
+        None => harness.terminal_dialog(payload).map(|d| (d, true)),
+    };
+    let mut terminal = false;
+    let mut event = match unheld {
+        Some(((dialog, reply_context), only_terminal)) => {
+            terminal = only_terminal;
             let waiting = dialog.waiting();
             let record = runtime::DialogRecord {
                 dialog,
                 pid: None,
+                terminal,
                 reply_context,
             };
             runtime::write_dialog(project_root, scope, agent, &record)?;
@@ -171,7 +182,11 @@ fn settle(
     };
     let subagents = matches!(event, Some(WaitingEvent::ClearSubagent(_)));
     match &mut event {
-        Some(WaitingEvent::Set(w)) => w.between_turns = between && w.subagent.is_some(),
+        // Only a subagent asks between turns, though a terminal-only
+        // dialog doesn't say whose it is.
+        Some(WaitingEvent::Set(w)) => {
+            w.between_turns = between && (w.subagent.is_some() || terminal)
+        }
         Some(WaitingEvent::Fill { waiting: w, .. }) => w.between_turns = between,
         _ => {}
     }
@@ -191,7 +206,7 @@ fn after_clear(
     harness: Harness,
     between: bool,
 ) -> Result<Option<AgentState>> {
-    let open = hooks_dialog::open_dialogs(project_root, scope, agent, harness);
+    let open = hooks_dialog::on_screen(project_root, scope, agent, harness);
     let waiting = match open.first() {
         _ if between => between_turns(project_root, scope, agent, harness, Timestamp::now()),
         Some(open) => open.dialog.waiting(),
@@ -231,7 +246,7 @@ pub(crate) fn between_turns(
     harness: Harness,
     idle_since: Timestamp,
 ) -> Waiting {
-    let waiting = match hooks_dialog::open_dialogs(project_root, scope, agent, harness).first() {
+    let waiting = match hooks_dialog::on_screen(project_root, scope, agent, harness).first() {
         Some(open) => open.dialog.waiting(),
         None => match runtime::waiter_background(project_root, scope, agent) {
             Some(since) => Waiting {
@@ -385,6 +400,7 @@ mod tests {
             let record = runtime::DialogRecord {
                 dialog,
                 pid: Some(std::process::id()),
+                terminal: false,
                 reply_context,
             };
             runtime::write_dialog(root, "login", "implementer", &record).unwrap();
@@ -433,6 +449,7 @@ mod tests {
             let record = runtime::DialogRecord {
                 dialog,
                 pid: Some(std::process::id()),
+                terminal: false,
                 reply_context,
             };
             runtime::write_dialog(root, scope, agent, &record).unwrap();
@@ -494,6 +511,65 @@ mod tests {
             Some(AgentState::Busy)
         );
         assert_eq!(kind(root), None);
+    }
+
+    #[test]
+    fn an_mcp_request_asks_across_turns_and_tools_until_its_result() {
+        let dir = tempdir().unwrap();
+        let root = dir.path();
+        let (scope, agent) = ("login", "implementer");
+        let claude = |payload: serde_json::Value| send(root, Harness::ClaudeCode, payload);
+        // As 2.1.353 sent them for a background subagent's form request.
+        let ask = json!({"hook_event_name": "Elicitation", "mcp_server_name": "elicit",
+                         "message": "Pick a colour", "mode": "form", "prompt_id": "p1",
+                         "requested_schema": {"type": "object"}});
+        let result = json!({"hook_event_name": "ElicitationResult",
+                            "mcp_server_name": "elicit", "mode": "form", "action": "cancel"});
+        let marker = || runtime::read_waiting(root, scope, agent);
+        let asking = |between: bool| {
+            let m = marker().expect("asking");
+            (m.kind, m.describe(), m.between_turns)
+                == (
+                    WaitingKind::Elicitation,
+                    "elicit: Pick a colour".into(),
+                    between,
+                )
+        };
+
+        assert_eq!(claude(ask.clone()), Some(AgentState::Asking));
+        assert!(asking(false));
+        assert!(
+            hooks_dialog::open_dialogs(root, scope, agent, Harness::ClaudeCode).is_empty(),
+            "not answerable remotely"
+        );
+        claude(json!({"hook_event_name": "Notification",
+                      "notification_type": "elicitation_dialog", "message": "MCP input"}));
+        assert!(asking(false), "its notification leaves it be");
+        assert_eq!(
+            claude(json!({"hook_event_name": "PostToolUse", "tool_name": "Bash"})),
+            Some(AgentState::Asking),
+            "the main thread's tool"
+        );
+        assert!(asking(false));
+
+        // The turn ends, its own dialogs closing with it.
+        hooks_dialog::close_with_turn(root, scope, agent).unwrap();
+        let stop = between_turns(root, scope, agent, Harness::ClaudeCode, Timestamp::now());
+        runtime::write_waiting(root, scope, agent, &stop).unwrap();
+        assert!(asking(true));
+        assert_eq!(claude(result.clone()), Some(AgentState::Idle));
+        assert_eq!(marker().map(|m| m.kind), Some(WaitingKind::Idle));
+        assert!(runtime::read_dialogs(root, scope, agent).is_empty());
+
+        // Two at once mid-turn: a result closes one.
+        runtime::clear_waiting(root, scope, agent).unwrap();
+        claude(ask.clone());
+        claude(ask);
+        assert_eq!(claude(result.clone()), Some(AgentState::Asking));
+        assert_eq!(runtime::read_dialogs(root, scope, agent).len(), 1);
+        assert_eq!(claude(result.clone()), Some(AgentState::Busy));
+        assert_eq!(marker(), None);
+        assert_eq!(claude(result), None, "none left to close");
     }
 
     #[test]

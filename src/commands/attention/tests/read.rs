@@ -90,6 +90,7 @@ fn a_marker_refines_only_an_agent_its_window_reads_as_busy() {
     let record = runtime::DialogRecord {
         dialog,
         pid: Some(std::process::id()),
+        terminal: false,
         reply_context,
     };
     runtime::write_dialog(&project, "login", "asking", &record).unwrap();

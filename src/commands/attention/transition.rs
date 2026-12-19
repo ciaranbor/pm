@@ -5,8 +5,11 @@
 //! which is all a closed feature has; serve in memory ([`Watch`]), which
 //! judges closed features alongside the rest.
 //!
-//! A scope alerts as it enters blocked, asking or ready. A kind's episode
-//! lasts while its condition holds, not while it is the scope's attention:
+//! A scope alerts as it enters blocked or ready, and as each of its agents
+//! starts asking: every agent's ask is an episode of its own, alerted as it
+//! begins and ended as that agent stops asking, whoever else still asks. A
+//! kind's episode lasts while its condition holds, not while it is the
+//! scope's attention:
 //! a blocked or ready scope whose agent asks alerts the dialog, which
 //! outranks both, and once it is answered reads blocked or ready again
 //! without being newly so; a kind that begins while outranked alerts once
@@ -19,7 +22,7 @@
 //! holds it back: it was set before, and alerted then if anyone was
 //! watching. A dialog up now still alerts.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use serde::Serialize;
 
@@ -43,23 +46,48 @@ const ALERTING: [AttentionKind; 3] = [
 pub struct Judged {
     /// The attention the scope showed.
     pub attention: Option<AttentionKind>,
-    /// The kinds alerted on whose condition still held.
+    /// The scope-wide kinds (blocked, ready) alerted on whose condition
+    /// still held.
     pub alerted: Vec<AttentionKind>,
+    /// The agents whose ask alerted and who still ask.
+    pub asking: BTreeSet<String>,
+    /// Read from a record that named no agent for an ask that alerted: every
+    /// agent asking at the next judgement counts as alerted.
+    asking_unnamed: bool,
 }
 
 impl Judged {
-    /// [`Self::alerted`] as a comma-separated list, `None` when empty.
+    /// What alerted, as a comma-separated list of kinds, an ask as
+    /// `asking:<agent>`; `None` when nothing did.
     pub fn alerted_list(&self) -> Option<String> {
-        let kinds: Vec<String> = self.alerted.iter().map(ToString::to_string).collect();
-        Some(kinds.join(",")).filter(|v| !v.is_empty())
+        let kinds = self.alerted.iter().map(ToString::to_string);
+        let asking = self
+            .asking
+            .iter()
+            .map(|agent| format!("{}:{agent}", AttentionKind::Asking));
+        let all: Vec<String> = kinds.chain(asking).collect();
+        Some(all.join(",")).filter(|v| !v.is_empty())
     }
 
-    /// The alerting kinds named in an [`Self::alerted_list`].
-    pub fn parse_alerted(list: &str) -> Vec<AttentionKind> {
-        ALERTING
-            .into_iter()
-            .filter(|k| list.split(',').any(|r| r == k.to_string()))
-            .collect()
+    /// What an [`Self::alerted_list`] says alerted. A bare `asking`, which
+    /// names no agent, counts every agent asking next as alerted.
+    pub fn parse_alerted(list: &str) -> Self {
+        let asking = AttentionKind::Asking.to_string();
+        let entries: Vec<&str> = list.split(',').collect();
+        Self {
+            attention: None,
+            alerted: [AttentionKind::Blocked, AttentionKind::Ready]
+                .into_iter()
+                .filter(|k| entries.contains(&k.to_string().as_str()))
+                .collect(),
+            asking: entries
+                .iter()
+                .filter_map(|e| e.strip_prefix(asking.as_str())?.strip_prefix(':'))
+                .filter(|agent| !agent.is_empty())
+                .map(str::to_string)
+                .collect(),
+            asking_unnamed: entries.contains(&asking.as_str()),
+        }
     }
 
     /// The alerting kind `shown` names; any other kind never decides an
@@ -67,25 +95,21 @@ impl Judged {
     pub fn parse_attention(shown: &str) -> Option<AttentionKind> {
         ALERTING.into_iter().find(|k| k.to_string() == shown)
     }
-
-    fn record(&mut self, kind: AttentionKind) {
-        if !self.alerted.contains(&kind) {
-            self.alerted.push(kind);
-        }
-    }
 }
 
-/// A scope's judgement: what to keep for the next, and whether to alert.
+/// A scope's judgement: what to keep for the next, and what to alert.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Verdict {
     pub judged: Judged,
-    pub alert: bool,
+    /// The attention of each alert: the scope's for blocked or ready, each
+    /// newly asking agent's for an ask.
+    pub alerts: Vec<Attention>,
 }
 
 /// Judge `feature` against what its last judgement left, `None` when it has
 /// had none.
 pub fn judge_feature(previous: Option<&Judged>, feature: &FeatureSnapshot) -> Verdict {
-    judge(previous, feature.attention.kind, |k| {
+    judge(previous, &feature.attention, &feature.agents, |k| {
         feature_holds(feature, k)
     })
 }
@@ -93,65 +117,89 @@ pub fn judge_feature(previous: Option<&Judged>, feature: &FeatureSnapshot) -> Ve
 /// Judge a main scope, which is never ready: it alerts on blocked and
 /// asking.
 pub fn judge_main(previous: Option<&Judged>, main: &ScopeSnapshot) -> Verdict {
-    judge(previous, main.attention.kind, |k| main_holds(main, k))
+    judge(previous, &main.attention, &main.agents, |k| {
+        main_holds(main, k)
+    })
 }
 
-/// Judge a scope showing `kind`, where `holds` says whether what makes it
-/// need a kind still does.
+/// Judge a scope showing `attention`, with `agents`, where `holds` says
+/// whether what makes it blocked or ready still does. Each agent's ask is
+/// an episode of its own, alerted as it begins.
 fn judge(
     previous: Option<&Judged>,
-    kind: AttentionKind,
+    attention: &Attention,
+    agents: &[AgentSnapshot],
     holds: impl Fn(AttentionKind) -> bool,
 ) -> Verdict {
-    let mut judged = carried(previous, &holds);
+    let kind = attention.kind;
+    let asking: Vec<&AgentSnapshot> = agents
+        .iter()
+        .filter(|a| a.state == AgentState::Asking)
+        .collect();
+    let mut judged = carried(previous, &holds, &asking);
     if previous.is_none() {
         for standing in [AttentionKind::Blocked, AttentionKind::Ready] {
             if holds(standing) {
-                judged.record(standing);
+                judged.alerted.push(standing);
             }
         }
     }
     let shown = previous.and_then(|p| p.attention);
-    let alert = ALERTING.contains(&kind) && shown != Some(kind) && !judged.alerted.contains(&kind);
-    if alert {
-        judged.record(kind);
+    let mut alerts = Vec::new();
+    if kind == AttentionKind::Asking {
+        for agent in asking {
+            if judged.asking.insert(agent.name.clone()) {
+                alerts.push(agent_attention(agent, AttentionKind::Asking));
+            }
+        }
+    } else if ALERTING.contains(&kind) && shown != Some(kind) && !judged.alerted.contains(&kind) {
+        judged.alerted.push(kind);
+        alerts.push(attention.clone());
     }
     judged.attention = (kind != AttentionKind::None).then_some(kind);
-    Verdict { judged, alert }
+    Verdict { judged, alerts }
 }
 
-/// The kinds `previous` alerted on whose condition still `holds`.
-fn carried(previous: Option<&Judged>, holds: impl Fn(AttentionKind) -> bool) -> Judged {
+/// What `previous` alerted on that still holds: the scope-wide kinds whose
+/// condition `holds`, and the agents still `asking`.
+fn carried(
+    previous: Option<&Judged>,
+    holds: impl Fn(AttentionKind) -> bool,
+    asking: &[&AgentSnapshot],
+) -> Judged {
+    let Some(previous) = previous else {
+        return Judged::default();
+    };
     Judged {
         alerted: previous
-            .map(|p| p.alerted.iter().copied().filter(|k| holds(*k)).collect())
-            .unwrap_or_default(),
+            .alerted
+            .iter()
+            .copied()
+            .filter(|k| holds(*k))
+            .collect(),
+        asking: asking
+            .iter()
+            .filter(|a| previous.asking_unnamed || previous.asking.contains(&a.name))
+            .map(|a| a.name.clone())
+            .collect(),
         ..Judged::default()
     }
 }
 
-/// Whether what makes `feature` need `kind` still holds, whatever outranks it.
+/// Whether what makes `feature` blocked or ready still holds, whatever
+/// outranks it.
 fn feature_holds(feature: &FeatureSnapshot, kind: AttentionKind) -> bool {
     match kind {
         AttentionKind::Blocked => feature.progress == Progress::Blocked,
         AttentionKind::Ready => {
             feature.progress == Progress::Ready || feature.lifecycle == FeatureStatus::Approved
         }
-        AttentionKind::Asking => asking(&feature.agents),
         _ => false,
     }
 }
 
 fn main_holds(main: &ScopeSnapshot, kind: AttentionKind) -> bool {
-    match kind {
-        AttentionKind::Blocked => main.progress == Progress::Blocked,
-        AttentionKind::Asking => asking(&main.agents),
-        _ => false,
-    }
-}
-
-fn asking(agents: &[AgentSnapshot]) -> bool {
-    agents.iter().any(|a| a.state == AgentState::Asking)
+    kind == AttentionKind::Blocked && main.progress == Progress::Blocked
 }
 
 /// A scope entering a state that alerts, or one of its agents dying.
@@ -165,8 +213,8 @@ pub struct Transition {
 }
 
 /// An episode over: a kind a scope alerted on whose condition no longer
-/// holds, or an agent no longer dead. Asking is judged per scope, so its
-/// end names no agent.
+/// holds, an agent no longer asking, or one no longer dead. Blocked and
+/// ready are judged per scope, so their end names no agent.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Ended {
     pub project: String,
@@ -220,11 +268,11 @@ impl Watch {
             None if unseen(&key.0) => None,
             None => Some(&new),
         };
-        let mut scopes: Vec<(ScopeKey, Verdict, &Attention, &[AgentSnapshot])> = Vec::new();
+        let mut scopes: Vec<(ScopeKey, Verdict, &[AgentSnapshot])> = Vec::new();
         for f in &snapshot.features {
             let key = (f.project.clone(), f.name.clone());
             let verdict = judge_feature(previous(&key), f);
-            scopes.push((key, verdict, &f.attention, &f.agents));
+            scopes.push((key, verdict, &f.agents));
         }
         for p in &snapshot.projects {
             let Some(main) = &p.main else {
@@ -243,17 +291,15 @@ impl Watch {
             };
             let key = (p.name.clone(), scope::MAIN.to_string());
             let verdict = judge_main(previous(&key), main);
-            scopes.push((key, verdict, &main.attention, &main.agents));
+            scopes.push((key, verdict, &main.agents));
         }
-        for ((project, scope), verdict, attention, agents) in scopes {
+        for ((project, scope), verdict, agents) in scopes {
             let known = previous(&(project.clone(), scope.clone())).is_some();
-            if verdict.alert {
-                transitions.push(Transition {
-                    project: project.clone(),
-                    scope: scope.clone(),
-                    attention: attention.clone(),
-                });
-            }
+            transitions.extend(verdict.alerts.into_iter().map(|attention| Transition {
+                project: project.clone(),
+                scope: scope.clone(),
+                attention,
+            }));
             for agent in agents.iter().filter(|a| a.state == AgentState::Dead) {
                 let key = (project.clone(), scope.clone(), agent.name.clone());
                 if known && !self.dead.contains(&key) {
@@ -279,16 +325,22 @@ impl Watch {
             .iter()
             .flat_map(|((project, scope), judged)| {
                 let after = next.scopes.get(&(project.clone(), scope.clone()));
-                judged
+                let kinds = judged
                     .alerted
                     .iter()
                     .filter(move |k| !after.is_some_and(|j| j.alerted.contains(k)))
-                    .map(move |&kind| Ended {
-                        project: project.clone(),
-                        scope: scope.clone(),
-                        kind,
-                        agent: None,
-                    })
+                    .map(|&kind| (kind, None));
+                let asking = judged
+                    .asking
+                    .iter()
+                    .filter(move |a| !after.is_some_and(|j| j.asking.contains(*a)))
+                    .map(|a| (AttentionKind::Asking, Some(a.clone())));
+                kinds.chain(asking).map(move |(kind, agent)| Ended {
+                    project: project.clone(),
+                    scope: scope.clone(),
+                    kind,
+                    agent,
+                })
             })
             .chain(
                 self.dead
@@ -400,7 +452,7 @@ mod tests {
         let wip = feature(Progress::Wip, false, AgentState::Idle);
         let ready = feature(Progress::Ready, false, AgentState::Idle);
         let announced = judge_feature(Some(&judge_feature(None, &wip).judged), &ready);
-        assert!(announced.alert);
+        assert!(!announced.alerts.is_empty());
 
         let mut judged = announced.judged;
         for standing in [
@@ -413,10 +465,10 @@ mod tests {
             red.pr_standing = Some(standing);
             red.attention = attention(&red);
             let verdict = judge_feature(Some(&judged), &red);
-            assert!(!verdict.alert, "{:?}", red.attention.kind);
+            assert!(verdict.alerts.is_empty(), "{:?}", red.attention.kind);
             judged = verdict.judged;
         }
-        assert!(!judge_feature(Some(&judged), &ready).alert);
+        assert!(judge_feature(Some(&judged), &ready).alerts.is_empty());
     }
 
     #[test]
@@ -425,24 +477,28 @@ mod tests {
         let wip = main_with(Progress::Wip, AgentState::Idle);
 
         let first = judge_main(None, &blocked);
-        assert!(!first.alert, "standing since before");
+        assert!(first.alerts.is_empty(), "standing since before");
         let entered = judge_main(Some(&judge_main(None, &wip).judged), &blocked);
-        assert!(entered.alert);
+        assert!(!entered.alerts.is_empty());
         assert_eq!(entered.judged.alerted, [AttentionKind::Blocked]);
 
         let asked = judge_main(
             Some(&entered.judged),
             &main_with(Progress::Blocked, AgentState::Asking),
         );
-        assert!(asked.alert, "a dialog alerts while blocked");
+        assert!(!asked.alerts.is_empty(), "a dialog alerts while blocked");
         assert_eq!(asked.judged.attention, Some(AttentionKind::Asking));
         let closed = judge_main(Some(&asked.judged), &blocked);
-        assert!(!closed.alert, "still the same blocked episode");
+        assert!(closed.alerts.is_empty(), "still the same blocked episode");
         assert_eq!(closed.judged.alerted, [AttentionKind::Blocked]);
 
         let answered = judge_main(Some(&entered.judged), &wip);
         assert!(answered.judged.alerted.is_empty());
-        assert!(judge_main(Some(&answered.judged), &blocked).alert);
+        assert!(
+            !judge_main(Some(&answered.judged), &blocked)
+                .alerts
+                .is_empty()
+        );
     }
 
     #[test]
@@ -481,7 +537,12 @@ mod tests {
             assert!(transitions.is_empty(), "{progress}: {transitions:?}");
             assert_eq!(
                 asking.ended(&answered),
-                [ended("app", "login", AttentionKind::Asking, None)],
+                [ended(
+                    "app",
+                    "login",
+                    AttentionKind::Asking,
+                    Some("implementer")
+                )],
                 "{progress}"
             );
         }
@@ -621,7 +682,7 @@ mod tests {
             [
                 ended("app", "login", AttentionKind::Ready, None),
                 ended("app", "login", AttentionKind::Dead, Some("implementer")),
-                ended("app", "main", AttentionKind::Asking, None),
+                ended("app", "main", AttentionKind::Asking, Some("main")),
             ]
         );
     }
@@ -656,13 +717,88 @@ mod tests {
     }
 
     #[test]
+    fn each_agents_ask_alerts_as_it_begins_and_ends_alone() {
+        let team = |implementer: AgentState, reviewer: AgentState| {
+            let mut f = feature(Progress::Wip, false, implementer);
+            f.agents.push(AgentSnapshot {
+                name: "reviewer".into(),
+                ..agent(reviewer)
+            });
+            f.attention = attention(&f);
+            snapshot(vec![f], Some(AgentState::Idle))
+        };
+        let asked = |transitions: &[Transition]| -> Vec<(AttentionKind, Option<String>)> {
+            transitions
+                .iter()
+                .map(|t| (t.attention.kind, t.attention.agent.clone()))
+                .collect()
+        };
+        let asking = |agent: &str| (AttentionKind::Asking, Some(agent.to_string()));
+        let watch = Watch::start(&team(AgentState::Idle, AgentState::Idle));
+
+        let (one, transitions) = watch.observe(&team(AgentState::Asking, AgentState::Idle));
+        assert_eq!(asked(&transitions), [asking("implementer")]);
+        let (both, transitions) = one.observe(&team(AgentState::Asking, AgentState::Asking));
+        assert_eq!(
+            asked(&transitions),
+            [asking("reviewer")],
+            "a second agent asking in an asking feature"
+        );
+        assert!(one.ended(&both).is_empty());
+
+        let (rest, transitions) = both.observe(&team(AgentState::Busy, AgentState::Asking));
+        assert!(transitions.is_empty(), "{transitions:?}");
+        assert_eq!(
+            both.ended(&rest),
+            [ended(
+                "app",
+                "login",
+                AttentionKind::Asking,
+                Some("implementer")
+            )],
+            "the reviewer's ask goes on"
+        );
+        let (again, transitions) = rest.observe(&team(AgentState::Asking, AgentState::Asking));
+        assert_eq!(asked(&transitions), [asking("implementer")], "a new ask");
+        assert!(rest.ended(&again).is_empty());
+
+        let first = Watch::default().observe(&team(AgentState::Asking, AgentState::Asking));
+        assert_eq!(
+            asked(&first.1),
+            [asking("implementer"), asking("reviewer")],
+            "first judged: dialogs up now still alert"
+        );
+    }
+
+    #[test]
+    fn what_alerted_reads_back_from_its_list_and_from_one_naming_no_agent() {
+        let wip_asking = feature(Progress::Blocked, false, AgentState::Asking);
+        let verdict = judge_feature(None, &wip_asking);
+        let list = verdict.judged.alerted_list().unwrap();
+        assert_eq!(list, "blocked,asking:implementer");
+        let read = Judged::parse_alerted(&list);
+        assert_eq!(read.alerted, [AttentionKind::Blocked]);
+        assert_eq!(read.asking, BTreeSet::from(["implementer".to_string()]));
+        assert!(judge_feature(Some(&read), &wip_asking).alerts.is_empty());
+
+        let unnamed = Judged::parse_alerted("blocked,asking");
+        let verdict = judge_feature(Some(&unnamed), &wip_asking);
+        assert!(verdict.alerts.is_empty(), "taken as alerted");
+        assert_eq!(
+            verdict.judged.alerted_list().as_deref(),
+            Some("blocked,asking:implementer")
+        );
+        assert_eq!(Judged::parse_alerted(""), Judged::default());
+    }
+
+    #[test]
     fn a_standing_ready_first_judged_while_an_agent_is_busy_never_alerts() {
         let busy = judge_feature(None, &feature(Progress::Ready, true, AgentState::Busy));
         assert_eq!(busy.judged.attention, None);
         let idle = feature(Progress::Ready, false, AgentState::Idle);
         let verdict = judge_feature(Some(&busy.judged), &idle);
         assert_eq!(verdict.judged.attention, Some(AttentionKind::Ready));
-        assert!(!verdict.alert);
+        assert!(verdict.alerts.is_empty());
     }
 
     #[test]

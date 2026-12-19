@@ -7,18 +7,19 @@ fn main_asking_needs_attention_alerts_once_and_unarmed_never_alerts() {
         WaitingKind::Plan,
         "plan approval",
     )]);
-    let published = |attention: &str| Options {
+    let published = |attention: &str, alerted: &str| Options {
         clients: vec![Client::named("c1")],
         sessions: vec![Holder::session(
             "app/main",
-            &[(PROJECT, "app"), (ATTENTION, attention)],
+            &[(PROJECT, "app"), (ATTENTION, attention), (ALERTED, alerted)],
         )],
         ..Options::default()
     };
     let now = Timestamp::now();
 
-    let commands = commands(&asking, &published(""), now);
+    let commands = commands(&asking, &published("", ""), now);
     assert_eq!(sets(&commands, ATTENTION), ["asking"]);
+    assert_eq!(sets(&commands, ALERTED), ["asking:main"]);
     assert_eq!(sets(&commands, REASON), ["main: plan approval"]);
     assert_eq!(sets(&commands, BADGE), ["#[fg=red,bold]\u{f059}#[default]"]);
     assert_eq!(sets(&commands, COUNT), ["1"]);
@@ -26,14 +27,19 @@ fn main_asking_needs_attention_alerts_once_and_unarmed_never_alerts() {
         announced(&commands),
         ["pm: app/main asking: main: plan approval"]
     );
-    assert!(announced(&super::commands(&asking, &published("asking"), now)).is_empty());
+    let again = super::commands(&asking, &published("asking", "asking:main"), now);
+    assert!(announced(&again).is_empty());
+    // As a pm that named no agent recorded it.
+    let unnamed = super::commands(&asking, &published("asking", "asking"), now);
+    assert!(announced(&unnamed).is_empty());
+    assert_eq!(sets(&unnamed, ALERTED), ["asking:main"]);
 
     let unarmed = main_scope(vec![main_agent(
         AgentState::Unarmed,
         WaitingKind::Interrupted,
         "interrupted",
     )]);
-    let commands = super::commands(&unarmed, &published(""), now);
+    let commands = super::commands(&unarmed, &published("", ""), now);
     assert_eq!(sets(&commands, ATTENTION), ["unarmed"]);
     assert_eq!(
         sets(&commands, SUMMARY),
@@ -124,7 +130,7 @@ fn a_blocked_main_shows_a_dialog_and_alerts_it_then_shows_blocked_again_without_
         sets(&commands, BADGE),
         [badge::agent(AgentState::Asking, 0)]
     );
-    assert_eq!(sets(&commands, ALERTED), ["blocked,asking"]);
+    assert_eq!(sets(&commands, ALERTED), ["blocked,asking:helper"]);
     assert_eq!(
         announced(&commands),
         ["pm: app/main asking: helper: Bash: ls"]

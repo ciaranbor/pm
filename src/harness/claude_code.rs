@@ -50,6 +50,7 @@
 
 pub(super) mod chat;
 pub(super) mod dialog;
+pub(super) mod elicitation;
 pub(super) mod inbound;
 pub(super) mod input;
 pub(super) mod mode;

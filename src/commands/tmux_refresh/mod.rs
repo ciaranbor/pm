@@ -189,16 +189,13 @@ fn commands(snapshot: &Snapshot, published: &Options, now: Timestamp) -> Vec<Com
             let mut kinds = recorded_for(&feature.session).map(str::to_string);
             if !feature.session_exists {
                 let previous = match &kinds {
-                    Some(kinds) => Some(Judged {
-                        alerted: Judged::parse_alerted(kinds),
-                        ..Judged::default()
-                    }),
+                    Some(kinds) => Some(Judged::parse_alerted(kinds)),
                     None if first_publish => None,
                     None => Some(Judged::default()),
                 };
                 let verdict = transition::judge_feature(previous.as_ref(), feature);
-                if verdict.alert {
-                    alerts.push(alert(&feature.session, &feature.attention, &[]));
+                for attention in &verdict.alerts {
+                    alerts.push(alert(&feature.session, attention, &[]));
                 }
                 kinds = verdict.judged.alerted_list();
             }
@@ -207,8 +204,8 @@ fn commands(snapshot: &Snapshot, published: &Options, now: Timestamp) -> Vec<Com
         };
         sessions.insert(&feature.session);
         let verdict = transition::judge_feature(previous(held).as_ref(), feature);
-        if verdict.alert {
-            alerts.push(alert(&feature.session, &feature.attention, &feature.agents));
+        for attention in &verdict.alerts {
+            alerts.push(alert(&feature.session, attention, &feature.agents));
         }
         if let Some(kinds) = verdict.judged.alerted_list() {
             record.push(feature_entry(&feature.session, &kinds));
@@ -227,8 +224,8 @@ fn commands(snapshot: &Snapshot, published: &Options, now: Timestamp) -> Vec<Com
         };
         sessions.insert(&main.session);
         let verdict = transition::judge_main(previous(held).as_ref(), main);
-        if verdict.alert {
-            alerts.push(alert(&main.session, &main.attention, &main.agents));
+        for attention in &verdict.alerts {
+            alerts.push(alert(&main.session, attention, &main.agents));
         }
         needing.extend(verdict.judged.attention);
         let orchestrator = scope::orchestrator(Path::new(&project.root));
@@ -342,10 +339,9 @@ fn previous(held: &Holder) -> Option<Judged> {
     if held.get(PROJECT).is_empty() {
         return None;
     }
-    Some(Judged {
-        attention: Judged::parse_attention(held.get(ATTENTION)),
-        alerted: Judged::parse_alerted(held.get(ALERTED)),
-    })
+    let mut judged = Judged::parse_alerted(held.get(ALERTED));
+    judged.attention = Judged::parse_attention(held.get(ATTENTION));
+    Some(judged)
 }
 
 /// Set each of `values` that differs from what `held` has; a `None` value

@@ -14,20 +14,26 @@
 //!   `kind` is `text` or `number` (newer builds) has no options.
 //! - `ExitPlanMode` (`{plan, planFilePath}`) is approved by `allow` echoing
 //!   its input, which restores the mode from before planning; a `setMode`
-//!   in `updatedPermissions` picks another. "Keep planning" is `deny` with
+//!   in `updatedPermissions` picks another, as every approval here does
+//!   ("manually approve edits" is `default`, whatever came before). "Keep planning" is `deny` with
 //!   a message. The CLI's "clear context" option has no hook equivalent.
-//!   Its "use auto mode" choice is offered as the CLI offers it where auto
-//!   mode is available; the payload doesn't say whether it is, and where it
-//!   isn't, the CLI offers "auto-accept edits" instead — what `setMode`
-//!   auto does there is unverified.
-//! - A tool prompt's "don't ask again" is `allow` with the payload's
-//!   `permission_suggestions` (allow rules and directories) as
-//!   `updatedPermissions`; it is offered only when there are some, and the
-//!   label approximates the CLI's. Its "switch to `<mode>`" is `allow` with
-//!   the suggested `setMode`, offered only when one is suggested (a file
-//!   write suggests `acceptEdits`, and the CLI offers it). The CLI's
-//!   "switch to auto mode" on a Bash prompt comes with no suggestion, so it
-//!   is left out: nothing in the payload says auto mode is available.
+//!   Its "use auto mode" choice is offered as the CLI offers it: when no
+//!   settings file pm can read sets `disableAutoMode` and the payload's
+//!   `model` is one auto mode supports. Otherwise the CLI's "auto-accept
+//!   edits" (`setMode acceptEdits`) takes its place. No payload says
+//!   whether the account is entitled to auto mode, so that case goes
+//!   unchecked. A hook's `setMode auto` switches the session to auto mode
+//!   even with `disableAutoMode` set (2.1.353), so pm must not offer it
+//!   where the CLI doesn't.
+//! - A tool prompt's CLI row "Yes, and …" applies every entry of the
+//!   payload's `permission_suggestions` (rules, directories, a mode switch)
+//!   at once, its label their phrases joined by "; " (verified on
+//!   2.1.353). For Bash the CLI may show and save a broader rule than the
+//!   payload suggests (`python3 *` for a suggested `python3 -c "print(42)"`,
+//!   2.1.353); pm applies and names the payload's. pm offers it as one choice, `allow` with them all as
+//!   `updatedPermissions`, when there are any; the label approximates the
+//!   CLI's. The CLI's "switch to auto mode" on a Bash prompt comes with no
+//!   suggestion and is left out.
 //! - The CLI's "No" denies and interrupts the turn; "No" with feedback
 //!   (Tab to amend) denies with the feedback as a message and lets the
 //!   agent carry on. A remote "No" does the same, by whether it has a
@@ -35,6 +41,10 @@
 
 use serde_json::{Value, json};
 
+use std::path::{Path, PathBuf};
+
+use super::inbound::MANAGED_SETTINGS;
+use super::input::CONFIG_DIR_ENV;
 use super::waiting::{plan_title, target};
 use crate::state::runtime::{
     ANSWER_CHOICE, Answer, Choice, Dialog, DialogRecord, Question, QuestionOption, WaitingKind,
@@ -43,10 +53,10 @@ use crate::text::one_line;
 
 const DECLINE: &str = "decline";
 const ALLOW: &str = "allow";
-const ALWAYS: &str = "always";
-const MODE: &str = "mode";
+const SUGGESTED: &str = "suggested";
 const DENY: &str = "deny";
 const AUTO: &str = "auto";
+const ACCEPT_EDITS: &str = "accept-edits";
 const MANUAL: &str = "manual";
 const KEEP_PLANNING: &str = "keep-planning";
 
@@ -58,6 +68,29 @@ pub(in crate::harness) const EVENTS: &[&str] = &[EVENT];
 /// The dialog a `PermissionRequest` payload opens, with what its decision
 /// needs: the tool's input and the permission suggestions.
 pub(in crate::harness) fn dialog(payload: &Value) -> Option<(Dialog, Value)> {
+    let auto = || {
+        let cwd = payload.get("cwd").and_then(Value::as_str).map(Path::new);
+        let config_dir = std::env::var_os(CONFIG_DIR_ENV)
+            .filter(|d| !d.is_empty())
+            .map(PathBuf::from);
+        let home = crate::state::paths::home_dir().ok();
+        let user = config_dir.or_else(|| home.map(|h| h.join(super::CONFIG_DIR)));
+        let files: Vec<PathBuf> = MANAGED_SETTINGS
+            .iter()
+            .map(PathBuf::from)
+            .chain(user.map(|dir| dir.join(super::USER_SETTINGS_FILE)))
+            .chain(cwd.into_iter().flat_map(|dir| {
+                ["settings.json", "settings.local.json"]
+                    .map(|f| dir.join(super::CONFIG_DIR).join(f))
+            }))
+            .collect();
+        auto_mode_offered(payload, &files)
+    };
+    dialog_with(payload, auto)
+}
+
+/// [`dialog`], with `auto` saying whether the plan dialog offers auto mode.
+fn dialog_with(payload: &Value, auto: impl FnOnce() -> bool) -> Option<(Dialog, Value)> {
     if payload.get("hook_event_name")?.as_str()? != EVENT {
         return None;
     }
@@ -71,7 +104,10 @@ pub(in crate::harness) fn dialog(payload: &Value) -> Option<(Dialog, Value)> {
                 detail: plan_title(plan),
                 plan: Some(plan.to_string()),
                 choices: vec![
-                    Choice::new(AUTO, "Yes, and use auto mode", false),
+                    match auto() {
+                        true => Choice::new(AUTO, "Yes, and use auto mode", false),
+                        false => Choice::new(ACCEPT_EDITS, "Yes, auto-accept edits", false),
+                    },
                     Choice::new(MANUAL, "Yes, manually approve edits", false),
                     Choice::new(KEEP_PLANNING, "No, keep planning", true),
                 ],
@@ -80,13 +116,8 @@ pub(in crate::harness) fn dialog(payload: &Value) -> Option<(Dialog, Value)> {
         }
         _ => {
             let mut choices = vec![Choice::new(ALLOW, "Yes", false)];
-            if let Some(label) = always_label(&remembered(payload)) {
-                choices.push(Choice::new(ALWAYS, label, false));
-            }
-            if let Some(mode) = mode_switch(payload) {
-                let mode = mode.get("mode").and_then(Value::as_str).unwrap_or("");
-                let label = format!("Yes, and switch to {} for this session", mode_label(mode));
-                choices.push(Choice::new(MODE, label, false));
+            if let Some(label) = suggestions_label(suggestions(payload)) {
+                choices.push(Choice::new(SUGGESTED, label, false));
             }
             choices.push(Choice::new(DENY, "No", true));
             Dialog {
@@ -109,6 +140,63 @@ pub(in crate::harness) fn dialog(payload: &Value) -> Option<(Dialog, Value)> {
         dialog,
         json!({"tool_name": tool, "tool_input": input, "permission_suggestions": suggestions}),
     ))
+}
+
+/// Whether the plan dialog offers auto mode, as the CLI does where it is
+/// available: no settings file in `files` turns it off, and the payload's
+/// model is one auto mode supports.
+fn auto_mode_offered(payload: &Value, files: &[PathBuf]) -> bool {
+    let model = payload
+        .get("model")
+        .and_then(|m| m.as_str().or_else(|| m.get("id")?.as_str()));
+    model.is_some_and(auto_mode_model) && !files.iter().any(|f| disables_auto_mode(f))
+}
+
+/// Whether the settings file at `path` sets `disableAutoMode`, which the
+/// docs place both at the top level and under `permissions`.
+fn disables_auto_mode(path: &Path) -> bool {
+    let Some(settings) = std::fs::read_to_string(path)
+        .ok()
+        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+    else {
+        return false;
+    };
+    [&settings, &settings["permissions"]].iter().any(|v| {
+        v.get("disableAutoMode")
+            .is_some_and(|d| d == "disable" || d == true)
+    })
+}
+
+/// Whether auto mode supports `model` (Opus and Sonnet 4.6 on, Haiku 5.5
+/// on, any Fable), read loosely from ids like `claude-sonnet-5-5[1m]` or
+/// `us.anthropic.claude-opus-4-6-v1:0`; anything unrecognised does not.
+fn auto_mode_model(model: &str) -> bool {
+    let model = model.to_ascii_lowercase();
+    let words: Vec<&str> = model
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect();
+    let Some(at) = words
+        .iter()
+        .position(|w| matches!(*w, "opus" | "sonnet" | "haiku" | "fable"))
+    else {
+        return false;
+    };
+    let number = |i: usize| {
+        words
+            .get(i)
+            .filter(|w| w.len() <= 2)
+            .and_then(|w| w.parse::<u32>().ok())
+    };
+    let Some(major) = number(at + 1) else {
+        return words[at] == "fable";
+    };
+    let version = (major, number(at + 2).unwrap_or(0));
+    match words[at] {
+        "fable" => true,
+        "haiku" => version >= (5, 5),
+        _ => version >= (4, 6),
+    }
 }
 
 fn questions(input: &Value) -> Option<Dialog> {
@@ -155,33 +243,6 @@ fn questions(input: &Value) -> Option<Dialog> {
     })
 }
 
-/// The suggestions "don't ask again" applies: those that allow, not a
-/// mode switch.
-fn remembered(context: &Value) -> Vec<Value> {
-    context
-        .get("permission_suggestions")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter(|s| {
-            s.get("type").and_then(Value::as_str) != Some("setMode")
-                && s.get("behavior")
-                    .and_then(Value::as_str)
-                    .is_none_or(|b| b == "allow")
-        })
-        .cloned()
-        .collect()
-}
-
-/// The mode switch a prompt suggests, if any.
-fn mode_switch(context: &Value) -> Option<&Value> {
-    context
-        .get("permission_suggestions")?
-        .as_array()?
-        .iter()
-        .find(|s| s.get("type").and_then(Value::as_str) == Some("setMode"))
-}
-
 /// The CLI's name for a permission mode.
 fn mode_label(mode: &str) -> &str {
     match mode {
@@ -195,10 +256,9 @@ fn mode_label(mode: &str) -> &str {
     }
 }
 
-fn always_label(suggestions: &[Value]) -> Option<String> {
-    if suggestions.is_empty() {
-        return None;
-    }
+/// The label of the choice that applies every suggestion: each one's
+/// phrase, joined as the CLI joins them; `None` when there are none.
+fn suggestions_label(suggestions: &[Value]) -> Option<String> {
     let strings = |s: &Value, key: &str| -> Vec<String> {
         s.get(key)
             .and_then(Value::as_array)
@@ -207,37 +267,46 @@ fn always_label(suggestions: &[Value]) -> Option<String> {
             .filter_map(|v| v.as_str().map(str::to_string))
             .collect()
     };
-    let rules: Vec<String> = suggestions
-        .iter()
-        .flat_map(|s| {
-            s.get("rules")
+    let phrase = |s: &Value| match s.get("type").and_then(Value::as_str) {
+        Some("setMode") => {
+            let mode = s.get("mode").and_then(Value::as_str).unwrap_or("");
+            format!("Yes, and switch to {} for this session", mode_label(mode))
+        }
+        Some("addDirectories") => format!(
+            "Yes, and always allow access to {} for this session",
+            strings(s, "directories").join(", ")
+        ),
+        _ => {
+            let rules: Vec<String> = s
+                .get("rules")
                 .and_then(Value::as_array)
                 .into_iter()
                 .flatten()
-        })
-        .filter_map(|r| {
-            let tool = r.get("toolName")?.as_str()?;
-            Some(match r.get("ruleContent").and_then(Value::as_str) {
-                Some(content) => format!("{tool}({content})"),
-                None => tool.to_string(),
-            })
-        })
-        .collect();
-    let dirs: Vec<String> = suggestions
-        .iter()
-        .flat_map(|s| strings(s, "directories"))
-        .collect();
-    let mut parts = Vec::new();
-    if !rules.is_empty() {
-        parts.push(format!("don't ask again for {}", rules.join(", ")));
-    }
-    if !dirs.is_empty() {
-        parts.push(format!("always allow access to {}", dirs.join(", ")));
-    }
-    Some(match parts.is_empty() {
-        true => "Yes, and don't ask again".to_string(),
-        false => format!("Yes, and {}", parts.join(" and ")),
-    })
+                .filter_map(|r| {
+                    let tool = r.get("toolName")?.as_str()?;
+                    Some(
+                        r.get("ruleContent")
+                            .and_then(Value::as_str)
+                            .unwrap_or(tool)
+                            .to_string(),
+                    )
+                })
+                .collect();
+            match rules.is_empty() {
+                true => "Yes, and don't ask again".to_string(),
+                false => format!("Yes, and don't ask again for: {}", rules.join(", ")),
+            }
+        }
+    };
+    let phrases: Vec<String> = suggestions.iter().map(phrase).collect();
+    (!phrases.is_empty()).then(|| phrases.join("; "))
+}
+
+fn suggestions(context: &Value) -> &[Value] {
+    context
+        .get("permission_suggestions")
+        .and_then(Value::as_array)
+        .map_or(&[], Vec::as_slice)
 }
 
 /// Whether `payload` is the `PostToolUse` (or `PostToolUseFailure`) of
@@ -293,16 +362,20 @@ pub(in crate::harness) fn decision(record: &DialogRecord, answer: &Answer) -> Va
             json!({"behavior": "allow", "updatedInput": updated})
         }
         DECLINE => json!({"behavior": "deny", "message": "The user declined to answer."}),
-        AUTO => json!({
+        AUTO | ACCEPT_EDITS | MANUAL => json!({
             "behavior": "allow",
             "updatedInput": input,
-            "updatedPermissions": [
-                {"type": "setMode", "mode": "auto", "destination": "session"}
-            ],
+            "updatedPermissions": [{
+                "type": "setMode",
+                "mode": match answer.choice.as_str() {
+                    AUTO => "auto",
+                    ACCEPT_EDITS => "acceptEdits",
+                    _ => "default",
+                },
+                "destination": "session",
+            }],
         }),
-        MANUAL => json!({"behavior": "allow", "updatedInput": input}),
-        ALWAYS => json!({"behavior": "allow", "updatedPermissions": remembered(context)}),
-        MODE => json!({"behavior": "allow", "updatedPermissions": [mode_switch(context)]}),
+        SUGGESTED => json!({"behavior": "allow", "updatedPermissions": suggestions(context)}),
         ALLOW => json!({"behavior": "allow"}),
         KEEP_PLANNING => deny(false),
         _ => deny(true),
@@ -322,10 +395,11 @@ mod tests {
     }
 
     fn record(payload: &Value) -> DialogRecord {
-        let (dialog, reply_context) = dialog(payload).unwrap();
+        let (dialog, reply_context) = dialog_with(payload, || true).unwrap();
         DialogRecord {
             dialog,
             pid: Some(1),
+            terminal: false,
             reply_context,
         }
     }
@@ -410,7 +484,7 @@ mod tests {
     }
 
     #[test]
-    fn a_tool_prompt_offers_the_suggested_rules_and_mode_and_no_interrupts_unless_told_why() {
+    fn a_tool_prompt_applies_every_suggestion_in_one_choice_and_no_interrupts_unless_told_why() {
         let bare = record(&request("Bash", json!({"command": "rm -rf build"})));
         assert_eq!(bare.dialog.kind, WaitingKind::Permission);
         assert_eq!(bare.dialog.tool.as_deref(), Some("Bash"));
@@ -421,32 +495,48 @@ mod tests {
             json!({"behavior": "deny", "interrupt": true})
         );
 
-        let rule = json!({"type": "addRules", "behavior": "allow", "destination": "localSettings",
-                          "rules": [{"toolName": "Bash", "ruleContent": "npm test:*"}]});
         let mode = json!({"type": "setMode", "mode": "acceptEdits", "destination": "session"});
-        let mut payload = request("Bash", json!({"command": "npm test"}));
-        payload["permission_suggestions"] = json!([rule, mode]);
+        let dirs = json!({"type": "addDirectories", "destination": "session",
+                          "directories": ["/tmp/x", "/private/tmp/x"]});
+        let mut payload = request("Write", json!({"file_path": "/tmp/x/f"}));
+        payload["permission_suggestions"] = json!([mode, dirs]);
         let r = record(&payload);
-        assert_eq!(ids(&r.dialog), [ALLOW, ALWAYS, MODE, DENY]);
+        assert_eq!(ids(&r.dialog), [ALLOW, SUGGESTED, DENY]);
         assert_eq!(
             r.dialog.choices[1].label,
-            "Yes, and don't ask again for Bash(npm test:*)"
+            "Yes, and switch to accept edits for this session; \
+             Yes, and always allow access to /tmp/x, /private/tmp/x for this session"
         );
         assert_eq!(
-            r.dialog.choices[2].label,
-            "Yes, and switch to accept edits for this session"
-        );
-        assert_eq!(
-            decided(&r, &answer(&r, ALWAYS, &[])),
-            json!({"behavior": "allow", "updatedPermissions": [rule]})
-        );
-        assert_eq!(
-            decided(&r, &answer(&r, MODE, &[])),
-            json!({"behavior": "allow", "updatedPermissions": [mode]})
+            decided(&r, &answer(&r, SUGGESTED, &[])),
+            json!({"behavior": "allow", "updatedPermissions": [mode, dirs]})
         );
         assert_eq!(
             decided(&r, &answer(&r, ALLOW, &[])),
             json!({"behavior": "allow"})
+        );
+
+        let rules = json!({"type": "addRules", "behavior": "allow", "destination": "localSettings",
+                           "rules": [{"toolName": "Bash", "ruleContent": "npm view *"},
+                                     {"toolName": "Bash", "ruleContent": "npm ls *"}]});
+        let mut payload = request("Bash", json!({"command": "npm view x"}));
+        payload["permission_suggestions"] = json!([rules]);
+        let r = record(&payload);
+        assert_eq!(
+            r.dialog.choices[1].label,
+            "Yes, and don't ask again for: npm view *, npm ls *"
+        );
+        assert_eq!(
+            decided(&r, &answer(&r, SUGGESTED, &[])),
+            json!({"behavior": "allow", "updatedPermissions": [rules]})
+        );
+
+        let mut only_mode = request("Write", json!({"file_path": "/a"}));
+        only_mode["permission_suggestions"] = json!([mode]);
+        let r = record(&only_mode);
+        assert_eq!(
+            r.dialog.choices[1].label,
+            "Yes, and switch to accept edits for this session"
         );
 
         let mut no = answer(&r, DENY, &[]);
@@ -455,10 +545,6 @@ mod tests {
             decided(&r, &no),
             json!({"behavior": "deny", "message": "use cargo instead"})
         );
-
-        let mut only_mode = request("Write", json!({"file_path": "/a"}));
-        only_mode["permission_suggestions"] = json!([mode]);
-        assert_eq!(ids(&record(&only_mode).dialog), [ALLOW, MODE, DENY]);
     }
 
     #[test]
@@ -503,7 +589,8 @@ mod tests {
 
         assert_eq!(
             decided(&r, &answer(&r, MANUAL, &[])),
-            json!({"behavior": "allow", "updatedInput": input})
+            json!({"behavior": "allow", "updatedInput": input, "updatedPermissions": [
+                {"type": "setMode", "mode": "default", "destination": "session"}]})
         );
         assert_eq!(
             decided(&r, &answer(&r, AUTO, &[])),
@@ -521,6 +608,71 @@ mod tests {
             decided(&r, &keep),
             json!({"behavior": "deny", "message": "split step 2"})
         );
+
+        let (dialog, reply_context) =
+            dialog_with(&request("ExitPlanMode", input.clone()), || false).unwrap();
+        assert_eq!(ids(&dialog), [ACCEPT_EDITS, MANUAL, KEEP_PLANNING]);
+        let r = DialogRecord {
+            dialog,
+            pid: Some(1),
+            terminal: false,
+            reply_context,
+        };
+        assert_eq!(
+            decided(&r, &answer(&r, ACCEPT_EDITS, &[])),
+            json!({"behavior": "allow", "updatedInput": input, "updatedPermissions": [
+                {"type": "setMode", "mode": "acceptEdits", "destination": "session"}]})
+        );
+    }
+
+    #[test]
+    fn auto_mode_is_offered_only_for_a_supported_model_and_no_settings_file_turning_it_off() {
+        for (model, offered) in [
+            ("claude-sonnet-5-5", true),
+            ("claude-opus-4-6[1m]", true),
+            ("us.anthropic.claude-opus-4-6-v1:0", true),
+            ("claude-sonnet-4-6", true),
+            ("claude-opus-4-5-20251101", false),
+            ("claude-sonnet-4-20250514", false),
+            ("claude-haiku-4-5", false),
+            ("claude-haiku-5-5", true),
+            ("claude-fable-1", true),
+            ("claude-3-5-sonnet-20241022", false),
+            ("gpt-5", false),
+        ] {
+            let payload = json!({"model": model});
+            assert_eq!(auto_mode_offered(&payload, &[]), offered, "{model}");
+        }
+        assert!(!auto_mode_offered(&json!({}), &[]), "no model");
+
+        let dir = tempfile::tempdir().unwrap();
+        let file = |name: &str, text: &str| {
+            let path = dir.path().join(name);
+            std::fs::write(&path, text).unwrap();
+            path
+        };
+        let payload = json!({"model": "claude-sonnet-5-5"});
+        let plain = file("plain.json", r#"{"model": "opus"}"#);
+        let broken = file("broken.json", "{");
+        let missing = dir.path().join("missing.json");
+        let other = file("other.json", r#"{"disableAutoMode": "enable"}"#);
+        assert!(auto_mode_offered(
+            &payload,
+            &[plain.clone(), broken, missing, other]
+        ));
+        for (name, text) in [
+            ("top.json", r#"{"disableAutoMode": "disable"}"#),
+            (
+                "nested.json",
+                r#"{"permissions": {"disableAutoMode": "disable"}}"#,
+            ),
+        ] {
+            let off = file(name, text);
+            assert!(
+                !auto_mode_offered(&payload, &[plain.clone(), off]),
+                "{name}"
+            );
+        }
     }
 
     #[test]
