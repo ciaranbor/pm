@@ -6,6 +6,8 @@ notes.
 
 ## Unreleased
 
+## 0.8.0 — 2026-12-19
+
 - Claude Code 2.1.335 or later is required: pm refuses to spawn on an older
 `claude`, which opens a warning about pm's new `Interrupt` hook in every
 session. `pm harness probe` now reports an unusable version for every
