@@ -98,7 +98,10 @@ impl Harness {
     /// plugin ends the hook of an ask settled at the TUI.
     pub fn dialog_resolved(self, record: &DialogRecord, payload: &serde_json::Value) -> bool {
         match self {
-            Harness::ClaudeCode => claude_code::dialog::resolved(record, payload),
+            Harness::ClaudeCode => {
+                claude_code::dialog::resolved(record, payload)
+                    || claude_code::elicitation::resolved(record, payload)
+            }
             Harness::Codex | Harness::OpenCode | Harness::Antigravity => false,
         }
     }
@@ -112,6 +115,21 @@ impl Harness {
         match self {
             Harness::Codex => codex::dialog::dialog(payload),
             Harness::ClaudeCode | Harness::OpenCode | Harness::Antigravity => None,
+        }
+    }
+
+    /// The dialog a payload of `pm harness hooks waiting` opens that only
+    /// the terminal answers, with what [`dialog_resolved`](Self::dialog_resolved)
+    /// needs to match the event that closes it; `None` when none. Only
+    /// Claude Code's MCP elicitations, which no hook holds and nothing else
+    /// reports closing.
+    pub fn terminal_dialog(
+        self,
+        payload: &serde_json::Value,
+    ) -> Option<(Dialog, serde_json::Value)> {
+        match self {
+            Harness::ClaudeCode => claude_code::elicitation::dialog(payload),
+            Harness::Codex | Harness::OpenCode | Harness::Antigravity => None,
         }
     }
 

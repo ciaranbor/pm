@@ -169,7 +169,7 @@ first of these that applies, most urgent first:
 
 | Kind | When |
 |---|---|
-| `asking` | an agent's harness shows a dialog: a question, a permission prompt, a plan to approve, or a startup prompt (folder or hook trust, login) still up a minute after spawn; it stops that agent now, so it outranks even `blocked`, which may be old |
+| `asking` | an agent's harness shows a dialog: a question, a permission prompt, a plan to approve, an MCP server's request (answered only at the terminal), or a startup prompt (folder or hook trust, login) still up a minute after spawn; it stops that agent now, so it outranks even `blocked`, which may be old |
 | `blocked` | status `blocked`: an agent asked you a question |
 | `cleanup` | it merged, or it went stale: delete it |
 | `ready` | status `ready`, or PR approved, and no agent busy: merge it |

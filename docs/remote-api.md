@@ -312,8 +312,8 @@ An agent is `idle` (waiting for a message), `busy` (mid-turn), `asking`,
 `unarmed`, `background` (its turn ended for background work that will wake
 it), `dead`, `stopped` (`pm agent stop`), or `closed` (its feature's
 session is closed; `pm open` respawns it). A dialog you reject that pm's
-dialog hook doesn't hold (an MCP server's request, say) can read `asking`
-until you next type, since Claude Code reports no rejection. A
+dialog hook doesn't hold can read `asking` until you next type, since
+Claude Code reports no rejection. A
 scope is working while a busy agent showed activity in the last 20
 minutes. Background work is not working: a scope with a `background` agent
 shows how long its oldest has waited (`background 1d`), since only the
@@ -401,7 +401,8 @@ config's `home` names;
 names the failing checks; `conflicts` and `draft` are GitHub's; `window` is the
 agent's tmux target, `null` while it has none. `waiting` is what an
 `asking`, `unarmed` or `background` agent is at (`kind` one of `question`,
-`permission`, `plan`, `dialog`, `startup`, `interrupted`, `hook-ended`,
+`permission`, `plan`, `dialog`, `elicitation` (an MCP server's request,
+which only the terminal answers), `startup`, `interrupted`, `hook-ended`,
 `error`, `prompt`, `tripped`, `background`), else `null`; its `since` is
 when that began, `null` for `tripped`. `dialog` is the id of a dialog that
 can be answered remotely, present only then. `latest` is the agent's

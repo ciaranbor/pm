@@ -184,8 +184,8 @@ pub(super) fn run(cmd: HarnessCommands) -> Result<()> {
                 }),
             ),
             HarnessHooksCommands::UserPrompt => {
-                exit_unless_ok(commands::hooks_user_prompt::user_prompt(|unread| {
-                    publish(AgentState::Busy, unread);
+                exit_unless_ok(commands::hooks_user_prompt::user_prompt(|state, unread| {
+                    publish(state, unread);
                     push();
                 }))
             }

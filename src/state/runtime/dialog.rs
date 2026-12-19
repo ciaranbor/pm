@@ -1,7 +1,7 @@
-//! The **dialog records**: the dialogs on an agent's screen that can be
-//! answered remotely, each written by the `pm harness hooks dialog` that
-//! blocks the harness's own decision point for it, or, for a dialog its
-//! harness takes an answer to as typed input, by the waiting hook; and the
+//! The **dialog records**: the dialogs on an agent's screen, each written by
+//! the `pm harness hooks dialog` that blocks the harness's own decision
+//! point for it, or by the waiting hook for one no hook holds — answered as
+//! typed input, or only at the terminal; and the
 //! **answer** `pm serve` leaves for one. Several can be open at once (parallel subagents,
 //! several opencode asks), each with its own record and answer.
 //!
@@ -37,7 +37,8 @@ const TOMBSTONE_KEPT: Duration = Duration::from_secs(24 * 60 * 60);
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Dialog {
     pub id: String,
-    /// `question`, `permission` or `plan`.
+    /// `question`, `permission`, `plan`, or `elicitation` for one only the
+    /// terminal answers.
     pub kind: WaitingKind,
     pub since: Timestamp,
     /// The harness's id for the subagent whose dialog it is.
@@ -195,6 +196,12 @@ pub struct DialogRecord {
     /// ([`Harness::typed_reply`](crate::harness::Harness::typed_reply)).
     #[serde(default)]
     pub pid: Option<u32>,
+    /// Whether only the terminal answers it: no hook holds it, nothing
+    /// typed beside it answers it, and it outlives prompts and turn ends,
+    /// closing only on the event that reports its result
+    /// ([`Harness::terminal_dialog`](crate::harness::Harness::terminal_dialog)).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub terminal: bool,
     /// What the harness needs to build its decision; never served.
     pub reply_context: Value,
 }
@@ -543,6 +550,7 @@ mod tests {
         let record = |dialog: Dialog| DialogRecord {
             dialog,
             pid: Some(1),
+            terminal: false,
             reply_context: serde_json::json!({"secret": true}),
         };
         let older = record(questions());

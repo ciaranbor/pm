@@ -33,8 +33,8 @@
 //! **inbound channel** ([`Inbound`]). A turn's end read
 //! from the transcript is claimed instead of cleared ([`turn_end`]).
 //!
-//! The **dialog record** is a dialog that can be answered remotely
-//! ([`DialogRecord`]).
+//! The **dialog record** is a dialog on the agent's screen: one that can
+//! be answered remotely, or one only the terminal answers ([`DialogRecord`]).
 //!
 //! The **latest line** caches what the agent last said or did for the status views
 //! ([`LatestRecord`]).
@@ -142,6 +142,8 @@ pub enum WaitingKind {
     Plan,
     /// Any other dialog the harness shows.
     Dialog,
+    /// An MCP server's request for input, which only the terminal answers.
+    Elicitation,
     /// Set at spawn, cleared when the session starts: a dialog that comes
     /// before the session (folder trust, hook trust, login).
     Startup,
@@ -173,9 +175,12 @@ pub enum WaitingClass {
 impl WaitingKind {
     pub fn class(self) -> WaitingClass {
         match self {
-            Self::Question | Self::Permission | Self::Plan | Self::Dialog | Self::Startup => {
-                WaitingClass::Asking
-            }
+            Self::Question
+            | Self::Permission
+            | Self::Plan
+            | Self::Dialog
+            | Self::Elicitation
+            | Self::Startup => WaitingClass::Asking,
             Self::Idle
             | Self::Interrupted
             | Self::HookEnded
@@ -194,6 +199,7 @@ impl WaitingKind {
             Self::Permission => "permission prompt",
             Self::Plan => "plan approval",
             Self::Dialog => "dialog",
+            Self::Elicitation => "MCP server request",
             Self::Startup => "startup dialog",
             Self::Interrupted => "interrupted",
             Self::HookEnded => "Stop hook ended",

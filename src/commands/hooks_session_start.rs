@@ -39,6 +39,7 @@
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
+use crate::commands::hooks_dialog;
 #[cfg(doc)]
 use crate::commands::hooks_stop;
 use crate::commands::hooks_user_prompt;
@@ -284,6 +285,7 @@ fn record_start(
         runtime::mark_started(project_root, feature, agent_name)?;
         runtime::clear_waiting(project_root, feature, agent_name)?;
         runtime::clear_ended(project_root, feature, agent_name)?;
+        hooks_dialog::close_terminal(project_root, feature, agent_name)?;
     }
     let session_path = |which, path: Option<&Path>| {
         runtime::write_session_path(project_root, feature, agent_name, which, path)
@@ -413,6 +415,16 @@ mod tests {
         );
 
         runtime::mark_ended(&root, "login", "reviewer", 4242).unwrap();
+        let payload = serde_json::json!({"hook_event_name": "Elicitation",
+                                         "mcp_server_name": "elicit", "message": "Pick"});
+        let (dialog, reply_context) = Harness::ClaudeCode.terminal_dialog(&payload).unwrap();
+        let elicitation = runtime::DialogRecord {
+            dialog,
+            pid: None,
+            terminal: true,
+            reply_context,
+        };
+        runtime::write_dialog(&root, "login", "reviewer", &elicitation).unwrap();
         let compact = Payload {
             source: Some("compact".into()),
             ..started("s1")
@@ -423,8 +435,19 @@ mod tests {
             Some(4242),
             "a compaction is no start"
         );
+        assert_eq!(
+            runtime::read_dialogs(&root, "login", "reviewer"),
+            std::slice::from_ref(&elicitation),
+            "an MCP request outlives a compaction"
+        );
         record_start(&root, "login", "reviewer", &started("s2")).unwrap();
         assert_eq!(runtime::read_ended(&root, "login", "reviewer"), None);
+        assert!(runtime::dialog_closed(
+            &root,
+            "login",
+            "reviewer",
+            &elicitation.dialog.id
+        ));
     }
 
     #[test]

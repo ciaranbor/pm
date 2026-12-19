@@ -17,6 +17,9 @@
 //!   re-arms. It fires for no interrupt the turn carries on from, nor on
 //!   exit. `async` and `asyncRewake` are ignored on it, so it cannot wake
 //!   the agent itself.
+//! - `Elicitation` and `ElicitationResult` open and close an MCP server's
+//!   request for input, recorded as a dialog of its own
+//!   ([`super::elicitation`]); a `Notification` for it leaves its marker be.
 //! - `Notification` follows 6s after any dialog opens, tool or not (plan
 //!   approval, MCP elicitation), and `idle_prompt` once the agent has sat at
 //!   its prompt for 60s; it never replaces an idle marker. A host dialog
@@ -55,6 +58,8 @@ pub(in crate::harness) const EVENTS: &[&str] = &[
     "Notification",
     "PermissionDenied",
     "Interrupt",
+    "Elicitation",
+    "ElicitationResult",
 ];
 
 /// Notification types that stand for a dialog on screen.

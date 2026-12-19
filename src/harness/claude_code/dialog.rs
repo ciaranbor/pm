@@ -326,6 +326,7 @@ mod tests {
         DialogRecord {
             dialog,
             pid: Some(1),
+            terminal: false,
             reply_context,
         }
     }

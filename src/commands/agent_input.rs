@@ -562,6 +562,7 @@ mod tests {
         let record = runtime::DialogRecord {
             dialog,
             pid: None,
+            terminal: false,
             reply_context,
         };
         runtime::write_dialog(&agent.project, "login", "implementer", &record).unwrap();

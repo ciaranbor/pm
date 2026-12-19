@@ -26,9 +26,12 @@
 //! its PreInvocation hook) it also releases the waiter file: the
 //! harness ends no waiter as a turn starts, so the last one would otherwise
 //! wait through this turn and wake the agent in the middle of it, or keep
-//! an interrupted agent reading idle with nothing to wake it. The interrupt is claimed
-//! rather than left for the harness to bury under the prompt: the push may
-//! read the transcript before the prompt reaches it.
+//! an interrupted agent reading idle with nothing to wake it.
+//! The interrupt is claimed rather than left for the harness to bury under
+//! the prompt: the push may read the transcript before the prompt reaches
+//! it. A dialog the prompt does not close keeps it asking: a background
+//! subagent's, or an MCP request only the terminal answers (a prompt posted
+//! while one is up runs a whole turn beside it, verified on 2.1.353).
 //!
 //! The harness adds the hook's stdout to the model's context, so it prints
 //! nothing but a block, and always exits 0.
@@ -39,9 +42,11 @@ use std::path::Path;
 use serde_json::json;
 
 use crate::commands::agent_spawn::is_launch_prompt;
+use crate::commands::attention::AgentState;
 use crate::commands::feat_status::feat_status;
 use crate::commands::hooks_dialog;
 use crate::commands::hooks_stop;
+use crate::commands::hooks_waiting;
 use crate::commands::running_agents;
 use crate::error::Result;
 use crate::harness::{Harness, Wake};
@@ -62,11 +67,11 @@ pub(crate) enum Prompted {
 }
 
 /// Run the hook. Always exit code 0, whatever happened. `on_prompt` gets
-/// the agent's unread message count once it takes a prompt.
-pub fn user_prompt(on_prompt: impl FnOnce(u32)) -> i32 {
+/// the agent's state and unread message count once it takes a prompt.
+pub fn user_prompt(on_prompt: impl FnOnce(AgentState, u32)) -> i32 {
     match user_prompt_inner() {
-        Ok(Some((Prompted::Taken, unread))) => on_prompt(unread),
-        Ok(Some((Prompted::Dropped, _))) => print!(
+        Ok(Some((Prompted::Taken, state, unread))) => on_prompt(state, unread),
+        Ok(Some((Prompted::Dropped, ..))) => print!(
             "{}",
             json!({"decision": "block", "reason": "pm: dropped a wake for messages already read"})
         ),
@@ -75,7 +80,7 @@ pub fn user_prompt(on_prompt: impl FnOnce(u32)) -> i32 {
     0
 }
 
-fn user_prompt_inner() -> Result<Option<(Prompted, u32)>> {
+fn user_prompt_inner() -> Result<Option<(Prompted, AgentState, u32)>> {
     let Some(agent) = std::env::var("PM_AGENT_NAME")
         .ok()
         .filter(|a| !a.is_empty())
@@ -92,8 +97,10 @@ fn user_prompt_inner() -> Result<Option<(Prompted, u32)>> {
     };
     let (project_root, scope) = paths::agent_scope()?;
     let prompted = on_prompt(&project_root, &scope, &agent, &prompt)?;
+    let state = runtime::read_waiting(&project_root, &scope, &agent)
+        .map_or(AgentState::Busy, |w| hooks_waiting::state_of(&w));
     let unread = messages::unread_count(&paths::messages_dir(&project_root), &scope, &agent);
-    Ok(Some((prompted, unread)))
+    Ok(Some((prompted, state, unread)))
 }
 
 /// Whether `prompt` to `agent`, running `harness`, is a continuation with
@@ -111,7 +118,9 @@ pub(crate) fn is_duplicate(
 
 /// Any prompt to `agent`: drop a continuation with nothing unread, else
 /// unblock its scope if the prompt is the user's, then clear its marker,
-/// end stamp and denial and claim its transcript's turn end.
+/// end stamp and denial and claim its transcript's turn end. A dialog a
+/// prompt leaves up — a subagent's, or one only the terminal answers —
+/// re-marks it asking, the oldest first.
 pub(crate) fn on_prompt(
     project_root: &Path,
     scope: &str,
@@ -140,6 +149,13 @@ pub(crate) fn on_prompt(
         && let Some(id) = ended.entry
     {
         runtime::claim_turn_end(project_root, scope, agent, &id)?;
+    }
+    if let Some(harness) = harness
+        && let Some(open) = hooks_dialog::on_screen(project_root, scope, agent, harness)
+            .into_iter()
+            .find(|r| r.terminal || r.dialog.subagent.is_some())
+    {
+        runtime::write_waiting(project_root, scope, agent, &open.dialog.waiting())?;
     }
     Ok(Prompted::Taken)
 }
@@ -520,6 +536,7 @@ mod tests {
             let record = runtime::DialogRecord {
                 dialog,
                 pid: None,
+                terminal: false,
                 reply_context,
             };
             runtime::write_dialog(&project, "login", "implementer", &record).unwrap();
@@ -562,5 +579,67 @@ mod tests {
             "implementer",
             &dropped.dialog.id
         ));
+    }
+
+    #[test]
+    fn a_prompt_leaves_the_agent_asking_for_a_dialog_it_does_not_close() {
+        use crate::state::runtime::WaitingKind;
+        let dir = tempdir().unwrap();
+        let project = blocked_feature(dir.path());
+        register(&project, Harness::ClaudeCode);
+        let open = |payload: serde_json::Value, terminal: bool| {
+            let (dialog, reply_context) = match terminal {
+                true => Harness::ClaudeCode.terminal_dialog(&payload),
+                false => Harness::ClaudeCode.dialog(&payload),
+            }
+            .unwrap();
+            runtime::write_waiting(&project, "login", "implementer", &dialog.waiting()).unwrap();
+            let record = runtime::DialogRecord {
+                dialog,
+                pid: (!terminal).then(std::process::id),
+                terminal,
+                reply_context,
+            };
+            runtime::write_dialog(&project, "login", "implementer", &record).unwrap();
+            record
+        };
+        let marker = || runtime::read_waiting(&project, "login", "implementer");
+
+        open(
+            json!({"hook_event_name": "PermissionRequest", "tool_name": "Bash",
+                   "tool_input": {"command": "ls"}}),
+            false,
+        );
+        on_prompt(&project, "login", "implementer", "go on").unwrap();
+        assert_eq!(marker(), None, "the main thread's dialog: busy");
+
+        let subagents = open(
+            json!({"hook_event_name": "PermissionRequest", "agent_id": "a1",
+                   "tool_name": "Bash", "tool_input": {"command": "touch a"}}),
+            false,
+        );
+        let mut idle = runtime::Waiting::now(WaitingKind::Idle, None);
+        idle.between_turns = true;
+        runtime::write_waiting(&project, "login", "implementer", &idle).unwrap();
+        on_prompt(&project, "login", "implementer", "go on").unwrap();
+        let at = marker().expect("asking");
+        assert_eq!(at, subagents.dialog.waiting());
+        assert!(!at.between_turns, "the prompt runs a turn");
+
+        runtime::close_dialog(
+            &project,
+            "login",
+            "implementer",
+            &subagents.dialog.id,
+            false,
+        )
+        .unwrap();
+        let elicitation = open(
+            json!({"hook_event_name": "Elicitation", "mcp_server_name": "elicit",
+                   "message": "Pick a colour", "mode": "form"}),
+            true,
+        );
+        on_prompt(&project, "login", "implementer", "go on").unwrap();
+        assert_eq!(marker(), Some(elicitation.dialog.waiting()));
     }
 }
