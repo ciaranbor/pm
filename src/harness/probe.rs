@@ -65,10 +65,20 @@ pub(super) fn run(
     arg: &str,
     probe: Probe,
 ) -> Result<Exit, bounded::Failure> {
+    run_within(binary, program, arg, probe, super::CALL_LIMIT)
+}
+
+fn run_within(
+    binary: &str,
+    program: &str,
+    arg: &str,
+    probe: Probe,
+    limit: std::time::Duration,
+) -> Result<Exit, bounded::Failure> {
     cached(binary, arg, probe, || {
         let mut command = Command::new(program);
         command.arg(arg).stdin(Stdio::null());
-        bounded::run(&mut command, super::CALL_LIMIT).map(Exit::from)
+        bounded::run(&mut command, limit).map(Exit::from)
     })
 }
 
@@ -315,6 +325,45 @@ mod tests {
         std::fs::write(&real, "v2, upgraded").unwrap();
         assert_eq!(probe(), 2, "its target changed");
         assert_eq!(probe(), 2);
+    }
+
+    /// Catches: a harness whose `--version` hangs hanging the pm command
+    /// that probes it, or living on after pm gave up on it.
+    #[test]
+    fn a_hung_version_probe_is_stopped_at_its_limit() {
+        let dir = tempfile::tempdir().unwrap();
+        let pidfile = dir.path().join("pid");
+        let binary = dir.path().join("harness");
+        crate::testing::write_executable(
+            &binary,
+            format!(
+                "#!/bin/sh\necho $$ > '{}'\nexec sleep 300\n",
+                pidfile.display()
+            ),
+        );
+        let binary = binary.to_str().unwrap();
+        let limit = std::time::Duration::from_millis(500);
+
+        let started = std::time::Instant::now();
+        let failure = run_within(binary, binary, "--version", Probe::Fresh, limit).unwrap_err();
+        assert!(
+            matches!(failure, bounded::Failure::TimedOut { .. }),
+            "{failure:?}"
+        );
+        assert!(started.elapsed() < std::time::Duration::from_secs(10));
+        let pid: u32 = std::fs::read_to_string(&pidfile)
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        let gone = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while crate::process::pid_alive(pid) && std::time::Instant::now() < gone {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert!(
+            !crate::process::pid_alive(pid),
+            "the hung probe outlived its limit"
+        );
     }
 
     #[test]
