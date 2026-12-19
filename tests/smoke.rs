@@ -1233,13 +1233,14 @@ fn the_tmux_plugin_runs_from_the_servers_own_environment() {
     );
 }
 
-/// Catches: a bare `tmux` run in the sandbox reaching the caller's default
-/// server, which the caller's `TMUX` and `TMUX_PANE` name and which tmux
-/// falls back to when no server is named. The caller's tmux socket dir is a
-/// temp dir here, so the user's real server is never touched.
+/// Catches: tmux run in the sandbox, bare or by absolute path past the
+/// wrapper, reaching the caller's default server, which the caller's `TMUX`
+/// and `TMUX_PANE` name and which tmux falls back to when no server is
+/// named. The caller's tmux socket dir is a temp dir here holding a
+/// stand-in default server, so the user's real server is never touched.
 #[test]
 #[ignore]
-fn a_bare_tmux_in_the_sandbox_reaches_only_its_server() {
+fn tmux_in_the_sandbox_reaches_only_its_server() {
     system_ptys::enforce_system_pty_cap().unwrap_or_else(|msg| panic!("{msg}"));
     let tmp = tempfile::tempdir_in("/tmp").unwrap();
     // Safety: getuid is always safe to call.
@@ -1267,7 +1268,8 @@ fn a_bare_tmux_in_the_sandbox_reaches_only_its_server() {
     }
     let _teardown = Teardown(|| {
         sandbox("down", &["--force"]);
-        // A server a leak started lives in the temp dir, not the user's.
+        // The stand-in, and any server a leak started, live in the temp
+        // dir, not the user's.
         for socket in std::fs::read_dir(&sockdir).into_iter().flatten() {
             let _ = std::process::Command::new("tmux")
                 .arg("-S")
@@ -1276,6 +1278,13 @@ fn a_bare_tmux_in_the_sandbox_reaches_only_its_server() {
                 .output();
         }
     });
+    let standin = std::process::Command::new("tmux")
+        .env("TMUX_TMPDIR", tmp.path())
+        .args(["-L", "default", "-f", "/dev/null", "new-session", "-d"])
+        .args(["-s", "user", "-c", "/tmp", "/bin/sh"])
+        .output()
+        .unwrap();
+    assert!(standin.status.success(), "{standin:?}");
     let up = sandbox(
         "up",
         &["--pm", env!("CARGO_BIN_EXE_pm"), "--shell", "/bin/sh"],
@@ -1336,6 +1345,16 @@ fn a_bare_tmux_in_the_sandbox_reaches_only_its_server() {
         "{}",
         String::from_utf8_lossy(&by_path.stderr)
     );
+    let reported = sandbox("socket", &[]);
+    assert_eq!(
+        String::from_utf8_lossy(&reported.stdout).trim(),
+        socket_path
+    );
+    let outside = std::process::Command::new("tmux")
+        .args(["-S", socket_path, "has-session", "-t", "probe"])
+        .output()
+        .unwrap();
+    assert!(outside.status.success(), "{outside:?}");
     let env = sandbox(
         "run",
         &[
@@ -1347,12 +1366,49 @@ fn a_bare_tmux_in_the_sandbox_reaches_only_its_server() {
     );
     assert_eq!(String::from_utf8_lossy(&env.stdout).trim(), "||");
 
-    assert!(!default.exists(), "a bare tmux started the default server");
+    let tmux = std::env::split_paths(&std::env::var_os("PATH").unwrap())
+        .map(|d| d.join("tmux"))
+        .find(|p| p.is_file())
+        .unwrap();
+    let tmux = tmux.to_string_lossy();
+    for argv in [
+        &[&*tmux, "list-sessions"][..],
+        &[&tmux, "-L", "default", "list-sessions"],
+    ] {
+        let mut full = vec!["--"];
+        full.extend(argv);
+        let out = sandbox("run", &full);
+        assert!(!out.status.success(), "{argv:?} found a server: {out:?}");
+    }
+    let own = sandbox(
+        "run",
+        &[
+            "--",
+            &tmux,
+            "-L",
+            &format!("pm-test-{name}"),
+            "has-session",
+            "-t",
+            "probe",
+        ],
+    );
+    assert!(own.status.success(), "{own:?}");
+
+    let standin = std::process::Command::new("tmux")
+        .env("TMUX_TMPDIR", tmp.path())
+        .args(["-L", "default", "list-sessions", "-F", "#{session_name}"])
+        .output()
+        .unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&standin.stdout).trim(),
+        "user",
+        "the caller's server was reached"
+    );
     let sockets: Vec<_> = std::fs::read_dir(&sockdir)
         .unwrap()
         .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
         .collect();
-    assert_eq!(sockets, [format!("pm-test-{name}")]);
+    assert_eq!(sockets, ["default"]);
 }
 
 /// Catches: install reaching launchd through `launchctl` on the PATH (the

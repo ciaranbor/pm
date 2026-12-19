@@ -97,7 +97,9 @@ impl Smoke {
         sandbox_ok(&name, &up);
         let home = PathBuf::from(sandbox_ok(&name, &["path"]));
         SANDBOX_HOME.set(home.clone()).ok();
-        ATEXIT_PID.store(pid, Ordering::SeqCst);
+        SANDBOX_SOCKET
+            .set(PathBuf::from(sandbox_ok(&name, &["socket"])))
+            .ok();
         ATEXIT.call_once(|| {
             // Safety: `libc::atexit` is always safe to call; the handler only
             // spawns `tmux kill-server` and removes a socket and a directory.
@@ -526,8 +528,6 @@ pub fn shell_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', "'\\''"))
 }
 
-static ATEXIT_PID: AtomicU32 = AtomicU32::new(0);
-
 /// The guardian's pipe: never written, only closed, which happens when the
 /// binary ends by any means (a signal or SIGKILL skips the atexit
 /// teardown).
@@ -558,37 +558,34 @@ for delay in 0 1 2 5; do sleep $delay; "$0" down --force -n "$1"; done"#,
     GUARDIAN.set((child, stdin)).ok();
 }
 static SANDBOX_HOME: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+static SANDBOX_SOCKET: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
 
 /// Backstop for a run that dies without dropping its `Smoke`: the same
 /// teardown `scripts/sandbox down` does, without depending on the script.
 extern "C" fn atexit_teardown() {
-    let pid = ATEXIT_PID.load(Ordering::SeqCst);
-    if pid == 0 {
+    let Some(socket) = SANDBOX_SOCKET.get() else {
         return;
-    }
-    let server = format!("pm-test-{pid}");
+    };
     let killed = StdCommand::new("tmux")
-        .args(["-L", &server, "kill-server"])
+        .arg("-S")
+        .arg(socket)
+        .arg("kill-server")
         .output()
         .is_ok_and(|o| o.status.success());
     // tmux leaves the socket behind, which `scripts/sandbox list` would
-    // show as a stale sandbox. It is unlinked only once nothing listens on
-    // it: a server whose socket is deleted keeps running, unreachable.
-    let base = std::env::var("TMUX_TMPDIR")
-        .ok()
-        .filter(|d| !d.is_empty())
-        .unwrap_or_else(|| "/tmp".to_string());
-    // Safety: getuid is always safe to call.
-    let uid = unsafe { libc::getuid() };
-    let socket = Path::new(&base).join(format!("tmux-{uid}")).join(server);
-    let nothing_listens = std::os::unix::net::UnixStream::connect(&socket).is_err_and(|e| {
+    // show as a stale sandbox. Its dir, the sandbox's `TMUX_TMPDIR`, goes
+    // only once nothing listens on it: a server whose socket is deleted
+    // keeps running, unreachable.
+    let nothing_listens = std::os::unix::net::UnixStream::connect(socket).is_err_and(|e| {
         matches!(
             e.kind(),
             std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused
         )
     });
-    if killed || nothing_listens {
-        let _ = std::fs::remove_file(socket);
+    if (killed || nothing_listens)
+        && let Some(tmux_tmpdir) = socket.parent().and_then(Path::parent)
+    {
+        let _ = std::fs::remove_dir_all(tmux_tmpdir);
     }
     if let Some(home) = SANDBOX_HOME.get() {
         let _ = std::fs::remove_dir_all(home);
