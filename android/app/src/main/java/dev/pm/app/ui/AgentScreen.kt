@@ -105,8 +105,13 @@ fun AgentScreen(
             }
         }
     }
-    LaunchedEffect(model) {
-        model.answerFailed.collect { feedback.failed("Couldn't answer: $it", model::retryAnswer) }
+    val answerFailure by model.answerFailure.collectAsStateWithLifecycle()
+    DisposableEffect(model, feedback, answerFailure) {
+        val shown = answerFailure?.let {
+            val what = if (it.unsure) "Couldn't tell if the answer landed" else "Couldn't answer"
+            feedback.failed("$what: ${it.reason}", model::retryAnswer)
+        }
+        onDispose { shown?.cancel() }
     }
     val draftKey = "$project/$scope/$agent"
     Column(modifier.fillMaxSize().imePadding()) {
