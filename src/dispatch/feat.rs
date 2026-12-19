@@ -217,7 +217,7 @@ fn in_project(cmd: FeatCommands, server: Option<&str>) -> Result<()> {
                     };
                     let text = match name {
                         Some(name) if !json => {
-                            commands::feat_status_view::feature(&project_root, &name)?
+                            commands::feat_status_view::feature(&project_root, &name, server)?
                                 .into_iter()
                                 .collect()
                         }

@@ -30,7 +30,7 @@ use crate::state::paths;
 use crate::state::project::{
     GlobalConfig, HarnessConfig, ProjectConfig, ProjectEntry, resolve_harness_config,
 };
-use crate::state::runtime::{self, Latest, Waiting, WaitingClass, WaitingKind};
+use crate::state::runtime::{self, Waiting, WaitingClass, WaitingKind};
 use crate::state::scope::{self, TeamStatus};
 use crate::tmux;
 
@@ -155,7 +155,8 @@ pub fn scope_agents_in(
 
 /// The latest line of each agent of `scope` that has one, in the
 /// registry's order.
-pub fn scope_latest(project_root: &Path, scope: &str) -> Result<Vec<(String, Latest)>> {
+#[cfg(test)]
+pub fn scope_latest(project_root: &Path, scope: &str) -> Result<Vec<(String, runtime::Latest)>> {
     let registry = AgentRegistry::load(&paths::agents_dir(project_root), scope)?;
     Ok(registry
         .agents
