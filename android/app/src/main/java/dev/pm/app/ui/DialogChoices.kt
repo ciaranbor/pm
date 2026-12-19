@@ -3,20 +3,19 @@ package dev.pm.app.ui
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SplitButtonDefaults
+import androidx.compose.material3.SplitButtonLayout
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -31,9 +30,6 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import dev.pm.app.R
 import dev.pm.app.model.Dialog
@@ -105,63 +101,49 @@ private fun SplitButton(
     }
     val menuPending = !mainPending && menu.any { it.id == pendingOn }
     var open by remember { mutableStateOf(false) }
-    Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-        Button(
-            onClick = { if (!mainPending) onChoice(main) },
-            enabled = mainPending || !busy,
-            shape =
-                RoundedCornerShape(
-                    topStart = 20.dp,
-                    bottomStart = 20.dp,
-                    topEnd = 4.dp,
-                    bottomEnd = 4.dp,
-                ),
-            modifier =
-                Modifier.semantics {
-                    if (mainPending) {
-                        contentDescription = label
-                        stateDescription = "In progress"
-                    }
-                },
-        ) {
-            Pending(mainPending) { Text(label, Modifier.alpha(if (mainPending) 0f else 1f)) }
-        }
-        Box {
-            Button(
-                onClick = { open = true },
-                enabled = menuPending || !busy,
-                shape =
-                    RoundedCornerShape(
-                        topStart = 4.dp,
-                        bottomStart = 4.dp,
-                        topEnd = 20.dp,
-                        bottomEnd = 20.dp,
-                    ),
-                contentPadding = PaddingValues(horizontal = Spacing.s),
-                modifier = Modifier.semantics { if (menuPending) stateDescription = "In progress" },
+    SplitButtonLayout(
+        leadingButton = {
+            SplitButtonDefaults.LeadingButton(
+                onClick = { if (!mainPending) onChoice(main) },
+                enabled = mainPending || !busy,
+                modifier = Modifier.pendingSemantics(mainPending, label),
             ) {
-                Pending(menuPending) {
-                    Icon(
-                        painterResource(R.drawable.ic_expand_more),
-                        "More choices",
-                        Modifier.alpha(if (menuPending) 0f else 1f),
-                    )
+                Pending(mainPending) { Text(label, Modifier.alpha(if (mainPending) 0f else 1f)) }
+            }
+        },
+        trailingButton = {
+            Box {
+                SplitButtonDefaults.TrailingButton(
+                    checked = open,
+                    onCheckedChange = { if (!menuPending) open = it },
+                    enabled = menuPending || !busy,
+                    modifier = Modifier.pendingSemantics(menuPending, MORE),
+                ) {
+                    Pending(menuPending) {
+                        Icon(
+                            painterResource(R.drawable.ic_expand_more),
+                            if (menuPending) null else MORE,
+                            Modifier.alpha(if (menuPending) 0f else 1f),
+                        )
+                    }
+                }
+                DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+                    menu.forEach { choice ->
+                        DropdownMenuItem(
+                            text = { Text(choice.label) },
+                            onClick = {
+                                open = false
+                                onChoice(choice)
+                            },
+                        )
+                    }
                 }
             }
-            DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-                menu.forEach { choice ->
-                    DropdownMenuItem(
-                        text = { Text(choice.label) },
-                        onClick = {
-                            open = false
-                            onChoice(choice)
-                        },
-                    )
-                }
-            }
-        }
-    }
+        },
+    )
 }
+
+private const val MORE = "More choices"
 
 @Composable
 private fun Pending(pending: Boolean, content: @Composable () -> Unit) {

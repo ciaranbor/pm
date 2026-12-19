@@ -108,7 +108,7 @@ refuses a merge it can't make.
 ## Building
 
 The app lives in `android/` (Kotlin, Jetpack Compose), and needs JDK 17+
-and the Android SDK with platform 37. The build finds the SDK through
+and the Android SDK with platform 37.1. The build finds the SDK through
 `ANDROID_HOME` or `sdk.dir` in `android/local.properties`; with neither, it
 writes the latter for `~/Library/Android/sdk`, where Android Studio
 installs it on macOS.

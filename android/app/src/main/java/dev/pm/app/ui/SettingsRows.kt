@@ -112,7 +112,6 @@ internal fun NotificationRows(pairing: Pairing?, vapid: suspend () -> String?) {
                         )
                         all.forEach { name ->
                             ListItem(
-                                headlineContent = { Text(labelOf(context, name)) },
                                 leadingContent = {
                                     RadioButton(selected = name == distributor, onClick = null)
                                 },
@@ -127,7 +126,9 @@ internal fun NotificationRows(pairing: Pairing?, vapid: suspend () -> String?) {
                                             if (name != distributor) use(name)
                                         },
                                     ),
-                            )
+                            ) {
+                                Text(labelOf(context, name))
+                            }
                         }
                     }
                 },

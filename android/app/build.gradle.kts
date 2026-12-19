@@ -71,7 +71,7 @@ if (pmRelease && !releaseSigning.isPresent) {
 
 android {
     namespace = "dev.pm.app"
-    compileSdk = 37
+    compileSdk { version = release(37) { minorApiLevel = 1 } }
 
     defaultConfig {
         applicationId = "dev.pm.app"

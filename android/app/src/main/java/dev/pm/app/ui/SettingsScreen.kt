@@ -179,7 +179,6 @@ internal fun SettingRow(
 ) {
     val alpha = if (enabled) 1f else DISABLED
     ListItem(
-        headlineContent = { Text(headline) },
         supportingContent = supporting?.let { { Text(it) } },
         trailingContent = trailing,
         colors =
@@ -190,7 +189,9 @@ internal fun SettingRow(
         modifier =
             if (onClick != null) modifier.clickable(enabled = enabled, onClick = onClick)
             else modifier,
-    )
+    ) {
+        Text(headline)
+    }
 }
 
 /** M3's opacity for disabled content. */
@@ -241,7 +242,6 @@ private fun AboutRows(versions: Versions) {
     val feedback = LocalFeedback.current
     val scope = rememberCoroutineScope()
     ListItem(
-        headlineContent = { Text("App ${versions.app}", softWrap = false) },
         supportingContent = {
             Column {
                 Text("Server ${versions.server ?: "unknown"}", softWrap = false)
@@ -268,5 +268,7 @@ private fun AboutRows(versions: Versions) {
                 Icon(painterResource(R.drawable.ic_content_copy), "Copy versions")
             }
         },
-    )
+    ) {
+        Text("App ${versions.app}", softWrap = false)
+    }
 }
