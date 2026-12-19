@@ -168,6 +168,58 @@ class AgentModelTest {
     }
 
     @Test
+    fun the_first_text_to_a_new_agent_is_seen_once_its_conversation_starts() = modelTest {
+        server.enqueue(
+            MockResponse.Builder()
+                .code(404)
+                .body("""{"error":"the agent has no conversation yet"}""")
+                .build()
+        )
+        val started =
+            """{"project":"app","scope":"login","agent":"implementer","reset":true,
+            "items":[{"id":"u","kind":"user","text":"hello"}],"before":null,"after":"c1"}"""
+        server.enqueue(
+            stream.response("snapshot" to SNAPSHOT, later = listOf("transcript" to started))
+        )
+        server.enqueue(page(emptyList(), before = null, after = null))
+        model.start()
+        // The page read, the stream, and the page read again once the stream opened.
+        eventually { shown?.live == true && server.requestCount == 3 }
+
+        server.enqueue(
+            MockResponse.Builder().body("""{"delivery":"sent","confirmed":false}""").build()
+        )
+        model.send("hello")
+        eventually { model.outbox.value == Outbox.Sent("hello") }
+        stream.sendLater()
+        eventually { model.outbox.value == Outbox.Seen("hello") }
+    }
+
+    @Test
+    fun the_first_text_to_a_new_agent_is_seen_when_a_reconnect_reads_it() = modelTest {
+        server.enqueue(
+            MockResponse.Builder()
+                .code(404)
+                .body("""{"error":"the agent has no conversation yet"}""")
+                .build()
+        )
+        server.enqueue(stream.response("snapshot" to SNAPSHOT))
+        server.enqueue(page(emptyList(), before = null, after = null))
+        model.start()
+        eventually { shown?.live == true && server.requestCount == 3 }
+
+        server.enqueue(
+            MockResponse.Builder().body("""{"delivery":"sent","confirmed":false}""").build()
+        )
+        model.send("hello")
+        eventually { model.outbox.value == Outbox.Sent("hello") }
+        server.enqueue(page(listOf("hello"), before = null, after = "c1"))
+        server.enqueue(stream.response("snapshot" to SNAPSHOT))
+        network.tryEmit(Unit)
+        eventually { model.outbox.value == Outbox.Seen("hello") }
+    }
+
+    @Test
     fun a_refused_send_says_why_and_keeps_the_text() = modelTest {
         server.enqueue(
             MockResponse.Builder()

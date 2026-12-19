@@ -145,8 +145,9 @@ class AgentModel(
     private var unsettled = false
 
     /**
-     * Items the stream appended since the last send began: only these can be what was sent. A page
-     * read, or a reset, may hold the same words said before ("yes").
+     * Items that arrived since the last send began: only these can be what was sent. A page read,
+     * or a reset, of a conversation that already held items may hold the same words said before
+     * ("yes").
      */
     private val arrivedSinceSend = mutableListOf<Item>()
 
@@ -202,6 +203,7 @@ class AgentModel(
                             Conversation()
                                 .replacedBy(Transcripts.items(page.items), page.before, page.after)
                     _chat.value = ChatState.Shown(conversation, live = false)
+                    if (held != null && held.items.isEmpty()) arrived(conversation.items)
                 }
                 watch(unstarted)
             } catch (e: CancellationException) {
@@ -253,10 +255,7 @@ class AgentModel(
                     shown.conversation.appended(items, update.after)
                 }
             _chat.value = ChatState.Shown(next, live = true)
-            if (!update.reset) {
-                arrivedSinceSend += items
-                seen()
-            }
+            if (!update.reset || shown.conversation.items.isEmpty()) arrived(items)
             if (items.isNotEmpty() || update.reset) _answered.value = null
         }
     }
@@ -282,6 +281,15 @@ class AgentModel(
                 }
             seen()
         }
+    }
+
+    /**
+     * `items` came after the conversation was last known: appended by the stream, or the first of a
+     * conversation known to be empty, which a reset or a page read again brings whole.
+     */
+    private fun arrived(items: List<Item>) {
+        arrivedSinceSend += items
+        seen()
     }
 
     /** Mark what was sent seen once the stream has brought it since the send. */
@@ -464,6 +472,7 @@ class AgentModel(
         if (shown.conversation.after != null) return
         val read = Conversation().replacedBy(Transcripts.items(page.items), page.before, page.after)
         _chat.value = shown.copy(conversation = read.appended(shown.conversation.items, page.after))
+        arrived(read.items)
     }
 
     fun stop() {
