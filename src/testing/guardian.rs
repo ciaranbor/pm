@@ -61,9 +61,12 @@ fn spawn_guardian(socket_dir: &Path, pid: u32, home: &Path) -> std::io::Result<C
         .spawn()
 }
 
-/// Start this binary's guardian and run-limit watchdog, once. Both outlive
-/// every test; the watchdog's clock starts here.
-pub(super) fn guard_run() {
+/// Start this binary's guardian and run-limit watchdog as it loads, so the
+/// run limit counts from binary load. Both outlive every test. It spawns a
+/// process and a thread before `main`, which std supports on the unix
+/// targets pm builds for.
+#[ctor::ctor(unsafe)]
+fn guard_run() {
     GUARDIAN.get_or_init(|| {
         let mut child = spawn_guardian(
             &tmux_socket_dir(),
@@ -164,6 +167,36 @@ mod tests {
     use super::*;
     use crate::testing::reaper::test_support::{PrivateServer, private_socket_dir};
     use std::time::Instant;
+
+    const OVERRUN: &str = "PM_TEST_OVERRUN";
+
+    /// The test that overruns in
+    /// [`the_run_limit_ends_a_run_whose_tests_never_touch_tmux`]: it sleeps
+    /// past the limit, touching neither tmux nor the test home.
+    #[test]
+    #[ignore = "run by the_run_limit_ends_a_run_whose_tests_never_touch_tmux"]
+    fn overrun() {
+        if std::env::var_os(OVERRUN).is_some() {
+            std::thread::sleep(Duration::from_secs(30));
+        }
+    }
+
+    /// Catches: the run limit armed only by a test's first use of tmux or
+    /// the home, so a run hung before either never ends.
+    #[test]
+    fn the_run_limit_ends_a_run_whose_tests_never_touch_tmux() {
+        let start = Instant::now();
+        let out = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "testing::guardian::tests::overrun", "--ignored"])
+            .env(OVERRUN, "1")
+            .env(DEADLINE_ENV, "1")
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(101), "{out:?}");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(stderr.contains("pm test run exceeded 1s"), "{stderr}");
+        assert!(start.elapsed() < Duration::from_secs(20));
+    }
 
     #[test]
     fn guardian_cleans_up_once_its_pipe_closes() {

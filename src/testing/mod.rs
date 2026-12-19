@@ -5,16 +5,16 @@
 //! own (`pm-test-<pid>-<suffix>`), and a `pm-test-home-<pid>` home. However
 //! the binary ends, they go:
 //!
-//! - **Guardian**: the binary's first use of either spawns a `sh` holding a
-//!   pipe from it, in its own process group and deaf to the terminal's
-//!   signals. Whenever the binary dies (exit, panic, Ctrl-C, SIGTERM,
-//!   SIGKILL), the pipe closes and the guardian kills those servers and
+//! - **Guardian**: the binary, as it loads, spawns a `sh` holding a pipe
+//!   from it, in its own process group and deaf to the terminal's signals.
+//!   Whenever the binary dies (exit, panic, Ctrl-C, SIGTERM, SIGKILL), the
+//!   pipe closes and the guardian kills those servers and
 //!   removes the home. An atexit handler does the same on a normal exit, so
 //!   that is done before the binary returns.
 //! - **Run limit**: a binary still running past its limit
-//!   (`PM_TEST_DEADLINE_SECS`, default in `guardian.rs`) has hung. It
-//!   names the tests holding a [`TestServer`], kills its servers and exits
-//!   101.
+//!   (`PM_TEST_DEADLINE_SECS`, default in `guardian.rs`), counted from its
+//!   load, has hung. It names the tests holding a [`TestServer`], kills its
+//!   servers and exits 101.
 //! - **Sweep**: each binary reaps the servers and homes of binaries that are
 //!   gone, by pid or by a pid reused since. A socket is unlinked only once no
 //!   server listens on it: a server whose socket is deleted keeps running,

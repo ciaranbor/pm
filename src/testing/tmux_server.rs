@@ -183,7 +183,6 @@ pub fn server_socket_exists(name: &str) -> bool {
 
 fn shared_server_name() -> &'static str {
     SHARED_SERVER_NAME.get_or_init(|| {
-        super::guardian::guard_run();
         reap_dead_test_servers(&tmux_socket_dir());
         reap_dead_sandbox_servers(std::path::Path::new(SANDBOX_TMUX_BASE));
 
