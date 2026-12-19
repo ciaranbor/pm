@@ -20,8 +20,20 @@ pub enum PmError {
     #[error("{scope} worktree missing at {}", .path.display())]
     WorktreeMissing { scope: String, path: PathBuf },
 
-    #[error("Branch not found: {0}")]
+    #[error("Branch not found, locally or on any remote: {0}")]
     BranchNotFound(String),
+
+    #[error("Branch '{branch}' is on several remotes; name one: {}", .candidates.join(", "))]
+    AmbiguousRemoteBranch {
+        branch: String,
+        candidates: Vec<String>,
+    },
+
+    #[error(
+        "Local branch '{branch}' and '{remote_ref}' have diverged. Adopt '{branch}' to keep \
+         the local branch, or rename or delete it to adopt '{remote_ref}'"
+    )]
+    BranchDiverged { branch: String, remote_ref: String },
 
     #[error(
         "base branch '{0}' is not checked out in this project (neither the main branch nor a feature's)"

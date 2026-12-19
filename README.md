@@ -139,8 +139,10 @@ pm feat new login --fresh                           # start from the remote's ma
 
 With `--context` but no `--workflow`, pm uses the single-agent `solo`
 workflow. `pm feat adopt <branch>` takes over an existing branch the same
-way, and `pm feat review <pr>` checks out a GitHub PR for the `pr-review`
-workflow.
+way, including one only a remote has (`origin/<branch>` or the bare name),
+which it fetches and checks out as a local branch tracking it; in a project
+that ships to GitHub it also picks up the branch's open PR. `pm feat review
+<pr>` checks out a GitHub PR for the `pr-review` workflow.
 
 ### Follow what needs you
 

@@ -29,9 +29,8 @@ pub struct CleanupParams<'a> {
     /// False leaves the feature's session to the caller: `pm delete` run
     /// from inside it kills it once the rest of the project is gone.
     pub kill_session: bool,
-    /// Whether to delete the branch as part of cleanup. Set this to `false`
-    /// when rolling back a `feat_adopt` failure, since the branch is owned by
-    /// the user and must not be destroyed.
+    /// Whether to delete the branch as part of cleanup: `false` for a branch
+    /// that existed before the feature did, which is the user's.
     pub delete_branch: bool,
     /// When true, each cleanup step is run independently and errors are
     /// swallowed. Used by creation-flow rollback where a failure in an
@@ -175,7 +174,7 @@ pub(crate) fn cleanup_feature_with_timing(
         git::prune_worktrees(params.repo)
     )?;
 
-    // Step 2: Delete branch (skipped during feat_adopt rollback)
+    // Step 2: Delete branch
     run!(tlog, "delete-branch", params.best_effort, {
         if params.delete_branch && git::branch_exists(params.repo, params.branch)? {
             git::delete_branch(params.repo, params.branch)?;
