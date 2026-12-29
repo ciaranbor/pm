@@ -65,22 +65,7 @@ fn default_categories_toml() -> String {
 /// the on-disk files in sync with the defaults is the simpler, predictable rule
 /// this early on.
 fn reconcile_categories_toml(content: &str) -> Option<String> {
-    let parsed: toml::Value = toml::from_str(content).ok()?;
-    let existing: std::collections::HashSet<&str> = parsed
-        .get("category")
-        .and_then(|c| c.as_array())
-        .map(|arr| {
-            arr.iter()
-                .filter_map(|e| e.get("filename").and_then(|f| f.as_str()))
-                .collect()
-        })
-        .unwrap_or_default();
-
-    let missing: Vec<&DefaultCategory> = DEFAULT_CATEGORIES
-        .iter()
-        .filter(|cat| !existing.contains(cat.filename))
-        .collect();
-
+    let missing = missing_defaults(content)?;
     if missing.is_empty() {
         return None;
     }
@@ -94,6 +79,38 @@ fn reconcile_categories_toml(content: &str) -> Option<String> {
         write_category_entry(&mut out, cat);
     }
     Some(out)
+}
+
+/// The default categories an existing, parseable `categories.toml` lacks.
+fn missing_defaults(content: &str) -> Option<Vec<&'static DefaultCategory>> {
+    let parsed: toml::Value = toml::from_str(content).ok()?;
+    let existing: std::collections::HashSet<&str> = parsed
+        .get("category")
+        .and_then(|c| c.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|e| e.get("filename").and_then(|f| f.as_str()))
+                .collect()
+        })
+        .unwrap_or_default();
+    Some(
+        DEFAULT_CATEGORIES
+            .iter()
+            .filter(|cat| !existing.contains(cat.filename))
+            .collect(),
+    )
+}
+
+/// The default categories [`bootstrap`] would add to the project's existing
+/// `categories.toml`, by filename.
+pub fn categories_to_reconcile(project_root: &Path) -> Vec<&'static str> {
+    std::fs::read_to_string(paths::doc_categories(project_root))
+        .ok()
+        .and_then(|content| missing_defaults(&content))
+        .unwrap_or_default()
+        .into_iter()
+        .map(|cat| cat.filename)
+        .collect()
 }
 
 /// Bootstrap the information store at `.pm/docs/`.

@@ -205,6 +205,33 @@ pub fn push_branch(repo: &Path, branch: &str) -> Result<()> {
     Ok(())
 }
 
+/// The account owning `remote`'s repository, read from its URL; `None` for
+/// a local path or a URL with no `owner/repo` path.
+pub fn remote_owner(repo: &Path, remote: &str) -> Result<Option<String>> {
+    Ok(remote_url(repo, remote)?.and_then(|url| url_owner(&url)))
+}
+
+fn url_owner(url: &str) -> Option<String> {
+    let path = if let Some((scheme, rest)) = url.split_once("://") {
+        if scheme == "file" {
+            return None;
+        }
+        rest.split_once('/')?.1
+    } else {
+        let (host, path) = url.split_once(':')?;
+        if host.contains('/') {
+            return None;
+        }
+        path
+    };
+    let mut segments = path.trim_end_matches('/').rsplit('/');
+    segments.next().filter(|repo| !repo.is_empty())?;
+    segments
+        .next()
+        .filter(|owner| !owner.is_empty())
+        .map(str::to_string)
+}
+
 /// The remote `branch` was pushed to: its upstream's, else `origin`.
 pub fn push_remote(repo: &Path, branch: &str) -> Result<String> {
     match run_git(
@@ -248,6 +275,23 @@ mod tests {
     use super::*;
     use crate::git::{init_bare, init_repo};
     use tempfile::tempdir;
+
+    #[test]
+    fn url_owner_reads_remote_urls_and_skips_local_paths() {
+        for (url, owner) in [
+            ("git@github.com:alice/pm.git", Some("alice")),
+            ("https://github.com/alice/pm", Some("alice")),
+            ("https://github.com/alice/pm.git/", Some("alice")),
+            ("ssh://git@github.com/alice/pm.git", Some("alice")),
+            ("github-work:alice/pm.git", Some("alice")),
+            ("/tmp/x/remote.git", None),
+            ("../remote.git", None),
+            ("file:///tmp/alice/pm.git", None),
+            ("https://github.com/pm", None),
+        ] {
+            assert_eq!(url_owner(url).as_deref(), owner, "{url}");
+        }
+    }
 
     #[test]
     fn clone_repo_creates_clone() {

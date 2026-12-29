@@ -52,7 +52,14 @@ pub const START_WITHIN: Duration = Duration::from_secs(30);
 /// harness counts as having exited too fast to be seen.
 const SETTLE: Duration = Duration::from_millis(500);
 
+/// The pause between reads of the windows while a launch is young; then
+/// [`SLOW_POLL`]. Each pause is also at least [`POLL_COST_FACTOR`] times
+/// the read just taken (a `ps` of every process), so a long wait never keeps
+/// a core busy.
 const POLL: Duration = Duration::from_millis(50);
+const SLOW_POLL: Duration = Duration::from_millis(250);
+const BRISK_FOR: Duration = Duration::from_secs(2);
+const POLL_COST_FACTOR: u32 = 3;
 
 /// How many of a failed window's last non-empty lines are reported.
 const OUTPUT_LINES: usize = 6;
@@ -270,8 +277,10 @@ fn watch(
     let start = Instant::now();
     let mut failed = Vec::new();
     while !pending.is_empty() {
+        let read_at = Instant::now();
         let windows = Windows::read(tmux_server)?;
         let now = Instant::now();
+        let read_cost = now - read_at;
         let mut still = Vec::new();
         for mut watched in pending {
             let Some(pane) = windows.find(&watched.session, &watched.window_name) else {
@@ -352,7 +361,12 @@ fn watch(
         }
         pending = still;
         if !pending.is_empty() {
-            std::thread::sleep(POLL);
+            let floor = if now - start < BRISK_FOR {
+                POLL
+            } else {
+                SLOW_POLL
+            };
+            std::thread::sleep(floor.max(read_cost * POLL_COST_FACTOR));
         }
     }
     failed.sort_by_key(|(order, _)| *order);

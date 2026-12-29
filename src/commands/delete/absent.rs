@@ -47,6 +47,8 @@ pub fn delete_named(
     if !confirm(&pending)? {
         return Ok(None);
     }
+    // The registry entry first, as `delete` does.
+    std::fs::remove_file(projects_dir.join(format!("{name}.toml")))?;
     if pm_dir.exists() {
         std::fs::remove_dir_all(&pm_dir)?;
     }
@@ -57,7 +59,6 @@ pub fn delete_named(
             root.display()
         ));
     }
-    std::fs::remove_file(projects_dir.join(format!("{name}.toml")))?;
     Ok(Some(Deleted {
         project: name.to_string(),
         warnings,

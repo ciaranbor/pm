@@ -259,7 +259,7 @@ pub fn send_as(
             Err(e) => warnings.push(format!(
                 "message {index:03} is queued for '{recipient}@{feature}', but it could not be \
                  re-armed: {}",
-                e.reason()
+                e
             )),
         },
         Err(PmError::TmuxUnreachable(_)) => warnings.push(format!(

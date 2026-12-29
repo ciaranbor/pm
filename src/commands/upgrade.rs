@@ -34,6 +34,7 @@ fn project_changes(project_root: &Path, dry_run: bool) -> Result<Vec<String>> {
 
     // Information store (.pm/docs/) and state repo (.pm/), both idempotent.
     let created = super::docs::bootstrap_dry_run(project_root);
+    let reconciled = super::docs::categories_to_reconcile(project_root);
     let initialises = super::state_cmd::would_init(project_root);
     if !dry_run {
         super::docs::bootstrap(project_root)?;
@@ -45,6 +46,14 @@ fn project_changes(project_root: &Path, dry_run: bool) -> Result<Vec<String>> {
             .iter()
             .map(|path| format!("{created_verb} {}", display_path(project_root, path))),
     );
+    if !reconciled.is_empty() {
+        lines.push(format!(
+            "{} default categories {} to {}",
+            verb("Added", "Would add"),
+            reconciled.join(", "),
+            display_path(project_root, &paths::doc_categories(project_root))
+        ));
+    }
     if initialises {
         lines.push(format!(
             "{} state repo in {}",
@@ -286,6 +295,34 @@ last_active = "2026-01-01T00:00:00Z"
             content,
         )
         .unwrap();
+    }
+
+    #[test]
+    fn a_default_category_merged_into_an_existing_categories_file_is_reported() {
+        let dir = tempdir().unwrap();
+        let root = bare_project(dir.path());
+        skills::install_global().unwrap();
+        upgrade_project(&root).unwrap();
+        let categories = paths::doc_categories(&root);
+        let content = fs::read_to_string(&categories).unwrap();
+        let without_findings = content
+            .split("\n[[category]]")
+            .filter(|t| !t.contains("findings.md"));
+        fs::write(
+            &categories,
+            without_findings.collect::<Vec<_>>().join("\n[[category]]"),
+        )
+        .unwrap();
+
+        assert_eq!(
+            upgrade_project(&root).unwrap(),
+            ["Added default categories findings.md to .pm/docs/categories.toml"]
+        );
+        assert!(
+            fs::read_to_string(&categories)
+                .unwrap()
+                .contains("findings.md")
+        );
     }
 
     #[test]

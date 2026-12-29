@@ -124,7 +124,12 @@ pub fn feat_adopt(params: &FeatAdoptParams<'_>) -> Result<String> {
         super::feat_new::resolve_base(params.project_root, &main_branch, None, &cwd)?;
     let mut pr = String::new();
     if crate::state::project::ships_to_github(params.project_root) {
-        match crate::gh::existing_pr(&main_worktree, branch) {
+        let remote = match source.remote() {
+            Some(remote) => remote.to_string(),
+            None => git::push_remote(&main_worktree, branch)?,
+        };
+        let owner = git::remote_owner(&main_worktree, &remote)?;
+        match crate::gh::existing_pr(&main_worktree, branch, owner.as_deref()) {
             Ok(Some(found)) => {
                 if git::branch_exists(&main_worktree, &found.base)? {
                     resolved_base = found.base;
@@ -202,8 +207,10 @@ pub fn feat_adopt(params: &FeatAdoptParams<'_>) -> Result<String> {
         git::add_worktree(&main_worktree, &worktree_path, branch)?;
 
         // Step 2.5: Seed harness assets and settings from main worktree
-        super::seed::seed_feature_assets(params.project_root, &worktree_path)?;
-        super::worktree_include::copy_and_report(params.project_root, &worktree_path)?;
+        let filled = super::seed::fill_worktree(params.project_root, &worktree_path, &feature_name);
+        if let Some(copied) = filled.required()? {
+            eprintln!("{copied}");
+        }
 
         // Step 2.6: Sessions are recorded at the `--from` path itself, not
         // at the backup the old worktree was moved to.

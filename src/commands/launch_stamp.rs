@@ -78,6 +78,7 @@ pub(crate) fn stamp(
         // A harness may take these outside its command line.
         "edit_dirs": launch.edit_dirs,
         "read_dirs": launch.read_dirs,
+        "writable_dirs": launch.writable_dirs,
         "command": harness.build_cmd(&spec, &launch.harness_config, &PreLaunch::default()),
         "loop": (!harness.hooks_reload_live()).then(|| hooks_install::loop_fingerprint(harness)),
     });
@@ -137,7 +138,7 @@ mod tests {
     use std::path::PathBuf;
 
     #[test]
-    fn a_change_to_the_edit_or_read_dirs_changes_the_stamp() {
+    fn a_change_to_the_edit_read_or_writable_dirs_changes_the_stamp() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         let config = crate::testing::project_config("proj");
@@ -148,6 +149,7 @@ mod tests {
         for change in [
             |l: &mut LaunchConfig, d: PathBuf| l.edit_dirs.push(d),
             |l: &mut LaunchConfig, d: PathBuf| l.read_dirs.push(d),
+            |l: &mut LaunchConfig, d: PathBuf| l.writable_dirs.push(d),
         ] {
             let mut changed = resolve_launch(root, "login", "reviewer", &config, &global).unwrap();
             change(&mut changed, root.join("elsewhere"));

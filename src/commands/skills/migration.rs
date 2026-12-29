@@ -23,7 +23,7 @@ pub fn is_migrated(project_root: &Path) -> bool {
     paths::migration_marker(project_root, MIGRATION_MARKER).exists()
 }
 
-pub fn write_migration_marker(project_root: &Path) -> Result<()> {
+fn write_migration_marker(project_root: &Path) -> Result<()> {
     write_atomic(
         &paths::migration_marker(project_root, MIGRATION_MARKER),
         b"",
@@ -33,7 +33,8 @@ pub fn write_migration_marker(project_root: &Path) -> Result<()> {
 /// The project-tier paths a migration removes: every bundled or retired
 /// skill/agent file in main's and each feature worktree's canonical store and
 /// harness projections, the baseline (canonical and legacy), and the bundled
-/// workflow directories. Only what exists on disk.
+/// workflow directories. Only what exists on disk, and none a worktree's
+/// git tracks: pm never commits these, so a tracked one is the team's own.
 pub fn stale_bundled_copies(project_root: &Path) -> Result<Vec<PathBuf>> {
     let mut stores = vec![PathBuf::from(CANONICAL_DIR)];
     stores.extend(
@@ -42,24 +43,40 @@ pub fn stale_bundled_copies(project_root: &Path) -> Result<Vec<PathBuf>> {
             .map(|h| PathBuf::from(h.config_dir())),
     );
     let mut out = Vec::new();
+    let prefixes: Vec<String> = stores
+        .iter()
+        .map(|s| s.to_string_lossy().into_owned())
+        .collect();
+    let prefixes: Vec<&str> = prefixes.iter().map(String::as_str).collect();
     for base in worktrees_on_disk(project_root)? {
+        let tracked = if crate::git::is_git_repo(&base) {
+            crate::git::tracked_under(&base, &prefixes)?
+        } else {
+            Default::default()
+        };
         for store in &stores {
             for kind in [BundledKind::Skill, BundledKind::Agent] {
-                let dir = base.join(store).join(kind.store_subdir().unwrap());
+                let dir = store.join(kind.store_subdir().unwrap());
                 for rel in bundled_files(kind) {
-                    let path = dir.join(rel);
-                    if path.exists() {
+                    let rel = dir.join(rel);
+                    let path = base.join(&rel);
+                    if path.exists() && !tracked.contains(&rel) {
                         out.push(path);
                     }
                 }
             }
         }
     }
+    let main = paths::main_worktree(project_root);
     for path in [
         project_dir(project_root, BundledKind::Baseline).join(BASELINE_FILE),
         legacy_baseline_path(project_root),
     ] {
-        if path.exists() {
+        let rel = path.strip_prefix(&main).unwrap_or(&path).to_string_lossy();
+        if path.exists()
+            && !(crate::git::is_git_repo(&main)
+                && !crate::git::tracked_under(&main, &[&rel])?.is_empty())
+        {
             out.push(path);
         }
     }

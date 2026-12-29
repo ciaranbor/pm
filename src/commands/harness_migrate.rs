@@ -105,7 +105,7 @@ pub(super) fn carry_sessions(carry: &Carry<'_>) -> Vec<String> {
                     "Warning: {harness} sessions of {} were not all carried to {}: {}",
                     carry.from.display(),
                     carry.to.display(),
-                    e.reason()
+                    e
                 ));
                 report.push(format!(
                     "To retry, run `pm harness migrate --harness {harness} --from {}` in {}",

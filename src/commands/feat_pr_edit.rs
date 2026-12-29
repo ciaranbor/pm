@@ -31,7 +31,9 @@ pub fn feat_pr_edit(
     gh::edit_pr(&worktree_path, &state.pr, title, body)?;
 
     // Fetch the PR URL for confirmation
-    let url = match gh::existing_pr(&worktree_path, &state.branch)? {
+    let remote = crate::git::push_remote(&worktree_path, &state.branch)?;
+    let owner = crate::git::remote_owner(&worktree_path, &remote)?;
+    let url = match gh::existing_pr(&worktree_path, &state.branch, owner.as_deref())? {
         Some(pr_ref) => pr_ref.url,
         None => format!("PR #{}", state.pr),
     };

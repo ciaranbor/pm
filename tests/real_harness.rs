@@ -299,7 +299,7 @@ fn opencode_a_failed_move_is_reported_and_can_be_retried() {
     ] {
         assert!(stderr.contains(&expected), "{expected}\nin:\n{stderr}");
     }
-    assert!(!stderr.contains("Agent error: Session"), "{stderr}");
+    assert!(!stderr.contains("error: Session"), "{stderr}");
     assert!(s.opencode_sessions_at(&main).is_empty());
 
     std::fs::remove_file(s.global_config()).unwrap();

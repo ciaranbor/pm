@@ -166,15 +166,11 @@ pub(in crate::harness) fn migrate(
             for session in &free {
                 match server.move_session(&session.id, &directory) {
                     Ok(()) => moved += 1,
-                    Err(e) => failures.push(format!(
-                        "Session {} was not moved: {}",
-                        session.id,
-                        e.reason()
-                    )),
+                    Err(e) => failures.push(format!("Session {} was not moved: {}", session.id, e)),
                 }
             }
         }
-        Err(e) => failures.push(e.reason()),
+        Err(e) => failures.push(e.to_string()),
     }
     if moved > 0 || failures.is_empty() {
         report.push(format!(

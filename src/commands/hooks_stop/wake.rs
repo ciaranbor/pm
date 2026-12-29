@@ -526,6 +526,7 @@ mod tests {
         let record = runtime::DialogRecord {
             dialog,
             pid: None,
+            started: None,
             reply_context,
             terminal: false,
         };
@@ -823,6 +824,7 @@ mod tests {
         let record = runtime::DialogRecord {
             dialog,
             pid: None,
+            started: None,
             terminal: false,
             reply_context,
         };

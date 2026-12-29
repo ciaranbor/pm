@@ -183,11 +183,8 @@ enum FixAction {
         branch: String,
         base_scope: String,
     },
-    /// Recreate a missing tmux session.
-    RecreateTmuxSession {
-        session_name: String,
-        worktree_path: PathBuf,
-    },
+    /// Recreate a missing tmux session with its agents, as `pm open` does.
+    RecreateTmuxSession { worktree_path: PathBuf },
     /// Update feature status to match GH PR state.
     UpdateStatus { new_status: FeatureStatus },
     /// Install the pm hooks at the user level.

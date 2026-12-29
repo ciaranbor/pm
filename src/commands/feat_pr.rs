@@ -24,7 +24,7 @@ fn resolve_pr_body(worktree_path: &Path, body: Option<&str>) -> Result<Option<St
 
 /// Create or link a GitHub PR for a feature.
 ///
-/// - Pushes the branch to origin
+/// - Pushes the branch to its upstream's remote, else origin
 /// - If a PR already exists for the branch, links it (stores PR number),
 ///   updates the body if `body` is provided, and with `ready` takes it out
 ///   of draft
@@ -41,52 +41,54 @@ pub fn feat_pr(
     body: Option<&str>,
 ) -> Result<()> {
     let features_dir = paths::features_dir(project_root);
-    let mut state = FeatureState::load(&features_dir, name)?;
+    let state = FeatureState::load(&features_dir, name)?;
     let worktree_path = project_root.join(&state.worktree);
     let main_branch = ProjectEntry::main_branch(project_root, projects_dir)?;
 
-    // Push the branch to origin
-    git::push_branch(&worktree_path, &state.branch)?;
+    let remote = git::push_remote(&worktree_path, &state.branch)?;
+    git::push(&worktree_path, &remote, &state.branch)?;
+    let owner = git::remote_owner(&worktree_path, &remote)?;
 
-    // Check if a PR already exists for this branch
-    let pr_number = if let Some(existing) = gh::existing_pr(&worktree_path, &state.branch)? {
-        eprintln!(
-            "PR #{} already exists for branch '{}'",
-            existing.number, state.branch
-        );
-        if let Some(b) = body {
-            gh::edit_pr(&worktree_path, &existing.number, None, Some(b))?;
-            eprintln!("Updated PR #{} body", existing.number);
+    let pr_number =
+        if let Some(existing) = gh::existing_pr(&worktree_path, &state.branch, owner.as_deref())? {
+            eprintln!(
+                "PR #{} already exists for branch '{}'",
+                existing.number, state.branch
+            );
+            if let Some(b) = body {
+                gh::edit_pr(&worktree_path, &existing.number, None, Some(b))?;
+                eprintln!("Updated PR #{} body", existing.number);
+            }
+            if ready && existing.is_draft {
+                gh::mark_pr_ready(&worktree_path, &existing.number)?;
+                eprintln!("Marked PR #{} ready for review", existing.number);
+            }
+            eprintln!("{}", existing.url);
+            existing.number
+        } else {
+            let pr_body = resolve_pr_body(&worktree_path, body)?;
+
+            let draft = !ready;
+            let result = gh::create_pr(
+                &worktree_path,
+                &state.branch,
+                owner.as_deref(),
+                draft,
+                pr_body.as_deref(),
+                state.base_branch(&main_branch),
+            )?;
+            eprintln!("{}", result.url);
+            result.number
+        };
+
+    FeatureState::update(&features_dir, name, |state| {
+        state.pr = pr_number;
+        if ready {
+            state.status = FeatureStatus::Review;
         }
-        if ready && existing.is_draft {
-            gh::mark_pr_ready(&worktree_path, &existing.number)?;
-            eprintln!("Marked PR #{} ready for review", existing.number);
-        }
-        eprintln!("{}", existing.url);
-        existing.number
-    } else {
-        let pr_body = resolve_pr_body(&worktree_path, body)?;
-
-        let draft = !ready;
-        let result = gh::create_pr(
-            &worktree_path,
-            &state.branch,
-            draft,
-            pr_body.as_deref(),
-            state.base_branch(&main_branch),
-        )?;
-        eprintln!("{}", result.url);
-        result.number
-    };
-
-    state.pr = pr_number;
-    if ready {
-        state.status = FeatureStatus::Review;
-    }
-    state.last_active = jiff::Timestamp::now();
-    state.save(&features_dir, name)?;
-
-    Ok(())
+        state.last_active = jiff::Timestamp::now();
+        Ok(())
+    })
 }
 
 #[cfg(test)]
@@ -126,25 +128,47 @@ mod tests {
     }
 
     #[test]
-    fn push_branch_succeeds_with_remote() {
+    fn pushes_to_the_branch_upstream_remote_and_opens_the_pr_from_its_owner() {
         let dir = tempdir().unwrap();
         let server = TestServer::new();
-        let (project_path, _) = setup_project_with_feature_and_remote(dir.path(), "login", &server);
-
+        let (project_path, projects_dir) =
+            setup_project_with_feature_and_remote(dir.path(), "login", &server);
         TestServer::add_feature_commit(&project_path, "login");
-
+        let fork = dir.path().join("fork.git");
+        crate::git::init_bare(&fork).unwrap();
         let worktree = project_path.join("login");
-        git::push_branch(&worktree, "login").unwrap();
+        let fork_path = fork.to_string_lossy().to_string();
+        for args in [
+            vec!["remote", "add", "fork", "git@github.com:alice/pm.git"],
+            vec!["config", "remote.fork.pushurl", &fork_path],
+            vec!["config", "branch.login.remote", "fork"],
+        ] {
+            std::process::Command::new("git")
+                .arg("-C")
+                .arg(&worktree)
+                .args(args)
+                .output()
+                .unwrap();
+        }
+        let gh = crate::gh::fake::install(|args| {
+            Ok(match args {
+                ["pr", "list", ..] => {
+                    r#"[{"number":3,"url":"u","headRepositoryOwner":{"login":"bob"}}]"#.into()
+                }
+                ["pr", "create", ..] => "https://github.com/o/pm/pull/9".into(),
+                _ => String::new(),
+            })
+        });
 
-        // Verify the branch exists on the remote
-        let remote_path = dir.path().join("remote.git");
-        let output = std::process::Command::new("git")
-            .args(["-C", &remote_path.to_string_lossy()])
-            .args(["branch"])
-            .output()
-            .unwrap();
-        let branches = String::from_utf8_lossy(&output.stdout);
-        assert!(branches.contains("login"));
+        feat_pr(&project_path, &projects_dir, "login", false, None).unwrap();
+
+        let has_login = |repo: &Path| git::branch_exists(repo, "login").unwrap();
+        assert!(has_login(&fork));
+        assert!(!has_login(&dir.path().join("remote.git")));
+        let create = gh.calls().into_iter().find(|c| c[1] == "create").unwrap();
+        assert!(create.windows(2).any(|w| w == ["--head", "alice:login"]));
+        let state = FeatureState::load(&paths::features_dir(&project_path), "login").unwrap();
+        assert_eq!(state.pr, "9");
     }
 
     #[test]

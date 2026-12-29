@@ -10,11 +10,11 @@ use super::{Depth, Fix, FixAction, diagnose};
 use crate::commands::feat_delete::{self, CleanupParams};
 use crate::commands::{agent_spawn, hooks_install};
 use crate::error::Result;
+use crate::git;
 use crate::state::feature::FeatureState;
 use crate::state::paths;
 use crate::state::project::{ProjectConfig, ProjectEntry};
 use crate::term::{Line, Role, Span, Text};
-use crate::{git, tmux};
 
 /// One line of a [`Report`], for one scope.
 struct Entry {
@@ -255,8 +255,9 @@ fn applied<'a>(
     outcome
 }
 
-/// Apply a single fix action. Returns the notes a respawn, a cleanup or a
-/// recreated worktree produced; empty for every other action.
+/// Apply a single fix action. Returns the notes a respawn, a recreated
+/// session, a cleanup or a recreated worktree produced; empty for every
+/// other action.
 fn apply_fix(
     action: &FixAction,
     project_root: &Path,
@@ -294,27 +295,30 @@ fn apply_fix(
                 ending: None,
             });
         }
-        FixAction::RecreateTmuxSession {
-            session_name,
-            worktree_path,
-        } => {
-            tmux::create_session(tmux_server, session_name, worktree_path)?;
+        FixAction::RecreateTmuxSession { worktree_path } => {
+            return crate::commands::open::recreate_session(
+                project_root,
+                project_name,
+                name,
+                worktree_path,
+                tmux_server,
+                &mut Vec::new(),
+            );
         }
         FixAction::UpdateStatus { new_status } => {
-            let mut state = FeatureState::load(features_dir, name)?;
-            state.status = *new_status;
-            state.save(features_dir, name)?;
+            FeatureState::update(features_dir, name, |state| {
+                state.status = *new_status;
+                Ok(())
+            })?;
         }
         FixAction::RecreateWorktree {
             worktree_path,
             branch,
         } => {
             git::add_worktree(main_repo, worktree_path, branch)?;
-            return Ok(crate::commands::seed::fill_recreated_worktree(
-                project_root,
-                worktree_path,
-                name,
-            ));
+            return Ok(
+                crate::commands::seed::fill_worktree(project_root, worktree_path, name).lines(),
+            );
         }
         FixAction::InstallStopHook => {
             hooks_install::install()?;
@@ -353,15 +357,23 @@ mod tests {
     use super::*;
     use crate::state::feature::{FeatureState, FeatureStatus};
     use crate::testing::TestServer;
+    use crate::tmux;
     use tempfile::tempdir;
 
     #[test]
-    fn fix_recreates_missing_tmux_session() {
+    fn fix_recreates_missing_tmux_session_with_only_its_agent_windows() {
         let dir = tempdir().unwrap();
         let server = TestServer::new();
         let (project_path, projects_dir, project_name) =
             server.setup_project_with_feature(dir.path(), "login");
         let session_name = tmux::session_name(&project_name, "login");
+        let mut registry = crate::state::agent::AgentRegistry::default();
+        for agent in ["implementer", "reviewer"] {
+            registry.register(agent, crate::testing::agent_entry(agent));
+        }
+        registry
+            .save(&paths::agents_dir(&project_path), "login")
+            .unwrap();
 
         tmux::kill_session(server.name(), &session_name).unwrap();
         assert!(!tmux::has_session(server.name(), &session_name).unwrap());
@@ -375,7 +387,10 @@ mod tests {
             )),
             "got: {lines:?}"
         );
-        assert!(tmux::has_session(server.name(), &session_name).unwrap());
+        server.wait_for_window_gone(&session_name, "hook");
+        let mut windows = server.window_names(&session_name);
+        windows.sort();
+        assert_eq!(windows, ["implementer", "reviewer"]);
     }
 
     #[test]

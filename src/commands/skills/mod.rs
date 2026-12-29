@@ -49,9 +49,7 @@ pub use global_store::{
     install_global_in,
 };
 pub(crate) use migration::scoped_worktrees_on_disk;
-pub use migration::{
-    is_migrated, migrate_project_to_global, stale_bundled_copies, write_migration_marker,
-};
+pub use migration::{is_migrated, migrate_project_to_global, stale_bundled_copies};
 pub use projection::{global_customs_in, harnesses_in_use, project_assets};
 
 use bundled::{is_installed, items_of_kind};

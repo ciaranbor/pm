@@ -4,7 +4,6 @@ use jiff::Timestamp;
 
 use crate::commands::feat_common::{self, InitStateFields};
 use crate::commands::feat_delete;
-use crate::commands::seed;
 use crate::error::{PmError, Result};
 use crate::hooks;
 use crate::state::feature::{FeatureState, FeatureStatus};
@@ -13,6 +12,7 @@ use crate::state::project::{ProjectConfig, ProjectEntry};
 use crate::state::scope;
 use crate::{git, tmux};
 
+mod reclaim;
 mod start;
 
 use start::Start;
@@ -208,6 +208,12 @@ pub fn feat_new(params: &FeatNewParams<'_>) -> Result<String> {
         &paths::agent_dir()?,
     )?;
 
+    let main_worktree = paths::main_worktree(params.project_root);
+    let worktree_path = params.project_root.join(&feature_name);
+    for line in reclaim::reclaim(&main_worktree, &worktree_path, branch, &resolved_base)? {
+        eprintln!("{line}");
+    }
+
     // Step 1: Write state with status = initializing
     let mut state = feat_common::write_initializing_state(
         &features_dir,
@@ -223,8 +229,6 @@ pub fn feat_new(params: &FeatNewParams<'_>) -> Result<String> {
     )?;
 
     // Steps 2-5: Create resources, rolling back on failure
-    let main_worktree = paths::main_worktree(params.project_root);
-    let worktree_path = params.project_root.join(&feature_name);
     let session_name = tmux::session_name(project_name, &feature_name);
     let hook_path = params.project_root.join(hooks::POST_CREATE_PATH);
 
@@ -239,8 +243,10 @@ pub fn feat_new(params: &FeatNewParams<'_>) -> Result<String> {
         git::add_worktree(&main_worktree, &worktree_path, branch)?;
 
         // Step 3.5: Seed harness assets and settings from main worktree
-        seed::seed_feature_assets(params.project_root, &worktree_path)?;
-        super::worktree_include::copy_and_report(params.project_root, &worktree_path)?;
+        let filled = super::seed::fill_worktree(params.project_root, &worktree_path, &feature_name);
+        if let Some(copied) = filled.required()? {
+            eprintln!("{copied}");
+        }
 
         // Step 3.6: Enqueue initial context as a message to every
         // brief_agents agent in the workflow (if context provided). pm's

@@ -219,6 +219,29 @@ fn a_ship_project_records_the_open_pr_and_its_local_base() {
 }
 
 #[test]
+fn of_prs_sharing_the_branch_name_the_one_from_the_branch_remote_owner_is_recorded() {
+    let dir = tempdir().unwrap();
+    let server = TestServer::new();
+    let (project, projects_dir, _) = server.setup_project(dir.path());
+    configure(&project, |c| c.github.ship = Some(true));
+    let main_wt = paths::main_worktree(&project);
+    git::create_branch(&main_wt, "login").unwrap();
+    add_remote(&main_wt, "alice", "git@github.com:alice/pm.git").unwrap();
+    run_git(&main_wt, &["config", "branch.login.remote", "alice"]).unwrap();
+    let _gh = fake::install(|_| {
+        Ok(serde_json::json!([
+            {"number": 3, "baseRefName": "main", "headRepositoryOwner": {"login": "bob"}},
+            {"number": 8, "baseRefName": "main", "headRepositoryOwner": {"login": "Alice"}},
+        ])
+        .to_string())
+    });
+
+    feat_adopt(&params(&project, &projects_dir, "login", server.name())).unwrap();
+
+    assert_eq!(state(&project, "login").pr, "8");
+}
+
+#[test]
 fn a_pr_base_with_no_local_branch_keeps_the_base_read_from_the_cwd() {
     let dir = tempdir().unwrap();
     let server = TestServer::new();

@@ -186,8 +186,9 @@ pub(crate) fn populate(
 
 /// Write the `.pm/` state of a new project named `name` at `path`, and
 /// install what every project needs: its hooks, the global asset tier and
-/// the pm hooks in each harness's settings. A project scaffolded here holds no
-/// bundled copies, so it is born migrated.
+/// the pm hooks in each harness's settings. It is born migrated: a repo that
+/// was a pm project under an earlier release has that release's bundled
+/// copies removed first.
 pub(super) fn scaffold_state(path: &Path, name: &str, global: &GlobalStore) -> Result<()> {
     std::fs::create_dir_all(paths::features_dir(path))?;
     ProjectConfig {
@@ -209,7 +210,13 @@ pub(super) fn scaffold_state(path: &Path, name: &str, global: &GlobalStore) -> R
     // See `commands::hooks_install` for why every harness gets them.
     hooks_install::install_quietly(&global.home)?;
     skills::install_global_in(global)?;
-    skills::write_migration_marker(path)?;
+    let removed = skills::migrate_project_to_global(path, false)?;
+    if !removed.is_empty() {
+        eprintln!(
+            "Removed {} bundled file(s) an earlier pm release left in the repo",
+            removed.len()
+        );
+    }
     Ok(())
 }
 
@@ -257,10 +264,10 @@ pub fn spawn_main(project_root: &Path, tmux_server: Option<&str>) -> Result<Stri
             tmux_server,
         )?
     } else {
-        let first = format!(
-            "{}:0",
-            tmux::session_name(&config.project.name, scope::MAIN)
-        );
+        let first = tmux::first_window(
+            tmux_server,
+            &tmux::session_name(&config.project.name, scope::MAIN),
+        )?;
         agent_spawn_in(
             project_root,
             scope::MAIN,
@@ -639,7 +646,8 @@ mod tests {
     #[test]
     fn main_is_spawned_into_the_main_sessions_first_window_once() {
         let dir = tempdir().unwrap();
-        let server = TestServer::new();
+        let server = TestServer::own("base-index");
+        server.tmux_stdout(&["set-option", "-g", "base-index", "1"]);
         let name = server.scope("myapp");
         let project_path = dir.path().join(&name);
         let projects_dir = dir.path().join("registry");
@@ -652,7 +660,7 @@ mod tests {
         assert!(again.contains("already active"), "{again}");
         assert_eq!(
             tmux::find_window(server.name(), &session, "main").unwrap(),
-            Some(format!("{session}:0"))
+            Some(format!("{session}:1"))
         );
         assert_eq!(tmux::list_windows(server.name(), &session).unwrap(), 1);
         let registry = AgentRegistry::load(&paths::agents_dir(&project_path), "main").unwrap();

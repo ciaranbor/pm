@@ -27,14 +27,17 @@ pub(super) fn dispatch_serve(
             let mut config = serve::Config::new(paths::global_projects_dir()?, files, server);
             let hosts = GlobalConfig::load(&config_dir)?.serve.push_hosts;
             config.push = serve::PushPolicy::new(&hosts);
-            let port = port.unwrap_or_else(|| serve::configured_port(&config_dir));
+            let port = match port {
+                Some(port) => port,
+                None => serve::configured_port(&config_dir)?,
+            };
             serve::serve(config, port)
         }
         Some(ServeCommands::Pair { name, url }) => print_pairing(&serve_pair::pair(
             &files,
             &name,
             url.as_deref(),
-            serve::configured_https_port(&config_dir),
+            serve::configured_https_port(&config_dir)?,
         )?),
         Some(ServeCommands::Devices) => {
             let lines = pm::commands::serve_devices::devices(&files.devices())?;
@@ -65,20 +68,21 @@ pub(super) fn dispatch_serve(
             pair,
         ),
         Some(ServeCommands::Uninstall) => {
+            let https_port = serve::configured_https_port(&config_dir)?;
             if serve_install::uninstall()? {
                 println!("Uninstalled the pm serve LaunchAgent.");
             } else {
                 println!("No pm serve LaunchAgent was installed.");
             }
             println!(
-                "`tailscale serve` is left as it is; `tailscale serve --https={} off` stops it.",
-                serve::configured_https_port(&config_dir)
+                "`tailscale serve` is left as it is; `tailscale serve --https={https_port} off` \
+                 stops it."
             );
             Ok(())
         }
         Some(ServeCommands::Status) => {
-            let port = serve::configured_port(&config_dir);
-            let https_port = serve::configured_https_port(&config_dir);
+            let port = serve::configured_port(&config_dir)?;
+            let https_port = serve::configured_https_port(&config_dir)?;
             let exe = std::env::current_exe()?;
             for line in serve_status::status(&paths::home_dir()?, &files, port, https_port, &exe) {
                 println!("{line}");
@@ -168,8 +172,8 @@ fn install(
         config.serve.port = Some(port);
         config.save(config_dir)?;
     }
-    let port = serve::configured_port(config_dir);
-    let saved_https_port = serve::configured_https_port(config_dir);
+    let port = serve::configured_port(config_dir)?;
+    let saved_https_port = serve::configured_https_port(config_dir)?;
     let https_port = ports.https_port.map_or(saved_https_port, NonZeroU16::get);
     let installed = serve_install::install(server)?;
     println!("Installed {}.", installed.plist.display());

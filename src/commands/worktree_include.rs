@@ -40,19 +40,6 @@ pub fn copy_into(project_root: &Path, worktree: &Path) -> Result<Vec<PathBuf>> {
     Ok(copied)
 }
 
-/// [`copy_into`], saying how many files it copied, if any.
-pub fn copy_and_report(project_root: &Path, worktree: &Path) -> Result<()> {
-    let copied = copy_into(project_root, worktree)?;
-    if !copied.is_empty() {
-        eprintln!(
-            "Copied {} file(s) named in {FILE} into {}",
-            copied.len(),
-            worktree.display()
-        );
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

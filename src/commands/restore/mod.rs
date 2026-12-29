@@ -196,7 +196,8 @@ fn recreate_worktrees(
                         ),
                     });
                     messages.extend(
-                        super::seed::fill_recreated_worktree(root, &wt_path, feat_name)
+                        super::seed::fill_worktree(root, &wt_path, feat_name)
+                            .lines()
                             .into_iter()
                             .map(|l| format!("{name}: {l}")),
                     );

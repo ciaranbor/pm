@@ -1,6 +1,6 @@
 //! `pm delete`: remove a project from pm. Every feature is safety-checked
-//! before anything is removed, then the features, `.pm/`, and the registry
-//! entry go. Without `--force`, every worktree directory is left in place:
+//! before anything is removed, then the features, the registry entry, and
+//! `.pm/` go. Without `--force`, every worktree directory is left in place:
 //! `main` holds the repository the feature worktrees link into, so it stays
 //! with them. With `--force`, features, `main`, and the then-empty project
 //! root are removed from disk; a symlinked `main` (from `pm register`
@@ -252,15 +252,15 @@ pub fn delete(
         }
     }
 
-    // --- Remove .pm/ directory ---
-    if pm_dir.exists() {
-        std::fs::remove_dir_all(&pm_dir)?;
-    }
-
-    // --- Remove global registry entry ---
+    // The registry entry goes first: a failure before `.pm/` is gone leaves
+    // an unregistered directory, where the other order would leave a
+    // registered project every command fails on.
     let registry_file = projects_dir.join(format!("{project_name}.toml"));
     if registry_file.exists() {
         std::fs::remove_file(&registry_file)?;
+    }
+    if pm_dir.exists() {
+        std::fs::remove_dir_all(&pm_dir)?;
     }
 
     // --- Remove the main checkout and the project root (--force only) ---
@@ -708,6 +708,34 @@ mod tests {
 
         assert!(!paths::main_worktree(&project_path).exists());
         assert!(project_path.join("notes.txt").exists());
+    }
+
+    #[test]
+    fn a_delete_that_fails_removing_state_leaves_the_project_unregistered() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempdir().unwrap();
+        let server = TestServer::new();
+        let (project_path, projects_dir, name) = server.setup_project(dir.path());
+        let features = paths::features_dir(&project_path);
+        std::fs::write(features.join("stuck.txt"), "").unwrap();
+        let mode = |m| std::fs::Permissions::from_mode(m);
+        std::fs::set_permissions(&features, mode(0o500)).unwrap();
+
+        let result = delete(
+            &project_path,
+            &projects_dir,
+            false,
+            Duration::ZERO,
+            server.name(),
+            |_| Ok(true),
+        );
+        std::fs::set_permissions(&features, mode(0o755)).unwrap();
+
+        assert!(result.is_err());
+        assert!(matches!(
+            ProjectEntry::load(&projects_dir, &name),
+            Err(PmError::ProjectNotFound(_))
+        ));
     }
 
     #[test]

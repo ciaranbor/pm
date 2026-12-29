@@ -29,7 +29,9 @@ pub fn sync_one(
     apply(state, features_dir, name, &info)
 }
 
-/// Set `state`'s status from its PR's `info`, saving it if that changed it.
+/// Set `state`'s status from its PR's `info`, writing that change alone to
+/// disk, so what changed there since `state` was read is kept; `state` is
+/// refreshed from what was written.
 pub fn apply(
     state: &mut FeatureState,
     features_dir: &Path,
@@ -38,11 +40,13 @@ pub fn apply(
 ) -> Result<()> {
     let new_status = status_from_pr(info).unwrap_or(state.status);
     if new_status != state.status {
-        state.status = new_status;
-        if new_status.is_active() {
-            state.last_active = jiff::Timestamp::now();
-        }
-        state.save(features_dir, name)?;
+        *state = FeatureState::update(features_dir, name, |saved| {
+            saved.status = new_status;
+            if new_status.is_active() {
+                saved.last_active = jiff::Timestamp::now();
+            }
+            Ok(saved.clone())
+        })?;
     }
     Ok(())
 }
@@ -248,6 +252,34 @@ mod tests {
 
         let reloaded = FeatureState::load(&features_dir, "no-pr").unwrap();
         assert_eq!(reloaded.status, FeatureStatus::Wip);
+    }
+
+    #[test]
+    fn a_status_synced_from_a_copy_read_earlier_keeps_a_team_status_set_since() {
+        let dir = tempdir().unwrap();
+        let features_dir = paths::features_dir(dir.path());
+        make_feature(FeatureStatus::Wip, "7")
+            .save(&features_dir, "login")
+            .unwrap();
+        let mut read_before = FeatureState::load(&features_dir, "login").unwrap();
+        let mut team = crate::state::scope::TeamStatus::load(dir.path(), "login").unwrap();
+        team.progress = crate::state::feature::Progress::Blocked;
+        team.save(dir.path(), "login").unwrap();
+
+        let merged = PrInfo {
+            state: "MERGED".to_string(),
+            is_draft: false,
+            review_decision: String::new(),
+        };
+        apply(&mut read_before, &features_dir, "login", &merged).unwrap();
+
+        let saved = FeatureState::load(&features_dir, "login").unwrap();
+        assert_eq!(saved.status, FeatureStatus::Merged);
+        assert_eq!(
+            saved.team.progress,
+            crate::state::feature::Progress::Blocked
+        );
+        assert_eq!(read_before, saved);
     }
 
     #[test]

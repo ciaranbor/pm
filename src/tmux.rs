@@ -69,8 +69,11 @@ fn run_tmux_untrimmed(server: Option<&str>, args: &[&str]) -> Result<String> {
         Ok(String::from_utf8_lossy(&output.stdout).into_owned())
     } else {
         let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
-        // "no server running" or "session not found" are not hard errors for has_session
-        Err(PmError::Tmux(stderr))
+        if unreachable(&stderr) {
+            Err(PmError::TmuxUnreachable(stderr))
+        } else {
+            Err(PmError::Tmux(stderr))
+        }
     }
 }
 
@@ -105,7 +108,6 @@ pub fn has_session(server: Option<&str>, name: &str) -> Result<bool> {
     let result = run_tmux(server, &["has-session", "-t", &exact(name)]);
     match result {
         Ok(_) => Ok(true),
-        Err(PmError::Tmux(msg)) if unreachable(&msg) => Err(PmError::TmuxUnreachable(msg)),
         Err(PmError::Tmux(_)) => Ok(false),
         Err(e) => Err(e),
     }
@@ -115,7 +117,7 @@ pub fn has_session(server: Option<&str>, name: &str) -> Result<bool> {
 /// not connect to it ([`unreachable`]).
 pub fn unreachable_reason(server: Option<&str>) -> Option<String> {
     match run_tmux(server, &["display-message", "-p", ""]) {
-        Err(PmError::Tmux(msg)) if unreachable(&msg) => Some(msg),
+        Err(PmError::TmuxUnreachable(msg)) => Some(msg),
         _ => None,
     }
 }
@@ -313,6 +315,21 @@ pub fn new_window(
         args.push(n);
     }
     run_tmux(server, &args)
+}
+
+/// The target (`session:index`) of `session`'s lowest-numbered window, which
+/// follows the user's `base-index`.
+pub fn first_window(server: Option<&str>, session: &str) -> Result<String> {
+    run_tmux(
+        server,
+        &[
+            "display-message",
+            "-p",
+            "-t",
+            &format!("{}:^", exact(session)),
+            "#{session_name}:#{window_index}",
+        ],
+    )
 }
 
 /// Count the number of windows in a tmux session.
@@ -513,16 +530,22 @@ mod tests {
         let none = format!("pm-test-{}-never", std::process::id());
         assert!(!has_session(Some(&none), "s").unwrap());
         assert_eq!(unreachable_reason(Some(&none)), None);
+        assert!(list_sessions(Some(&none)).unwrap().is_empty());
+        assert_eq!(socket_path(Some(&none)).unwrap(), None);
 
         let server = TestServer::own("blocked");
         let dir = tempdir().unwrap();
         let name = server.scope("blocked");
         create_session(server.name(), &name, dir.path()).unwrap();
         let _blocked = server.block_socket();
-        assert!(matches!(
-            has_session(server.name(), &name),
-            Err(PmError::TmuxUnreachable(_))
+        let unreachable = |result: Result<()>| matches!(result, Err(PmError::TmuxUnreachable(_)));
+        assert!(unreachable(has_session(server.name(), &name).map(drop)));
+        assert!(unreachable(list_sessions(server.name()).map(drop)));
+        assert!(unreachable(socket_path(server.name()).map(drop)));
+        assert!(unreachable(
+            find_window(server.name(), &name, "w").map(drop)
         ));
+        assert!(unreachable(panes::agent_panes(server.name()).map(drop)));
         assert!(unreachable_reason(server.name()).is_some());
     }
 

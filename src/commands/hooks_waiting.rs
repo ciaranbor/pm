@@ -172,6 +172,7 @@ fn settle(
             let record = runtime::DialogRecord {
                 dialog,
                 pid: None,
+                started: None,
                 terminal,
                 reply_context,
             };
@@ -400,6 +401,7 @@ mod tests {
             let record = runtime::DialogRecord {
                 dialog,
                 pid: Some(std::process::id()),
+                started: None,
                 terminal: false,
                 reply_context,
             };
@@ -449,6 +451,7 @@ mod tests {
             let record = runtime::DialogRecord {
                 dialog,
                 pid: Some(std::process::id()),
+                started: None,
                 terminal: false,
                 reply_context,
             };

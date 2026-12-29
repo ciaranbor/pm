@@ -83,7 +83,7 @@ pub(in crate::harness) fn row_issues(
     model
         .into_iter()
         .chain(permissions)
-        .map(PmError::reason)
+        .map(|e| e.to_string())
         .collect()
 }
 
