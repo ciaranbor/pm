@@ -84,7 +84,8 @@ internal fun mergeBlocker(
     feature: FeatureSnapshot,
     acting: ActionState,
     recheck: Boolean,
-    check: MergeCheckModel = viewModel(key = "merge") { MergeCheckModel(client, project, name) },
+    check: MergeCheckModel =
+        viewModel(key = "merge/$project/$name") { MergeCheckModel(client, project, name) },
 ): String? {
     LaunchedEffect(feature, acting) { check.refresh() }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -136,7 +137,9 @@ internal fun FeatureScreen(
         when (shown) {
             Page.Summary ->
                 SummaryScreen(
-                    viewModel(key = "summary") { ReadModel(client) { summary(project, name) } }
+                    viewModel(key = "summary/$project/$name") {
+                        ReadModel(client) { summary(project, name) }
+                    }
                 )
             Page.Brief -> BriefScreen(infoModel(client, project, name))
             Page.Details -> DetailsScreen(infoModel(client, project, name))
@@ -146,7 +149,7 @@ internal fun FeatureScreen(
 
 @Composable
 private fun infoModel(client: PmClient?, project: String, feature: String): ReadModel<FeatureInfo> =
-    viewModel(key = "info") { ReadModel(client) { feature(project, feature) } }
+    viewModel(key = "info/$project/$feature") { ReadModel(client) { feature(project, feature) } }
 
 /**
  * Where a feature stands, then a choice of its pages, `page` shown by `content`; a ready feature's
