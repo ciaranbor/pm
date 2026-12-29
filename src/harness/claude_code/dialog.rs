@@ -5,7 +5,14 @@
 //! - In the interactive REPL the dialog shows at once and the hook runs
 //!   beside it; whichever answers first wins. A decision printed after the
 //!   user answered at the terminal is ignored and the hook isn't killed;
-//!   Esc at the terminal sends it SIGTERM. A long-running hook delays
+//!   Esc at the terminal sends it SIGTERM.
+//! - A tool call approved at the terminal fires `PostToolUse` only once it
+//!   ends, but the main thread's transcript gets a `call-started` entry
+//!   (`name`, `input` as the request's) the moment it begins, so that
+//!   closes its dialog ([`started`]); verified on 2.1.357. A question or a
+//!   plan gets none, but ends at once, so its `PostToolUse` comes in time.
+//!   None was found in a subagent's transcript: a subagent's dialog closes
+//!   only as its call ends. A long-running hook delays
 //!   neither later hooks nor the TUI.
 //! - `AskUserQuestion` is answered by `allow` with `updatedInput` holding
 //!   its input plus `answers`, question text → label; a bare `allow` is
@@ -45,6 +52,7 @@ use std::path::{Path, PathBuf};
 
 use super::inbound::MANAGED_SETTINGS;
 use super::waiting::{plan_title, target};
+use crate::harness::transcript::jsonl;
 use crate::state::runtime::{
     ANSWER_CHOICE, Answer, Choice, Dialog, DialogRecord, Question, QuestionOption, WaitingKind,
 };
@@ -60,6 +68,12 @@ const MANUAL: &str = "manual";
 const KEEP_PLANNING: &str = "keep-planning";
 
 const EVENT: &str = "PermissionRequest";
+/// The transcript entry written as an approved tool call begins.
+const CALL_STARTED: &str = "call-started";
+const TRANSCRIPT: &str = "transcript_path";
+/// The transcript's length as the dialog opened: only what follows can
+/// start its call.
+const TRANSCRIPT_FROM: &str = "transcript_from";
 const QUESTION_TOOL: &str = "AskUserQuestion";
 /// The hook events whose payloads open a dialog.
 pub(in crate::harness) const EVENTS: &[&str] = &[EVENT];
@@ -83,7 +97,36 @@ pub(in crate::harness) fn dialog(payload: &Value) -> Option<(Dialog, Value)> {
             .collect();
         auto_mode_offered(payload, &files)
     };
-    dialog_with(payload, auto)
+    let (dialog, mut context) = dialog_with(payload, auto)?;
+    let transcript = payload.get("transcript_path").and_then(Value::as_str);
+    if dialog.subagent.is_none()
+        && let Some(path) = transcript
+        && let Ok(from) = jsonl::complete_len(Path::new(path))
+    {
+        context[TRANSCRIPT] = json!(path);
+        context[TRANSCRIPT_FROM] = json!(from);
+    }
+    Some((dialog, context))
+}
+
+/// Whether `record`'s tool call has started since its dialog opened, by the
+/// main thread's transcript: approved at the terminal.
+pub(in crate::harness) fn started(record: &DialogRecord) -> bool {
+    let context = &record.reply_context;
+    let (Some(path), Some(from)) = (
+        context.get(TRANSCRIPT).and_then(Value::as_str),
+        context.get(TRANSCRIPT_FROM).and_then(Value::as_u64),
+    ) else {
+        return false;
+    };
+    let Ok(Some(entries)) = jsonl::lines_after(Path::new(path), from) else {
+        return false;
+    };
+    entries.iter().any(|entry| {
+        entry.get("type").and_then(Value::as_str) == Some(CALL_STARTED)
+            && entry.get("name") == context.get("tool_name")
+            && entry.get("input") == context.get("tool_input")
+    })
 }
 
 /// [`dialog`], with `auto` saying whether the plan dialog offers auto mode.
@@ -385,6 +428,7 @@ pub(in crate::harness) fn decision(record: &DialogRecord, answer: &Answer) -> Va
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::harness::transcript::testing::append;
     use std::collections::BTreeMap;
 
     fn request(tool: &str, input: Value) -> Value {
@@ -681,5 +725,35 @@ mod tests {
             dialog(&request("AskUserQuestion", json!({"questions": []}))).is_none(),
             "no questions to answer"
         );
+    }
+
+    #[test]
+    fn a_tool_call_starting_after_its_prompt_opened_says_it_was_approved() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("session.jsonl");
+        let input = json!({"command": "sleep 20", "description": "Wait"});
+        let started = |input: &Value| {
+            json!({"type": "call-started", "name": "Bash", "input": input, "toolUseId": "t"})
+                .to_string()
+        };
+        // The same call run before the prompt opened says nothing of it.
+        append(&path, &[started(&input)]);
+        let mut payload = request("Bash", input.clone());
+        payload["transcript_path"] = json!(path);
+        let (dialog, reply_context) = dialog(&payload).unwrap();
+        let record = DialogRecord {
+            dialog,
+            pid: Some(1),
+            started: None,
+            terminal: false,
+            reply_context,
+        };
+        assert!(!super::started(&record));
+
+        append(&path, &[started(&json!({"command": "ls"}))]);
+        assert!(!super::started(&record));
+
+        append(&path, &[started(&input)]);
+        assert!(super::started(&record));
     }
 }

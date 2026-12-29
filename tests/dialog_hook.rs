@@ -196,6 +196,35 @@ fn a_dialog_approved_at_the_terminal_ends_its_hook_silently_through_the_waiting_
     assert_eq!(send(dir.path(), &id, "allow"), Answered::Elsewhere);
 }
 
+/// A long command approved at the terminal fires its PostToolUse only once
+/// it ends; the `call-started` entry in the transcript ends its hook, and
+/// the agent's asking, as it begins.
+#[test]
+fn a_tool_call_approved_at_the_terminal_ends_its_hook_as_it_starts() {
+    let dir = tempdir().unwrap();
+    project(dir.path());
+    let transcript = dir.path().join("session.jsonl");
+    std::fs::write(&transcript, "{\"type\":\"user\"}\n").unwrap();
+    let input = json!({"command": "sleep 20", "description": "Wait"});
+    let asked = json!({"hook_event_name": "PermissionRequest", "tool_name": "Bash",
+                       "tool_input": input, "transcript_path": transcript});
+    let (mut hook, id) = spawn_hook(dir.path(), &asked);
+    let record = runtime::read_dialog(dir.path(), "main", AGENT, &id).unwrap();
+    runtime::write_waiting(dir.path(), "main", AGENT, &record.dialog.waiting()).unwrap();
+
+    let started = json!({"type": "call-started", "toolUseId": "t1", "name": "Bash",
+                         "input": input});
+    let mut file = std::fs::OpenOptions::new()
+        .append(true)
+        .open(&transcript)
+        .unwrap();
+    writeln!(file, "{started}").unwrap();
+
+    ended_silently(&mut hook);
+    assert_eq!(send(dir.path(), &id, "allow"), Answered::Elsewhere);
+    assert_eq!(runtime::read_waiting(dir.path(), "main", AGENT), None);
+}
+
 /// The installed waiting hook, run to completion with `payload` on stdin.
 fn waiting_hook(dir: &Path, payload: &serde_json::Value) {
     let mut waiting = command(dir, "pm harness hooks waiting claude-code")
