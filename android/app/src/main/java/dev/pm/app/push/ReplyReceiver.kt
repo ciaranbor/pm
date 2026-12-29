@@ -52,7 +52,7 @@ class ReplyReceiver : BroadcastReceiver() {
             val transition = alert.transition
             val agent = transition.agent ?: return alert.failed(text, "no agent to send to")
             client ?: return alert.failed(text, "not paired")
-            return Sending.attempt(within, failed = { alert.failed(text, it) }) {
+            return Sending.attempt(within, failed = { why, _ -> alert.failed(text, why) }) {
                 client.sendText(transition.project, transition.scope, agent, text)
                 alert.replied(text)
             }
