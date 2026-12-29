@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import dev.pm.app.api.OpenDialogs
 import dev.pm.app.api.PmClient
 import dev.pm.app.api.PmError
+import dev.pm.app.api.mayHaveLanded
 import dev.pm.app.api.reason
 import dev.pm.app.data.Backoff
 import dev.pm.app.model.Conversation
@@ -120,7 +121,8 @@ class AgentModel(
 
     /**
      * What the user last answered, until the conversation moves on past it: an item not held
-     * before, not one sent again as it changes (a call whose answer let it run).
+     * before, other than a call still running. Claude Code writes a call that needed permission
+     * only once it is allowed, so the call an answer let run arrives new.
      */
     private val _answered = MutableStateFlow<String?>(null)
     val answered: StateFlow<String?> = _answered.asStateFlow()
@@ -153,7 +155,11 @@ class AgentModel(
     /** How each interrupt went, once. */
     val interrupted: Flow<Interrupt> = _interrupted.receiveAsFlow()
 
-    /** Why the last answer was refused; cleared by the next, or by another dialog opening. */
+    /**
+     * Why the last answer was refused; cleared by the next, by another dialog opening, or, with
+     * none up, as [answered] is. The refusal and the snapshot closing its dialog arrive in either
+     * order.
+     */
     private val _notice = MutableStateFlow<DialogNotice?>(null)
     val notice: StateFlow<DialogNotice?> = _notice.asStateFlow()
 
@@ -279,9 +285,12 @@ class AgentModel(
                 }
             _chat.value = ChatState.Shown(next, live = true)
             if (!update.reset || shown.conversation.items.isEmpty()) arrived(items)
-            if (_answered.value != null) {
+            if (_answered.value != null || (_notice.value != null && named == null)) {
                 val held = shown.conversation.items.mapTo(HashSet()) { it.id }
-                if (items.any { it.id !in held }) _answered.value = null
+                if (items.any { it.id !in held && !(it is Item.Tool && it.result == null) }) {
+                    _answered.value = null
+                    if (named == null) _notice.value = null
+                }
             }
         }
     }
@@ -371,7 +380,6 @@ class AgentModel(
             unconfirmed?.let(::closedOn)
             settleDialogs()
             _dialogs.value = emptyList()
-            _notice.value = null
             return
         }
         val held = _dialogs.value.any { it.id == id } || id in _answeredIds.value
@@ -485,10 +493,7 @@ class AgentModel(
                 }
                 fetchDialogs()
             } catch (e: Exception) {
-                val mayHaveLanded =
-                    e !is PmError ||
-                        e is PmError.Unreachable ||
-                        (e is PmError.Status && e.code >= 500)
+                val mayHaveLanded = e.mayHaveLanded()
                 val earlier = unconfirmed?.takeIf { it.answer.id == sent.id && it.mayHaveLanded }
                 val attempt = earlier ?: Unconfirmed(sent, said, mayHaveLanded)
                 unconfirmed = attempt
