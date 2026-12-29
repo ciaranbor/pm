@@ -89,8 +89,10 @@ pub enum Found {
 
 /// Where home stands. A registered home that isn't here, but whose state a
 /// remote holds, is an error: `pm restore` brings it back with that state,
-/// where a new one would not. So is anything at `root` when home is not
-/// here and that is not a [`Found::Leftover`].
+/// where a new one would not. So is one registered at another root, whose
+/// name a new home could not take, and anything at `root` when home is not
+/// here and that is not a [`Found::Leftover`]. Each is refused before
+/// onboard asks the user anything.
 pub fn find(projects_dir: &Path, root: &Path) -> Result<Found> {
     match ProjectEntry::load(projects_dir, HOME_NAME) {
         Ok(entry) if entry.presence().is_here() => {
@@ -109,6 +111,15 @@ pub fn find(projects_dir: &Path, root: &Path) -> Result<Found> {
             return Err(PmError::Onboard(format!(
                 "home is registered but not on this machine; `pm restore --project \
                  {HOME_NAME}` brings it back with its state, then run `pm onboard` again"
+            )));
+        }
+        Ok(entry) if entry.root_path() != root => {
+            return Err(PmError::Onboard(format!(
+                "a project named '{HOME_NAME}' is registered at {}, which is not on this \
+                 machine; home needs that name, at {}: `pm delete --project {HOME_NAME}` \
+                 frees it",
+                entry.root_path().display(),
+                root.display()
             )));
         }
         Ok(_) | Err(PmError::ProjectNotFound(_)) => {}
@@ -487,6 +498,11 @@ mod tests {
         assert!(matches!(
             find(&projects_dir, &root),
             Err(PmError::Onboard(m)) if m.contains("already registered")
+        ));
+        std::fs::remove_dir_all(&elsewhere).unwrap();
+        assert!(matches!(
+            find(&projects_dir, &root),
+            Err(PmError::Onboard(m)) if m.contains("not on this machine")
         ));
 
         entry.root = root.display().to_string();

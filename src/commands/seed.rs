@@ -53,27 +53,59 @@ pub fn seed_feature_assets(project_root: &Path, feature_worktree: &Path) -> Resu
     sync_feature(project_root, feature_worktree, false).map(|_| ())
 }
 
-/// Fill a recreated feature worktree as `feat new` fills a new one: seed it, then copy in what main's
-/// `.worktreeinclude` names. Either step failing is a warning line, not an
-/// error, so one failure doesn't skip the other; returns those lines and one
-/// counting the files copied.
-pub fn fill_recreated_worktree(project_root: &Path, worktree: &Path, feature: &str) -> Vec<String> {
-    use super::worktree_include::{FILE, copy_into};
-    let mut lines = Vec::new();
-    if let Err(e) = seed_feature_assets(project_root, worktree) {
-        lines.push(format!("warning: could not seed '{feature}': {e}"));
+/// What filling feature `feature`'s worktree came to: seeding it, then
+/// copying in what main's `.worktreeinclude` names, the copy tried whatever
+/// the seed came to. A new worktree ([`Filled::required`]) and a recreated
+/// one ([`Filled::lines`]) are filled alike; they differ in what a failure
+/// does.
+pub struct Filled {
+    feature: String,
+    seeded: Result<()>,
+    copied: Result<usize>,
+}
+
+pub fn fill_worktree(project_root: &Path, worktree: &Path, feature: &str) -> Filled {
+    Filled {
+        feature: feature.to_string(),
+        seeded: seed_feature_assets(project_root, worktree),
+        copied: super::worktree_include::copy_into(project_root, worktree).map(|c| c.len()),
     }
-    match copy_into(project_root, worktree) {
-        Ok(copied) if !copied.is_empty() => lines.push(format!(
-            "copied {} file(s) named in {FILE} into '{feature}'",
-            copied.len()
-        )),
-        Ok(_) => {}
-        Err(e) => lines.push(format!(
-            "warning: could not copy {FILE} files into '{feature}': {e}"
-        )),
+}
+
+impl Filled {
+    /// For a new worktree, which its command rolls back on failure: the
+    /// first failure, else the line counting the files copied, if any.
+    pub fn required(self) -> Result<Option<String>> {
+        self.seeded?;
+        Ok(copied_line(&self.feature, self.copied?))
     }
-    lines
+
+    /// For a recreated worktree, which a failure leaves in place: each
+    /// failure as a warning line, then the line counting the files copied.
+    pub fn lines(self) -> Vec<String> {
+        use super::worktree_include::FILE;
+        let feature = &self.feature;
+        let mut lines = Vec::new();
+        if let Err(e) = &self.seeded {
+            lines.push(format!("warning: could not seed '{feature}': {e}"));
+        }
+        match &self.copied {
+            Ok(copied) => lines.extend(copied_line(feature, *copied)),
+            Err(e) => lines.push(format!(
+                "warning: could not copy {FILE} files into '{feature}': {e}"
+            )),
+        }
+        lines
+    }
+}
+
+fn copied_line(feature: &str, copied: usize) -> Option<String> {
+    (copied > 0).then(|| {
+        format!(
+            "copied {copied} file(s) named in {} into '{feature}'",
+            super::worktree_include::FILE
+        )
+    })
 }
 
 /// `pm harness pull`: seed an existing feature again.

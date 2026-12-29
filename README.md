@@ -144,6 +144,12 @@ which it fetches and checks out as a local branch tracking it; in a project
 that ships to GitHub it also picks up the branch's open PR. `pm feat review
 <pr>` checks out a GitHub PR for the `pr-review` workflow.
 
+A name a gone feature left behind (a project deleted without `--force`
+keeps its worktrees and branches) is taken back by `pm feat new` only when
+it holds nothing: a worktree with no changed or untracked file, and a
+branch whose commits the base already has. Otherwise it refuses and says
+what is in the way.
+
 ### Follow what needs you
 
 Agents record where a feature stands with `pm feat status`: `wip` while
@@ -388,7 +394,8 @@ durable findings. Ask `main` what's in the store when deciding what to do
 next.
 
 `pm feat pr create` / `edit` / `ready` and `pm feat sync` cover features
-that go through a GitHub PR. Such a feature's `pm feat merge` merges the PR
+that go through a GitHub PR; they push to the remote the branch tracks,
+else `origin`, so a branch adopted from a fork opens its PR from there. Such a feature's `pm feat merge` merges the PR
 on GitHub, then pulls the base and removes the PR's branch from the remote.
 It refuses a draft, closed or conflicting PR, one with failing or still
 running checks or targeting another base, and one whose head isn't the

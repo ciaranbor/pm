@@ -105,9 +105,10 @@ pub fn feat_merge(
 
     // Recorded before any cleanup, so a retry after one that failed partway
     // only cleans up.
-    let mut updated = state.clone();
-    updated.status = FeatureStatus::Merged;
-    updated.save(&features_dir, name)?;
+    crate::state::feature::FeatureState::update(&features_dir, name, |saved| {
+        saved.status = FeatureStatus::Merged;
+        Ok(())
+    })?;
 
     if keep {
         // Flush timing log for --keep (no cleanup phase follows)

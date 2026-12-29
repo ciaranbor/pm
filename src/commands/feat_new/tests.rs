@@ -138,12 +138,10 @@ fn feat_new_tmux_failure_cleans_up_all_resources() {
 }
 
 #[test]
-fn feat_new_worktree_failure_cleans_up_branch_and_state() {
+fn a_directory_in_the_way_refuses_the_name_before_anything_is_created() {
     let dir = tempdir().unwrap();
     let server = TestServer::new();
-    let (project_path, projects_dir, _) = server.setup_project(dir.path());
-
-    // Pre-create the worktree path so add_worktree fails
+    let (project_path, projects_dir, _) = server.setup_project_no_tmux(dir.path());
     std::fs::create_dir(project_path.join("login")).unwrap();
     std::fs::write(project_path.join("login").join("blocker.txt"), "").unwrap();
 
@@ -153,13 +151,12 @@ fn feat_new_worktree_failure_cleans_up_branch_and_state() {
         "login",
         server.name(),
     ));
-    assert!(result.is_err());
 
-    // State file should be cleaned up
-    let features_dir = paths::features_dir(&project_path);
-    assert!(!FeatureState::exists(&features_dir, "login"));
-
-    // Branch should be cleaned up (worktree was never created by git)
+    assert!(matches!(result, Err(PmError::SafetyCheck(_))), "{result:?}");
+    assert!(!FeatureState::exists(
+        &paths::features_dir(&project_path),
+        "login"
+    ));
     let main_path = paths::main_worktree(&project_path);
     assert!(!git::branch_exists(&main_path, "login").unwrap());
     assert!(
@@ -531,4 +528,34 @@ fn feat_new_copies_the_ignored_files_worktreeinclude_names() {
         std::fs::read_to_string(project_path.join("login/.env")).unwrap(),
         "SECRET=1"
     );
+}
+
+#[test]
+fn a_name_whose_branch_holds_work_is_refused_and_the_branch_kept() {
+    let dir = tempdir().unwrap();
+    let server = TestServer::new();
+    let (project_path, projects_dir, _) = server.setup_project_no_tmux(dir.path());
+    let main = paths::main_worktree(&project_path);
+    let leftover = project_path.join("login");
+    git::create_branch(&main, "login").unwrap();
+    git::add_worktree(&main, &leftover, "login").unwrap();
+    std::fs::write(leftover.join("work.txt"), "mine").unwrap();
+    git::run_git(&leftover, &["add", "work.txt"]).unwrap();
+    git::run_git(&leftover, &["commit", "-qm", "work"]).unwrap();
+    let tip = git::branch_commit(&main, "login").unwrap();
+
+    let result = feat_new(&FeatNewParams::with_defaults(
+        &project_path,
+        &projects_dir,
+        "login",
+        server.name(),
+    ));
+
+    assert!(matches!(result, Err(PmError::SafetyCheck(_))), "{result:?}");
+    assert_eq!(git::branch_commit(&main, "login").unwrap(), tip);
+    assert!(leftover.join("work.txt").exists());
+    assert!(!FeatureState::exists(
+        &paths::features_dir(&project_path),
+        "login"
+    ));
 }

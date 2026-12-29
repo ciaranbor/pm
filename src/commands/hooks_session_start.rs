@@ -423,6 +423,7 @@ mod tests {
         let elicitation = runtime::DialogRecord {
             dialog,
             pid: None,
+            started: None,
             terminal: true,
             reply_context,
         };

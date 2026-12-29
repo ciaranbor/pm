@@ -4,7 +4,7 @@ use jiff::Timestamp;
 
 use crate::commands::bundled_disable::Disabled;
 use crate::commands::feat_common::{self, InitStateFields};
-use crate::commands::{agent_spawn, feat_new, seed};
+use crate::commands::{agent_spawn, feat_new};
 use crate::error::{PmError, Result};
 use crate::gh::PrDetails;
 use crate::hooks;
@@ -113,8 +113,10 @@ fn setup_review(
         git::add_worktree(&main_worktree, &worktree_path, feature_name)?;
 
         // Step 2.5: Seed harness assets and settings from main worktree
-        seed::seed_feature_assets(project_root, &worktree_path)?;
-        super::worktree_include::copy_and_report(project_root, &worktree_path)?;
+        let filled = super::seed::fill_worktree(project_root, &worktree_path, feature_name);
+        if let Some(copied) = filled.required()? {
+            eprintln!("{copied}");
+        }
 
         // Step 2.7: Enqueue PR-review context to the reviewer agent's inbox.
         // pm's waiter wakes the reviewer with it once its session starts.

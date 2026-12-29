@@ -36,7 +36,7 @@ pub(super) fn config_issues(
         let one = Providers::from([(id.clone(), entry.clone())]);
         match render(&one, None) {
             Ok(entry) => rendered.extend(entry),
-            Err(e) => invalid.push(e.reason()),
+            Err(e) => invalid.push(e.to_string()),
         }
     }
     invalid.extend(split_model_id_notes(&cfg.providers));

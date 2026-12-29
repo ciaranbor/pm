@@ -50,8 +50,13 @@ pub(super) fn serve_warnings(depth: Depth) -> Vec<String> {
     ) else {
         return Vec::new();
     };
-    let port = crate::commands::serve::configured_port(&config_dir);
-    let https_port = crate::commands::serve::configured_https_port(&config_dir);
+    // A config that does not load is `global_config_warning`'s to report.
+    let (Ok(port), Ok(https_port)) = (
+        crate::commands::serve::configured_port(&config_dir),
+        crate::commands::serve::configured_https_port(&config_dir),
+    ) else {
+        return Vec::new();
+    };
     crate::commands::serve_status::Facts::read(&home, &files, port, https_port).warnings(
         &exe,
         crate::version::VERSION,

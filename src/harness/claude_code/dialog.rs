@@ -44,7 +44,6 @@ use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
 use super::inbound::MANAGED_SETTINGS;
-use super::input::CONFIG_DIR_ENV;
 use super::waiting::{plan_title, target};
 use crate::state::runtime::{
     ANSWER_CHOICE, Answer, Choice, Dialog, DialogRecord, Question, QuestionOption, WaitingKind,
@@ -70,11 +69,9 @@ pub(in crate::harness) const EVENTS: &[&str] = &[EVENT];
 pub(in crate::harness) fn dialog(payload: &Value) -> Option<(Dialog, Value)> {
     let auto = || {
         let cwd = payload.get("cwd").and_then(Value::as_str).map(Path::new);
-        let config_dir = std::env::var_os(CONFIG_DIR_ENV)
-            .filter(|d| !d.is_empty())
-            .map(PathBuf::from);
-        let home = crate::state::paths::home_dir().ok();
-        let user = config_dir.or_else(|| home.map(|h| h.join(super::CONFIG_DIR)));
+        let user = crate::state::paths::home_dir()
+            .ok()
+            .map(|home| super::inbound::user_dir(&home));
         let files: Vec<PathBuf> = MANAGED_SETTINGS
             .iter()
             .map(PathBuf::from)
@@ -399,6 +396,7 @@ mod tests {
         DialogRecord {
             dialog,
             pid: Some(1),
+            started: None,
             terminal: false,
             reply_context,
         }
@@ -615,6 +613,7 @@ mod tests {
         let r = DialogRecord {
             dialog,
             pid: Some(1),
+            started: None,
             terminal: false,
             reply_context,
         };

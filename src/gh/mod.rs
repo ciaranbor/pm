@@ -63,8 +63,9 @@ pub struct PrRef {
     pub base: String,
 }
 
-/// The PR whose head is `branch`, if one exists.
-pub fn existing_pr(repo_dir: &Path, branch: &str) -> Result<Option<PrRef>> {
+/// The open PR whose head is `branch`, if one exists. With `owner`, only a
+/// PR from that account's repository counts: forks often share branch names.
+pub fn existing_pr(repo_dir: &Path, branch: &str, owner: Option<&str>) -> Result<Option<PrRef>> {
     let output = run_gh(
         repo_dir,
         &[
@@ -73,17 +74,24 @@ pub fn existing_pr(repo_dir: &Path, branch: &str) -> Result<Option<PrRef>> {
             "--head",
             branch,
             "--json",
-            "number,url,isDraft,baseRefName",
+            "number,url,isDraft,baseRefName,headRepositoryOwner",
             "--limit",
-            "1",
+            "100",
         ],
     )?;
-    if output.is_empty() || output == "[]" {
+    if output.is_empty() {
         return Ok(None);
     }
     let parsed: Vec<serde_json::Value> =
         serde_json::from_str(&output).map_err(|e| PmError::Gh(format!("parse PR list: {e}")))?;
-    match parsed.first() {
+    let found = parsed.iter().find(|pr| {
+        owner.is_none_or(|owner| {
+            pr["headRepositoryOwner"]["login"]
+                .as_str()
+                .is_some_and(|login| login.eq_ignore_ascii_case(owner))
+        })
+    });
+    match found {
         Some(pr) => {
             let number = pr["number"]
                 .as_u64()
@@ -110,7 +118,8 @@ pub struct CreatePrResult {
     pub number: String,
 }
 
-/// Create a PR for the given branch. Returns the PR URL and number.
+/// Create a PR for the given branch, `owner:branch` when `owner` is given
+/// so a branch pushed to a fork is found there. Returns the PR URL and number.
 /// Uses `--fill-first` to auto-populate the title from the first commit
 /// without dumping all commit messages into the body.
 /// If `draft` is true, creates a draft PR.
@@ -118,16 +127,21 @@ pub struct CreatePrResult {
 pub fn create_pr(
     repo_dir: &Path,
     branch: &str,
+    owner: Option<&str>,
     draft: bool,
     body: Option<&str>,
     base: &str,
 ) -> Result<CreatePrResult> {
+    let head = match owner {
+        Some(owner) => format!("{owner}:{branch}"),
+        None => branch.to_string(),
+    };
     let mut args = vec![
         "pr",
         "create",
         "--fill-first",
         "--head",
-        branch,
+        &head,
         "--base",
         base,
     ];
@@ -187,8 +201,8 @@ pub fn pr_info(repo_dir: &Path, pr_number: &str) -> Result<PrInfo> {
 }
 
 /// Mark an existing PR as ready for review.
-pub fn mark_pr_ready(repo_dir: &Path, branch: &str) -> Result<()> {
-    run_gh(repo_dir, &["pr", "ready", branch])?;
+pub fn mark_pr_ready(repo_dir: &Path, pr: &str) -> Result<()> {
+    run_gh(repo_dir, &["pr", "ready", pr])?;
     Ok(())
 }
 

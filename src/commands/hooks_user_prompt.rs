@@ -572,6 +572,7 @@ mod tests {
             let record = runtime::DialogRecord {
                 dialog,
                 pid: None,
+                started: None,
                 terminal: false,
                 reply_context,
             };
@@ -633,6 +634,7 @@ mod tests {
             let record = runtime::DialogRecord {
                 dialog,
                 pid: (!terminal).then(std::process::id),
+                started: None,
                 terminal,
                 reply_context,
             };

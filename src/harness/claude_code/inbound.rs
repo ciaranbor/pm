@@ -36,16 +36,31 @@ pub(in crate::harness) const MANAGED_SETTINGS: &[&str] = &[
     "/etc/claude-code/managed-settings.json",
 ];
 
+/// The user's config dir: `$CLAUDE_CONFIG_DIR`, else `~/.claude` under
+/// `home`.
+pub(in crate::harness) fn user_dir(home: &std::path::Path) -> std::path::PathBuf {
+    user_dir_from(home, std::env::var_os(super::input::CONFIG_DIR_ENV))
+}
+
+fn user_dir_from(
+    home: &std::path::Path,
+    config_dir: Option<std::ffi::OsString>,
+) -> std::path::PathBuf {
+    config_dir
+        .filter(|d| !d.is_empty())
+        .map_or_else(|| home.join(super::CONFIG_DIR), std::path::PathBuf::from)
+}
+
 /// Why posts may not wake an agent: one of the settings files that apply
-/// to sessions in `worktrees` — `managed`, the user's config dir under
-/// `home`, each worktree's — refuses or holds them.
+/// to sessions in `worktrees` — `managed`, the user's in `user_dir`
+/// ([`user_dir`]), each worktree's — refuses or holds them.
 pub(in crate::harness) fn problems(
     managed: &[std::path::PathBuf],
-    home: &std::path::Path,
+    user_dir: &std::path::Path,
     worktrees: &[std::path::PathBuf],
 ) -> Vec<String> {
     let mut out = Vec::new();
-    let user = home.join(super::CONFIG_DIR).join(super::USER_SETTINGS_FILE);
+    let user = user_dir.join(super::USER_SETTINGS_FILE);
     let project = worktrees.iter().flat_map(|dir| {
         ["settings.json", "settings.local.json"].map(|f| dir.join(super::CONFIG_DIR).join(f))
     });
@@ -181,9 +196,21 @@ mod tests {
     }
 
     #[test]
+    fn the_user_dir_is_claude_config_dir_when_set_and_not_empty() {
+        let home = std::path::Path::new("/h");
+        assert_eq!(user_dir_from(home, None), home.join(".claude"));
+        assert_eq!(user_dir_from(home, Some("".into())), home.join(".claude"));
+        assert_eq!(
+            user_dir_from(home, Some("/cfg".into())),
+            std::path::PathBuf::from("/cfg")
+        );
+    }
+
+    #[test]
     fn a_setting_that_refuses_or_holds_posts_is_a_problem() {
         let dir = tempfile::tempdir().unwrap();
         let home = dir.path().join("home");
+        let user = home.join(".claude");
         let worktree = dir.path().join("proj/main");
         let settings = |path: &std::path::Path, value: &str| {
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -191,21 +218,21 @@ mod tests {
         };
         let worktrees = [worktree.clone()];
         let managed = [dir.path().join("managed-settings.json")];
-        assert!(problems(&managed, &home, &worktrees).is_empty());
+        assert!(problems(&managed, &user, &worktrees).is_empty());
 
         settings(&home.join(".claude/settings.json"), "accept");
         settings(&worktree.join(".claude/settings.local.json"), "refuse");
-        let found = problems(&managed, &home, &worktrees);
+        let found = problems(&managed, &user, &worktrees);
         assert_eq!(found.len(), 1, "{found:?}");
         assert!(found[0].contains("settings.local.json") && found[0].contains("`refuse`"));
 
         settings(&home.join(".claude/settings.json"), "hold");
-        let found = problems(&managed, &home, &worktrees);
+        let found = problems(&managed, &user, &worktrees);
         assert_eq!(found.len(), 2, "{found:?}");
         assert!(found[0].contains("`hold`"), "{found:?}");
 
         settings(&managed[0], "refuse");
-        let found = problems(&managed, &home, &worktrees);
+        let found = problems(&managed, &user, &worktrees);
         assert!(found[0].contains("managed-settings.json"), "{found:?}");
     }
 }

@@ -73,11 +73,11 @@ impl TeamStatus {
     /// stamped with it.
     pub fn save(&self, project_root: &Path, scope: &str) -> Result<()> {
         if scope != MAIN {
-            let features_dir = paths::features_dir(project_root);
-            let mut state = FeatureState::load(&features_dir, scope)?;
-            state.team = self.clone();
-            state.last_active = jiff::Timestamp::now();
-            return state.save(&features_dir, scope);
+            return FeatureState::update(&paths::features_dir(project_root), scope, |state| {
+                state.team = self.clone();
+                state.last_active = jiff::Timestamp::now();
+                Ok(())
+            });
         }
         crate::fs_utils::write_atomic(
             &main_status_path(project_root),

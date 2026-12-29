@@ -154,54 +154,48 @@ fn open_project(
     let mut launched = Vec::new();
     let mut warnings = Vec::new();
     let agents_dir = paths::agents_dir(project_root);
-    let restore_hook = project_root.join(hooks::RESTORE_PATH);
 
     for scope in scope::names(project_root)? {
         let Some(worktree) = scope::active_worktree(project_root, &scope)? else {
             continue;
         };
         let session_name = tmux::session_name(project_name, &scope);
-        let mut first_window = None;
-        if !tmux::has_session(tmux_server, &session_name)? {
-            if !worktree.exists() {
-                if scope == scope::MAIN {
-                    return Err(PmError::WorktreeMissing {
-                        scope: scope.clone(),
-                        path: worktree,
-                    });
-                }
-                warnings.push(format!(
-                    "skipping '{scope}': worktree missing at {}",
-                    worktree.display()
-                ));
-                continue;
-            }
-            first_window = Some(tmux::create_session(tmux_server, &session_name, &worktree)?);
-            sessions_restored += 1;
+        if tmux::has_session(tmux_server, &session_name)? {
+            // agent_spawn skips agents whose windows still exist, so a session
+            // that survived only gets its dead agents back.
+            warnings.extend(respawn_agents_for_scope(
+                project_root,
+                &scope,
+                &session_name,
+                None,
+                &agents_dir,
+                tmux_server,
+                &mut launched,
+            )?);
+            continue;
         }
-        // agent_spawn skips agents whose windows still exist, so a session
-        // that survived only gets its dead agents back.
-        warnings.extend(respawn_agents_for_scope(
+        if !worktree.exists() {
+            if scope == scope::MAIN {
+                return Err(PmError::WorktreeMissing {
+                    scope: scope.clone(),
+                    path: worktree,
+                });
+            }
+            warnings.push(format!(
+                "skipping '{scope}': worktree missing at {}",
+                worktree.display()
+            ));
+            continue;
+        }
+        warnings.extend(recreate_session(
             project_root,
+            project_name,
             &scope,
-            &session_name,
-            first_window.as_deref(),
-            &agents_dir,
+            &worktree,
             tmux_server,
             &mut launched,
         )?);
-        // After the agents, so a hook that splits the active window never
-        // splits the shell the first agent is typed into.
-        if first_window.is_some() {
-            hooks::run_hook(
-                tmux_server,
-                &hooks::HookContext {
-                    worktree,
-                    ..hooks::HookContext::scope(project_root, project_name, &scope)
-                },
-                &restore_hook,
-            );
-        }
+        sessions_restored += 1;
     }
 
     Ok(OpenResult {
@@ -213,6 +207,41 @@ fn open_project(
         failed_launches: Vec::new(),
         warnings,
     })
+}
+
+/// Create `scope`'s missing session with its active agents in it, the first
+/// taking the session's shell window, then run the restore hook. Adds each
+/// agent respawned to `launched`; returns the spawn errors.
+pub(crate) fn recreate_session(
+    project_root: &Path,
+    project_name: &str,
+    scope: &str,
+    worktree: &Path,
+    tmux_server: Option<&str>,
+    launched: &mut Vec<Launch>,
+) -> Result<Vec<String>> {
+    let session_name = tmux::session_name(project_name, scope);
+    let first_window = tmux::create_session(tmux_server, &session_name, worktree)?;
+    let errors = respawn_agents_for_scope(
+        project_root,
+        scope,
+        &session_name,
+        Some(&first_window),
+        &paths::agents_dir(project_root),
+        tmux_server,
+        launched,
+    )?;
+    // After the agents, so a hook that splits the active window never
+    // splits the shell the first agent is typed into.
+    hooks::run_hook(
+        tmux_server,
+        &hooks::HookContext {
+            worktree: worktree.to_path_buf(),
+            ..hooks::HookContext::scope(project_root, project_name, scope)
+        },
+        &project_root.join(hooks::RESTORE_PATH),
+    );
+    Ok(errors)
 }
 
 #[cfg(test)]

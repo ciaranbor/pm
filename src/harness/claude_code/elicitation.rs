@@ -79,6 +79,7 @@ mod tests {
         DialogRecord {
             dialog,
             pid: None,
+            started: None,
             terminal: true,
             reply_context,
         }

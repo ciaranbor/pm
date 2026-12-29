@@ -260,3 +260,20 @@ fn block(f: &Fixture) {
     )
     .unwrap();
 }
+
+#[test]
+fn configured_ports_are_read_from_the_global_config_and_a_broken_one_is_an_error() {
+    let dir = tempdir().unwrap();
+    assert_eq!(configured_port(dir.path()).unwrap(), DEFAULT_PORT);
+    std::fs::write(
+        dir.path().join("config.toml"),
+        "[serve]\nport = 9000\nhttps_port = 8443\n",
+    )
+    .unwrap();
+    assert_eq!(configured_port(dir.path()).unwrap(), 9000);
+    assert_eq!(configured_https_port(dir.path()).unwrap(), 8443);
+
+    std::fs::write(dir.path().join("config.toml"), "[serve\n").unwrap();
+    assert!(configured_port(dir.path()).is_err());
+    assert!(configured_https_port(dir.path()).is_err());
+}

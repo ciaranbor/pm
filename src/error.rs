@@ -197,7 +197,8 @@ pub enum PmError {
     #[error("{}: {reason}", .path.display())]
     WorkflowConfigMalformed { path: PathBuf, reason: String },
 
-    #[error("Agent error: {0}")]
+    /// A message that names its own subject and context.
+    #[error("{0}")]
     Agent(String),
 
     /// No registered (or no active) agent; the message names agent and scope.
@@ -208,7 +209,7 @@ pub enum PmError {
     AgentDefinitionNotFound(String),
 
     /// `pm agent fork` refused before it spawned anything.
-    #[error("Agent error: {0}")]
+    #[error("{0}")]
     Unforkable(String),
 
     #[error(
@@ -277,17 +278,6 @@ fn display_paths(paths: &[PathBuf]) -> String {
         .map(|p| p.display().to_string())
         .collect::<Vec<_>>()
         .join(", ")
-}
-
-impl PmError {
-    /// The message without an [`PmError::Agent`]'s kind prefix, for a
-    /// report that frames it itself.
-    pub fn reason(self) -> String {
-        match self {
-            PmError::Agent(message) | PmError::Unforkable(message) => message,
-            e => e.to_string(),
-        }
-    }
 }
 
 pub type Result<T> = std::result::Result<T, PmError>;

@@ -222,6 +222,13 @@ impl AgentRegistry {
 
     /// Delete the agent registry file for a feature. No-op if missing.
     pub fn delete(agents_dir: &Path, feature: &str) -> Result<()> {
+        let lock = match std::fs::File::open(agents_dir) {
+            Ok(lock) => lock,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(e) => return Err(e.into()),
+        };
+        // Under `update`'s lock, so a delete never lands inside an update.
+        lock.lock()?;
         let path = agents_dir.join(format!("{feature}.toml"));
         match std::fs::remove_file(&path) {
             Ok(()) => Ok(()),
@@ -379,6 +386,34 @@ mod tests {
 
         assert!(agents_dir.join("login.toml").exists());
         AgentRegistry::delete(&agents_dir, "login").unwrap();
+        assert!(!agents_dir.join("login.toml").exists());
+    }
+
+    #[test]
+    fn a_delete_during_an_update_waits_for_it_and_wins() {
+        let dir = tempdir().unwrap();
+        let agents_dir = dir.path().join("agents");
+        let mut registry = AgentRegistry::default();
+        registry.register("reviewer", make_agent("abc123"));
+        registry.save(&agents_dir, "login").unwrap();
+        let (inside, entered) = std::sync::mpsc::channel();
+        let updating = {
+            let agents_dir = agents_dir.clone();
+            std::thread::spawn(move || {
+                AgentRegistry::update(&agents_dir, "login", |r| {
+                    inside.send(()).unwrap();
+                    std::thread::sleep(std::time::Duration::from_millis(200));
+                    r.register("tester", make_agent("def456"));
+                    Ok(())
+                })
+                .unwrap();
+            })
+        };
+        entered.recv().unwrap();
+
+        AgentRegistry::delete(&agents_dir, "login").unwrap();
+        updating.join().unwrap();
+
         assert!(!agents_dir.join("login.toml").exists());
     }
 

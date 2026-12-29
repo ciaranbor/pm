@@ -550,6 +550,7 @@ fn a_subagents_dialog_open_as_the_turn_ends_keeps_the_agent_asking() {
         dialog,
         // This process stands in for the dialog's hook.
         pid: Some(std::process::id()),
+        started: None,
         terminal: false,
         reply_context,
     };

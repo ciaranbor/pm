@@ -251,7 +251,6 @@ impl ScopeCheck<'_> {
                     message: format!("tmux session '{session_name}' missing"),
                     fix: if dir_exists {
                         Fix::Auto(FixAction::RecreateTmuxSession {
-                            session_name,
                             worktree_path: worktree.to_path_buf(),
                         })
                     } else {

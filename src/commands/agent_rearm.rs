@@ -545,6 +545,44 @@ mod tests {
     }
 
     #[test]
+    fn an_agent_whose_subagent_asks_the_user_reads_as_it_would_without_the_dialog() {
+        let cases = [
+            (
+                true,
+                true,
+                "is idle, a subagent of its asking the user (permission prompt): pm wakes it to read this now",
+            ),
+            (
+                true,
+                false,
+                "is unarmed, a subagent of its asking the user (permission prompt): nothing wakes it to read this until it is prompted",
+            ),
+            (
+                false,
+                true,
+                "is busy, a subagent of its asking the user (permission prompt): it reads this when its turn ends",
+            ),
+        ];
+        for (between_turns, waiter, said) in cases {
+            let server = TestServer::new();
+            let dir = tempdir().unwrap();
+            let (project, _) = at_prompt(&server, dir.path(), WaitingKind::Permission);
+            let mut marker = runtime::read_waiting(&project, "login", "implementer").unwrap();
+            marker.subagent = Some("a1".into());
+            marker.between_turns = between_turns;
+            runtime::write_waiting(&project, "login", "implementer", &marker).unwrap();
+            if waiter {
+                runtime::take_waiter(&project, "login", "implementer", std::process::id(), None)
+                    .unwrap();
+            }
+
+            let status = send(&server, &project);
+
+            assert_eq!(left_alone(&status), format!("'implementer' {said}"));
+        }
+    }
+
+    #[test]
     fn a_loop_that_stopped_itself_is_left_alone() {
         let server = TestServer::new();
         let dir = tempdir().unwrap();

@@ -332,6 +332,31 @@ mod tests {
     }
 
     #[test]
+    fn registering_a_former_project_removes_its_old_bundled_copies_but_not_tracked_files() {
+        let dir = tempdir().unwrap();
+        let server = TestServer::new();
+        let name = server.scope("former");
+        let repo_path = dir.path().join(&name);
+        create_git_repo(&repo_path);
+        let tracked = repo_path.join(".claude/agents/reviewer.md");
+        let stale = repo_path.join(".agents/skills/messaging/SKILL.md");
+        for file in [&tracked, &stale] {
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, "old").unwrap();
+        }
+        git::run_git(&repo_path, &["add", ".claude"]).unwrap();
+        git::run_git(&repo_path, &["commit", "-qm", "team reviewer"]).unwrap();
+        let projects_dir = dir.path().join("registry");
+
+        let wrapper =
+            register(&repo_path, None, &projects_dir, false, server.name(), None).unwrap();
+
+        assert!(!stale.exists());
+        assert!(tracked.exists());
+        assert!(crate::commands::skills::is_migrated(&wrapper));
+    }
+
+    #[test]
     fn register_writes_correct_root_in_registry() {
         let dir = tempdir().unwrap();
         let server = TestServer::new();

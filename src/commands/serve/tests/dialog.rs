@@ -33,6 +33,7 @@ fn open_dialogs_are_served_and_an_answer_reaches_the_hook_of_the_one_it_names() 
         let record = DialogRecord {
             dialog,
             pid: Some(pid),
+            started: None,
             terminal: false,
             reply_context,
         };

@@ -95,6 +95,14 @@ pub(super) enum Source {
 }
 
 impl Source {
+    /// The remote named or found for the branch; `None` for a local one.
+    pub(super) fn remote(&self) -> Option<&str> {
+        match self {
+            Self::Local => None,
+            Self::Remote { remote } | Self::Existing { remote, .. } => Some(remote),
+        }
+    }
+
     pub(super) fn creates_branch(&self) -> bool {
         matches!(self, Self::Remote { .. })
     }

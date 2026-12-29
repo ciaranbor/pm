@@ -103,6 +103,25 @@ impl FeatureState {
         )
     }
 
+    /// Load feature `name`, let `change` edit it, and save it if that changed
+    /// it, holding the features dir's lock throughout so a concurrent update
+    /// is not lost. A writer that read the state earlier, then waited on
+    /// something slow, writes through this rather than saving its copy.
+    pub fn update<R>(
+        features_dir: &Path,
+        name: &str,
+        change: impl FnOnce(&mut Self) -> Result<R>,
+    ) -> Result<R> {
+        let _lock = lock(features_dir, name)?;
+        let loaded = Self::load(features_dir, name)?;
+        let mut state = loaded.clone();
+        let changed = change(&mut state)?;
+        if state != loaded {
+            state.save(features_dir, name)?;
+        }
+        Ok(changed)
+    }
+
     /// Load a feature state from `.pm/features/<name>.toml`.
     pub fn load(features_dir: &Path, name: &str) -> Result<Self> {
         let path = features_dir.join(format!("{name}.toml"));
@@ -141,8 +160,9 @@ impl FeatureState {
         Ok(features)
     }
 
-    /// Delete a feature state file.
+    /// Delete a feature state file, under [`update`](Self::update)'s lock.
     pub fn delete(features_dir: &Path, name: &str) -> Result<()> {
+        let _lock = lock(features_dir, name)?;
         let path = features_dir.join(format!("{name}.toml"));
         if !path.exists() {
             return Err(PmError::FeatureNotFound(name.to_string()));
@@ -160,6 +180,20 @@ impl FeatureState {
     pub fn path(features_dir: &Path, name: &str) -> PathBuf {
         features_dir.join(format!("{name}.toml"))
     }
+}
+
+/// The features dir's lock, held until the file drops; a missing dir is
+/// feature `name` not found.
+fn lock(features_dir: &Path, name: &str) -> Result<std::fs::File> {
+    let lock = match std::fs::File::open(features_dir) {
+        Ok(lock) => lock,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return Err(PmError::FeatureNotFound(name.to_string()));
+        }
+        Err(e) => return Err(e.into()),
+    };
+    lock.lock()?;
+    Ok(lock)
 }
 
 /// The scope a base branch belongs to, by pm's record rather than by what

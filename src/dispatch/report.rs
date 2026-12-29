@@ -155,11 +155,11 @@ mod tests {
         let err = || Err(PmError::Agent("boom".into()));
         assert_eq!(
             failure(vec![Ok("done".into()), err()], &["qa", "ghost"]),
-            "Agent error: failed to delete agent 'ghost'"
+            "failed to delete agent 'ghost'"
         );
         assert_eq!(
             failure(vec![err(), Ok("done".into()), err()], &["a", "qa", "b"]),
-            "Agent error: failed to delete agents 'a', 'b'"
+            "failed to delete agents 'a', 'b'"
         );
     }
 }

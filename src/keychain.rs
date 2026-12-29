@@ -5,7 +5,9 @@
 //!
 //! The question is [`COMMAND`], which reads the keychain's settings and
 //! never unlocks it, so it cannot raise a prompt. Off macOS there is no
-//! keychain to ask.
+//! keychain to ask, and from inside a sandbox (a harness's, where an agent
+//! runs pm) none to ask usefully: the sandbox refuses `security` whatever
+//! the keychain's state, while the agents pm launches run outside it.
 
 use std::process::{Command, Stdio};
 use std::time::Duration;
@@ -33,14 +35,35 @@ pub enum Answer {
     Hung,
 }
 
-/// Ask the login keychain; `None` off macOS, or when `security` cannot be
-/// run.
+/// Ask the login keychain; `None` off macOS, inside a sandbox, or when
+/// `security` cannot be run.
 pub fn check() -> Option<Answer> {
-    if cfg!(target_os = "macos") {
+    if cfg!(target_os = "macos") && !sandboxed() {
         ask("security", LIMIT)
     } else {
         None
     }
+}
+
+/// Whether this process runs inside a macOS sandbox profile.
+#[cfg(target_os = "macos")]
+fn sandboxed() -> bool {
+    unsafe extern "C" {
+        fn sandbox_check(
+            pid: libc::pid_t,
+            operation: *const libc::c_char,
+            kind: libc::c_int,
+            ...
+        ) -> libc::c_int;
+    }
+    // SAFETY: with no operation, sandbox_check only reads whether `pid`
+    // has a sandbox profile.
+    unsafe { sandbox_check(libc::getpid(), std::ptr::null(), 0) == 1 }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn sandboxed() -> bool {
+    false
 }
 
 /// The harnesses of `harnesses` that read the keychain, as a phrase:

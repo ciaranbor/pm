@@ -23,6 +23,7 @@ use serde_json::Value;
 use super::{Waiting, WaitingKind, agent_dir, agent_file};
 use crate::error::Result;
 use crate::fs_utils::write_atomic;
+use crate::process::Process;
 
 const DIALOGS_DIR: &str = "dialogs";
 const RECORD: &str = ".json";
@@ -196,6 +197,10 @@ pub struct DialogRecord {
     /// ([`Harness::typed_reply`](crate::harness::Harness::typed_reply)).
     #[serde(default)]
     pub pid: Option<u32>,
+    /// When the hook's process started ([`Process::started`]), so a pid
+    /// reused once it died is not taken for it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started: Option<u64>,
     /// Whether only the terminal answers it: no hook holds it, nothing
     /// typed beside it answers it, and it outlives prompts and turn ends,
     /// closing only on the event that reports its result
@@ -204,6 +209,16 @@ pub struct DialogRecord {
     pub terminal: bool,
     /// What the harness needs to build its decision; never served.
     pub reply_context: Value,
+}
+
+impl DialogRecord {
+    /// The hook's process; `None` for a dialog no hook holds.
+    pub fn hook(&self) -> Option<Process> {
+        self.pid.map(|pid| Process {
+            pid,
+            started: self.started,
+        })
+    }
 }
 
 /// The user's answer to a dialog.
@@ -550,6 +565,7 @@ mod tests {
         let record = |dialog: Dialog| DialogRecord {
             dialog,
             pid: Some(1),
+            started: None,
             terminal: false,
             reply_context: serde_json::json!({"secret": true}),
         };

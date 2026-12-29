@@ -117,9 +117,11 @@ fn open(harness: Harness) -> Result<Option<Opened>> {
         return Ok(None);
     };
     let (project_root, scope) = paths::agent_scope()?;
+    let hook = crate::process::Process::current();
     let record = DialogRecord {
         dialog,
-        pid: Some(std::process::id()),
+        pid: Some(hook.pid),
+        started: hook.started,
         terminal: false,
         reply_context,
     };
@@ -233,7 +235,7 @@ pub fn close_terminal(project_root: &Path, scope: &str, agent: &str) -> Result<(
 /// Whether `record`'s dialog is still held: by its hook, alive, or, for a
 /// dialog answered by typing, by its harness until it closes.
 fn held(record: &DialogRecord) -> bool {
-    record.pid.is_none_or(crate::process::pid_alive)
+    record.hook().is_none_or(|hook| hook.alive())
 }
 
 /// Close the agent's dialogs that are answered by typing, as its harness
@@ -344,7 +346,7 @@ pub fn answer(
     if !runtime::leave_answer(project_root, scope, agent, answer)? {
         return Ok(Answered::Elsewhere);
     }
-    let Some(pid) = record.pid else {
+    let Some(hook) = record.hook() else {
         let reply = harness.typed_reply(&record, answer);
         return typed(
             project_root,
@@ -360,7 +362,7 @@ pub fn answer(
     loop {
         let pending = runtime::answer_pending(project_root, scope, agent, id);
         let held = runtime::read_dialog(project_root, scope, agent, id).is_some();
-        let hook_alive = crate::process::pid_alive(pid);
+        let hook_alive = hook.alive();
         if !held && runtime::dialog_answer_taken(project_root, scope, agent, id) {
             return Ok(Answered::Taken);
         }
@@ -427,6 +429,7 @@ mod tests {
         let record = DialogRecord {
             dialog,
             pid: Some(std::process::id()),
+            started: None,
             terminal: false,
             reply_context,
         };
@@ -719,11 +722,15 @@ mod tests {
             "withdrawn"
         );
 
-        let mut dead = record.clone();
-        dead.pid = Some(u32::MAX / 2);
-        runtime::write_dialog(root, "login", AGENT, &dead).unwrap();
-        assert_eq!(send(&reply("decline")), Answered::Gone);
-        assert!(open_dialogs(root, "login", AGENT, Harness::ClaudeCode).is_empty());
+        let live = crate::process::Process::current();
+        let reused = live.started.map(|started| started + 1);
+        for (pid, started) in [(u32::MAX / 2, None), (live.pid, reused)] {
+            let mut dead = record.clone();
+            (dead.pid, dead.started) = (Some(pid), started);
+            runtime::write_dialog(root, "login", AGENT, &dead).unwrap();
+            assert!(open_dialogs(root, "login", AGENT, Harness::ClaudeCode).is_empty());
+            assert_eq!(send(&reply("decline")), Answered::Gone, "pid {pid}");
+        }
 
         runtime::close_dialog(root, "login", AGENT, &record.dialog.id, false).unwrap();
         assert_eq!(send(&reply("decline")), Answered::Elsewhere, "closed");
@@ -734,6 +741,7 @@ mod tests {
         let terminal = DialogRecord {
             dialog,
             pid: None,
+            started: None,
             terminal: true,
             reply_context,
         };
@@ -764,6 +772,7 @@ mod tests {
         let record = DialogRecord {
             dialog,
             pid: None,
+            started: None,
             terminal: false,
             reply_context,
         };
