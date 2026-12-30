@@ -254,6 +254,9 @@ pub(in crate::harness) fn lines_after(path: &Path, after: u64) -> io::Result<Opt
     if after > src.len || !src.is_line_start(after)? {
         return Ok(None);
     }
+    if after == src.len {
+        return Ok(Some(Vec::new()));
+    }
     let (lines, _) = src.forward(after, SEARCH_SCAN)?;
     Ok(Some(
         lines
@@ -261,6 +264,11 @@ pub(in crate::harness) fn lines_after(path: &Path, after: u64) -> io::Result<Opt
             .filter_map(|(_, line)| serde_json::from_str(line).ok())
             .collect(),
     ))
+}
+
+/// Where the complete lines of `path` end: a cursor for [`lines_after`].
+pub(in crate::harness) fn complete_len(path: &Path) -> io::Result<u64> {
+    open(path)?.complete_len()
 }
 
 fn items_of(entries: Vec<Entry>) -> Vec<Item> {

@@ -12,6 +12,7 @@ import dev.pm.app.model.DialogAnswer
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeSource
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -23,7 +24,7 @@ import kotlinx.coroutines.withTimeoutOrNull
  * Answers an alert's permission prompt with the choice its Allow or Deny names, as the dialog card
  * does: Deny, with no message, also stops the agent's turn. Then the alert shows how that went and
  * the agent's next open dialog, if any. Within a broadcast's 10 s: 7 for the answer, 2 for the
- * next.
+ * next, or for checking whether an answer with no reply was applied.
  */
 class AnswerReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
@@ -48,8 +49,9 @@ class AnswerReceiver : BroadcastReceiver() {
 
         /**
          * Answer `alert`'s prompt with `choice`, which the user knows as `said`: the alert showing
-         * what came of it. A prompt already answered or closed shows why, and the next; one that
-         * couldn't be answered can be again.
+         * what came of it. A prompt already answered or closed shows why, and the next. An answer
+         * whose reply never came may still have been applied: if the prompt is no longer open, it
+         * counts as answered. One that couldn't be answered can be again.
          */
         suspend fun answer(
             client: PmClient?,
@@ -64,7 +66,10 @@ class AnswerReceiver : BroadcastReceiver() {
             val agent = transition.agent ?: return alert
             client ?: return alert.failed(said, "not paired")
             val sent =
-                Sending.attempt<Sent>(within, failed = { Sent.Failed(it) }) {
+                Sending.attempt<Sent>(
+                    within,
+                    failed = { why, landed -> Sent.Failed(why, landed) },
+                ) {
                     try {
                         client.answerDialog(
                             transition.project,
@@ -88,7 +93,18 @@ class AnswerReceiver : BroadcastReceiver() {
                     }
                 }
             return when (sent) {
-                is Sent.Failed -> alert.failed(said, sent.why)
+                is Sent.Failed -> {
+                    if (!sent.mayHaveLanded) return alert.failed(said, sent.why)
+                    val checked = TimeSource.Monotonic.markNow()
+                    val open =
+                        withTimeoutOrNull(settle) { openDialogs(client, alert, agent) }
+                            ?: return alert.failed(said, sent.why)
+                    if (open.any { it.id == prompt.id }) return alert.failed(said, sent.why)
+                    val next = open.ifEmpty {
+                        next(client, alert, agent, prompt.id, settle - checked.elapsedNow())
+                    }
+                    alert.answered(said, next)
+                }
                 Sent.Answered -> alert.answered(said, next(client, alert, agent, prompt.id, settle))
                 is Sent.Closed ->
                     alert.closed(sent.note, next(client, alert, agent, prompt.id, settle))
@@ -102,7 +118,8 @@ class AnswerReceiver : BroadcastReceiver() {
             /** The prompt was already closed, as `note` says. */
             data class Closed(val note: String) : Sent
 
-            data class Failed(val why: String) : Sent
+            /** Not seen to land; unless the server refused it, it `mayHaveLanded`. */
+            data class Failed(val why: String, val mayHaveLanded: Boolean) : Sent
         }
 
         /**
@@ -120,21 +137,26 @@ class AnswerReceiver : BroadcastReceiver() {
             var open = emptyList<Dialog>()
             withTimeoutOrNull(settle) {
                 while (true) {
-                    open =
-                        try {
-                            client
-                                .dialogs(alert.transition.project, alert.transition.scope, agent)
-                                .filter { it.id != answered }
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (e: Exception) {
-                            open
-                        }
+                    open = openDialogs(client, alert, agent)?.filter { it.id != answered } ?: open
                     if (open.isNotEmpty()) break
                     delay(400.milliseconds)
                 }
             }
             return open
         }
+
+        /** The agent's open dialogs, null if they couldn't be read. */
+        private suspend fun openDialogs(
+            client: PmClient,
+            alert: Alert,
+            agent: String,
+        ): List<Dialog>? =
+            try {
+                client.dialogs(alert.transition.project, alert.transition.scope, agent)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                null
+            }
     }
 }

@@ -80,6 +80,13 @@ fun Throwable.reason(): String =
     }
 
 /**
+ * Whether a request that failed with this may still have reached the server and been applied: a
+ * reply that never came, or a server error, unlike a reply that refused it.
+ */
+fun Throwable.mayHaveLanded(): Boolean =
+    this !is PmError || this is PmError.Unreachable || (this is PmError.Status && code >= 500)
+
+/**
  * Whether an interrupted agent was seen to stop (`POST …/interrupt`); null from a server that
  * predates saying.
  */

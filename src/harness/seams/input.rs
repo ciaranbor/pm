@@ -116,6 +116,17 @@ impl Harness {
         }
     }
 
+    /// Whether the harness's own record says `record`'s dialog was answered
+    /// at the terminal, before any hook event does. Only Claude Code: an
+    /// approved tool call fires `PostToolUse` only once it ends, but its
+    /// transcript says the call started at once.
+    pub fn dialog_started(self, record: &DialogRecord) -> bool {
+        match self {
+            Harness::ClaudeCode => claude_code::dialog::started(record),
+            Harness::Codex | Harness::OpenCode | Harness::Antigravity => false,
+        }
+    }
+
     /// The dialog a payload of `pm harness hooks waiting` opens that no
     /// hook holds, answered by typing [`typed_reply`](Self::typed_reply),
     /// with what that needs; `None` when none. Only codex's async

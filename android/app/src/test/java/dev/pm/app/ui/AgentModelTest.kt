@@ -444,12 +444,15 @@ class AgentModelTest {
         }
 
     @Test
-    fun an_answer_stays_shown_while_items_held_are_sent_again_and_goes_with_a_new_one() =
+    fun an_answer_stays_shown_while_items_held_or_the_call_it_let_run_arrive_and_goes_with_a_new_one() =
         modelTest {
             server.enqueue(page(listOf("1"), before = null, after = "c1"))
+            // Claude Code writes the call an answer allowed only once it is allowed.
             val changed =
                 """{"project":"app","scope":"login","agent":"implementer",
-                "items":[{"id":"1","kind":"user","text":"running"}],"after":"c2"}"""
+                "items":[{"id":"1","kind":"user","text":"running"},
+                {"id":"t1","kind":"tool","name":"Bash","input":"cargo publish","result":null}],
+                "after":"c2"}"""
             val next =
                 """{"project":"app","scope":"login","agent":"implementer",
                 "items":[{"id":"2","kind":"user","text":"done"}],"after":"c3"}"""
@@ -467,12 +470,12 @@ class AgentModelTest {
             eventually { model.answered.value != null }
 
             stream.sendLater()
-            eventually { (shown?.conversation?.items?.single() as? Item.User)?.text == "running" }
+            eventually { ids == listOf("1", "t1") }
             assertEquals("You chose: Yes", model.answered.value)
 
             server.enqueue(stream.response("snapshot" to SNAPSHOT, "transcript" to next))
             network.tryEmit(Unit)
-            eventually { ids == listOf("1", "2") }
+            eventually { ids == listOf("1", "t1", "2") }
             assertNull(model.answered.value)
         }
 
@@ -570,6 +573,72 @@ class AgentModelTest {
             model.dialogNamed("d2")
             eventually { server.requestCount == 4 && open == listOf("d2") }
             assertNull("a new dialog was never refused", model.notice.value)
+        }
+
+    @Test
+    fun answered_elsewhere_outlasts_the_snapshot_closing_its_dialog_in_either_order() = modelTest {
+        server.enqueue(dialogs(permission))
+        model.dialogNamed("d1")
+        eventually { open == listOf("d1") }
+        server.enqueue(refusedAnswered())
+        server.enqueue(dialogs())
+        model.answer(model.dialogs.value[0], "allow")
+        eventually { server.requestCount == 3 && model.answering.value == null }
+        model.dialogNamed(null)
+        assertEquals(DialogNotice("d1", "Answered elsewhere"), model.notice.value)
+
+        server.enqueue(dialogs(plan))
+        model.dialogNamed("d2")
+        eventually { server.requestCount == 4 && open == listOf("d2") }
+        server.enqueue(
+            refusedAnswered().newBuilder().headersDelay(500, TimeUnit.MILLISECONDS).build()
+        )
+        server.enqueue(dialogs())
+        model.answer(model.dialogs.value[0], "auto")
+        eventually { server.requestCount == 5 }
+        model.dialogNamed(null)
+        eventually { model.answering.value == null }
+        assertEquals(DialogNotice("d2", "Answered elsewhere"), model.notice.value)
+    }
+
+    @Test
+    fun answered_elsewhere_with_no_dialog_up_outlasts_the_call_it_let_run_and_goes_with_a_new_item() =
+        modelTest {
+            server.enqueue(page(listOf("1"), before = null, after = "c1"))
+            val running =
+                """{"project":"app","scope":"login","agent":"implementer",
+                "items":[{"id":"t1","kind":"tool","name":"Bash","input":"cargo publish","result":null}],
+                "after":"c2"}"""
+            val next =
+                """{"project":"app","scope":"login","agent":"implementer",
+                "items":[{"id":"2","kind":"assistant","text":"Published."}],"after":"c3"}"""
+            server.enqueue(
+                stream.response("snapshot" to SNAPSHOT, later = listOf("transcript" to running))
+            )
+            model.start()
+            eventually { shown?.live == true }
+
+            server.enqueue(dialogs(permission))
+            model.dialogNamed("d1")
+            eventually { open == listOf("d1") }
+            server.enqueue(refusedAnswered())
+            server.enqueue(dialogs())
+            model.answer(model.dialogs.value[0], "allow")
+            eventually {
+                server.requestCount == 5 &&
+                    model.notice.value != null &&
+                    model.answering.value == null
+            }
+            model.dialogNamed(null)
+
+            stream.sendLater()
+            eventually { ids == listOf("1", "t1") }
+            assertEquals(DialogNotice("d1", "Answered elsewhere"), model.notice.value)
+
+            server.enqueue(stream.response("snapshot" to SNAPSHOT, "transcript" to next))
+            network.tryEmit(Unit)
+            eventually { ids == listOf("1", "t1", "2") }
+            assertNull(model.notice.value)
         }
 
     @Test

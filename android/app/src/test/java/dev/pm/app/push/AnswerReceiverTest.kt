@@ -5,6 +5,7 @@ import dev.pm.app.model.Alert
 import dev.pm.app.model.Dialog
 import dev.pm.app.model.Pairing
 import dev.pm.app.model.PushedTransition
+import java.util.concurrent.TimeUnit
 import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.runBlocking
 import mockwebserver3.MockResponse
@@ -124,6 +125,7 @@ class AnswerReceiverTest {
             assertNull(gone.prompt)
 
             server.enqueue(MockResponse.Builder().code(500).body("""{"error":"boom"}""").build())
+            server.enqueue(dialogs(first))
             val erred = AnswerReceiver.answer(client, alert, "yes", "Allowed")
             assertEquals(Alert.Line("Allowed", Alert.By.You, "boom"), erred.lines.last())
             assertEquals("still answerable", first, erred.prompt)
@@ -137,4 +139,40 @@ class AnswerReceiverTest {
             )
             assertEquals("still answerable", first, failed.prompt)
         }
+
+    @Test
+    fun a_reply_too_slow_to_wait_for_counts_as_answered_once_the_prompt_is_seen_closed() =
+        runBlocking {
+            val slow =
+                MockResponse.Builder()
+                    .body("""{"answered":true}""")
+                    .headersDelay(1, TimeUnit.SECONDS)
+                    .build()
+            val next = permission("d2", "rm -rf build")
+            server.enqueue(slow)
+            server.enqueue(dialogs(next))
+            val applied =
+                AnswerReceiver.answer(client, alert, "yes", "Allowed", within = 200.milliseconds)
+            assertEquals(Alert.Line("Allowed", Alert.By.You), applied.lines[1])
+            assertEquals("d2", applied.prompt!!.id)
+
+            server.enqueue(slow)
+            server.enqueue(dialogs(first))
+            val unsure =
+                AnswerReceiver.answer(client, alert, "yes", "Allowed", within = 200.milliseconds)
+            assertEquals(
+                Alert.Line("Allowed", Alert.By.You, "no answer in time"),
+                unsure.lines.last(),
+            )
+            assertEquals("still answerable", first, unsure.prompt)
+        }
+
+    @Test
+    fun an_answer_the_server_refused_is_not_checked_against_the_open_prompts() = runBlocking {
+        server.enqueue(MockResponse.Builder().code(400).body("""{"error":"bad choice"}""").build())
+        val refused = AnswerReceiver.answer(client, alert, "yes", "Allowed")
+        assertEquals(Alert.Line("Allowed", Alert.By.You, "bad choice"), refused.lines.last())
+        assertEquals("still answerable", first, refused.prompt)
+        assertEquals(1, server.requestCount)
+    }
 }

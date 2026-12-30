@@ -19,6 +19,9 @@
 //!   and opencode's plugin that of an ask settled at the TUI;
 //! - the waiting hook closes its record, on the event that says it was
 //!   answered at the terminal ([`resolve`]);
+//! - its harness's own record says so first
+//!   ([`Harness::dialog_started`]): an approved call fires its event only
+//!   once it ends, which keeps a long command's dialog up meanwhile;
 //! - for the agent's own dialog (not a subagent's), its turn has ended
 //!   since it opened: the waiter closes it as the turn ends
 //!   ([`close_with_turn`]), which catches one answered at the terminal in
@@ -143,6 +146,11 @@ fn wait(
 ) -> Result<Option<serde_json::Value>> {
     let id = &record.dialog.id;
     loop {
+        // Checked first: while the hook waits, only the terminal can have
+        // started the call, so an answer left meanwhile lost the race.
+        if harness.dialog_started(record) {
+            return Ok(None);
+        }
         if let Some(answer) = runtime::take_answer(project_root, scope, agent, id)? {
             return Ok(Some(harness.dialog_decision(record, &answer)));
         }
@@ -190,7 +198,7 @@ pub fn resolve(
 }
 
 /// The agent's dialogs that can be answered now, oldest first: recorded,
-/// their hooks alive, and not ended with the turn.
+/// their hooks alive, not ended with the turn, nor started at the terminal.
 pub fn open_dialogs(
     project_root: &Path,
     scope: &str,
@@ -217,7 +225,7 @@ pub fn on_screen(
     let waiting = running_agents::waiting(project_root, scope, agent, harness);
     records
         .into_iter()
-        .filter(|r| held(r) && !turn_ended(waiting.as_ref(), r))
+        .filter(|r| held(r) && !turn_ended(waiting.as_ref(), r) && !harness.dialog_started(r))
         .collect()
 }
 
@@ -329,7 +337,7 @@ pub fn answer(
         );
     };
     let waiting = running_agents::waiting(project_root, scope, agent, harness);
-    if turn_ended(waiting.as_ref(), &record) {
+    if turn_ended(waiting.as_ref(), &record) || harness.dialog_started(&record) {
         return Ok(Answered::Elsewhere);
     }
     if !held(&record) {
@@ -568,6 +576,47 @@ mod tests {
             .unwrap(),
             Answered::Elsewhere
         );
+    }
+
+    #[test]
+    fn a_call_started_at_the_terminal_closes_its_dialog_to_answers_and_lists() {
+        let dir = tempdir().unwrap();
+        let root = dir.path();
+        let transcript = root.join("session.jsonl");
+        std::fs::write(&transcript, "{\"type\":\"user\"}\n").unwrap();
+        let input = json!({"command": "sleep 20"});
+        let record = open_dialog(
+            root,
+            json!({"hook_event_name": "PermissionRequest", "tool_name": "Bash",
+                   "tool_input": input, "transcript_path": transcript}),
+        );
+        assert_eq!(
+            open_dialogs(root, "login", AGENT, Harness::ClaudeCode),
+            std::slice::from_ref(&record)
+        );
+
+        let started = json!({"type": "call-started", "name": "Bash", "input": input});
+        std::fs::write(&transcript, format!("{{\"type\":\"user\"}}\n{started}\n")).unwrap();
+        assert_eq!(open_dialogs(root, "login", AGENT, Harness::ClaudeCode), []);
+        let allow = Answer {
+            choice: "allow".into(),
+            ..decline(&record.dialog.id)
+        };
+        // An answer left as the terminal wins is not taken.
+        runtime::leave_answer(root, "login", AGENT, &allow).unwrap();
+        assert_eq!(run(root, &record, |_| {}), None);
+        runtime::take_answer(root, "login", AGENT, &record.dialog.id).unwrap();
+        let sent = super::answer(
+            root,
+            "login",
+            AGENT,
+            Harness::ClaudeCode,
+            &allow,
+            Duration::from_millis(100),
+            None,
+        )
+        .unwrap();
+        assert_eq!(sent, Answered::Elsewhere);
     }
 
     #[test]
