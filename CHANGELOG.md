@@ -16,6 +16,43 @@ request still needed a paired device's token, no response header repeats
 request data, and `tailscale serve` refuses the requests RUSTSEC-2026-0730
 needs. A program on the same machine could use them to add false lines to
 `serve.log` or to leave requests hanging.
+- `pm feat new` no longer deletes existing work. Given the name of a branch
+that already existed, it failed and then removed that branch, along with any
+leftover worktree of that name and its uncommitted files. It now reuses such a
+name only when nothing would be lost (no changed or untracked files, no
+commits the base lacks); otherwise it refuses, changes nothing and says what
+is in the way.
+- `pm feat pr` and `pm feat adopt` work with forks: `pr create` and `pr ready`
+push to the remote the branch tracks, else `origin`, and pm picks the PR
+opened from that remote's owner. Before, they always pushed to `origin`, and
+pm could pick up another fork's PR with the same branch name.
+- A Claude Code permission prompt you approve in the terminal closes in the
+app and the status views as soon as the command starts, not when it ends. A
+subagent's prompt still closes only when its command ends.
+- App: answering a permission prompt from a notification no longer reports a
+failure when pm serve applied the answer but replied too slowly. The chat
+keeps showing what you chose, or that a dialog was answered elsewhere, until
+the conversation moves on.
+- `pm doctor --fix` recreates a missing tmux session as `pm open` does: with
+its agents, your restore hook and no spare shell window. A new project's
+`main` agent starts when tmux's `base-index` isn't 0.
+- Syncing a feature with its PR no longer overwrites a `pm feat status` set at
+the same moment.
+- `pm msg send` says correctly when an agent whose subagent is asking you
+something will read the message.
+- Run by an agent inside a harness sandbox, pm says when it can't reach tmux
+instead of acting as if no agents were running, and no longer warns that the
+login keychain is locked.
+- Clearing out the bundled files an old pm release left in a project keeps
+any the repo tracks. `pm init` and `pm register` do this clearing too.
+- Fixes: `pm serve status`, `pair` and `uninstall` report a config that
+doesn't load instead of assuming the default ports; `pm doctor` checks
+`crossSessionInbound` in `$CLAUDE_CONFIG_DIR` when it is set; a `pm delete`
+that fails partway no longer leaves a registered project that every command
+fails on; `pm onboard` refuses a `home` registered on another machine before
+asking you anything, and says how to free the name; `pm update` lists the doc
+categories it adds; waiting for agents to start uses less CPU; and errors
+drop the "Agent error:" prefix.
 
 ## 0.8.0 — 2026-12-19
 
