@@ -6,6 +6,17 @@ notes.
 
 ## Unreleased
 
+- Security: any device that could reach `pm serve`, paired or not, could
+crash it with a request declaring a huge `Content-Length`; this affects 0.8.0
+and earlier. launchd restarts it, but whatever it was doing, such as a merge
+started from the app, was cut off. Update pm if you use the app. The HTTP
+library update that fixes this (`tiny_http` 0.12.2) also fixes
+RUSTSEC-2026-0729 and RUSTSEC-2026-0730. Neither gave access to pm: every
+request still needed a paired device's token, no response header repeats
+request data, and `tailscale serve` refuses the requests RUSTSEC-2026-0730
+needs. A program on the same machine could use them to add false lines to
+`serve.log` or to leave requests hanging.
+
 ## 0.8.0 — 2026-12-19
 
 - Claude Code 2.1.335 or later is required: pm refuses to spawn on an older
